@@ -3,23 +3,27 @@
 Goal: big enough to review for and pass a senior Java developer role and the official certifications
 (Oracle OCP Java SE 21 / 17, Spring Certified Professional). Approved mock: `update-mocks.html`.
 
-## How to resume in a new chat
-1. Download from the project into one folder, keeping paths: `claude/java-hub.html` → `java-hub.html`,
-   `claude/java-hub/build.py`, `claude/java-hub/src/*` (4 files), `claude/java-hub/lessons/*.txt`.
-2. `python3 build.py` (no arguments) rebuilds `java-hub.html`. It is idempotent and prints counts.
-3. Read the DESIGN RULES comment at the top of `java-hub.html` (§8 data, §18 Prepare) and the
-   docstring in `build.py` (the lesson file format, including DR / IQ / XE / MQ keys).
-4. Continue with the first unchecked item below. Append new content in NEW files
-   (`java-6.txt`, `exam-ocp-2.txt`, …) so ids and saved progress stay stable.
+## Repo and workflow (since 2026-12-02)
+- Source of truth: GitHub **efraimjohn/java-hub** (branch `main`). The Claude Project copies are retired.
+- New chat: clone the repo, read this file and `README.md`, then continue with the first open item.
+- Change: edit `lessons/`, `src/` or `build.py` → `python3 build.py` (rebuilds `app/java-hub.html`) →
+  `node tools/render-test.js`, `tools/columns-test.js`, `tools/fit-check.js` → commit with this file updated
+  **in the same commit** → push → send `app/java-hub.html` to Soup → add a line to the send log below.
+- Append new content in NEW files (`java-10.txt`, `exam-ocp-3.txt`, …) so ids and saved progress stay stable.
+- Read the DESIGN RULES comment at the top of `app/java-hub.html` and the docstring in `build.py` (lesson format).
+
+## Send log (hub file delivered to the tablet)
+| Date | Commit | Note |
+|---|---|---|
+| 2026-12-02 | (first repo commit) | Round 20 build, migrated to GitHub unchanged |
 
 ## Files
-- `java-hub.html` — the deliverable (hub + deck template + generated data).
+- `app/java-hub.html` — the deliverable (hub + deck template + generated data).
 - `build.py` — parses lessons, installs `src/` into the HTML, writes the data block.
-- `src/deck-body.html`, `src/deck.css` — deck template (lesson screens).
-- `src/prep.js`, `src/prep.css` — hub Prepare section: interview bank, certifications, mock exams.
-- `lessons/<deck>*.txt` — decks: java, jee, sql, spring, design, sup (supplements).
-- `lessons/interview*.txt` — interview-only rounds (@0 coding, @1 system design, @2 behavioural).
-- `lessons/exam-ocp*.txt`, `lessons/exam-spring*.txt` — mock-exam banks (@ = objective index, see CERTS in prep.js).
+- `src/` — deck template, code boxes, hub Prepare section (6 files).
+- `lessons/<deck>*.txt` — decks: java, jee, sql, spring, design, ai, py, aws, algo, sup, gaps.
+- `lessons/interview*.txt` — interview-only rounds; `lessons/exam-*.txt` — mock-exam banks (ocp, spring, aws).
+- `docs/plans/` — deck plans; `mocks/` — approved and option mocks; `tools/` — tests and helpers; `archive/cards/` — old flash-card version.
 
 ## Checklist
 - [x] 1. Engine: code drills (DR), extra example tabs (XE), interview questions (IQ), exam bank (MQ) in build.py + deck template

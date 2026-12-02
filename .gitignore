@@ -1,0 +1,7 @@
+# screenshots and test output
+*.png
+out/
+node_modules/
+__pycache__/
+*.log
+*.zip
