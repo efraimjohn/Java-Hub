@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Java Hub Themes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&family=JetBrains+Mono:wght@500;700&family=VT323&family=IBM+Plex+Mono:wght@400;600&family=EB+Garamond:ital,wght@0,500;0,700;1,500&family=Tinos:wght@400;700&family=Arimo:wght@400;700&family=Share+Tech+Mono&display=swap">
+<style>
+/* Mock page only. Each .ph[data-t] defines the theme tokens the real hub will use as html[data-look]. */
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Nunito",system-ui,sans-serif;background:#e9e6df;color:#24272d;padding:24px 16px 60px}
+.page-h{max-width:1100px;margin:0 auto 26px}
+.page-h h1{font-size:26px;font-weight:800}
+.page-h p{color:#6f6a61;margin-top:4px;font-weight:600}
+.theme{max-width:1100px;margin:0 auto 40px;display:grid;grid-template-columns:260px 1fr;gap:24px;align-items:start}
+.meta h2{font-size:20px;font-weight:800;display:flex;align-items:center;gap:8px}
+.meta .no{font:700 12px "JetBrains Mono",monospace;background:#24272d;color:#fff;border-radius:6px;padding:2px 7px}
+.meta .insp{font-size:13px;color:#6f6a61;font-weight:700;margin:6px 0 10px}
+.meta ul{font-size:13.5px;line-height:1.5;padding-left:18px;font-weight:600}
+.meta .sw{display:flex;gap:4px;margin-top:12px}.meta .sw i{width:22px;height:22px;border-radius:5px;border:1px solid rgba(0,0,0,.15)}
+.phones{display:flex;gap:18px;flex-wrap:wrap}
+@media (max-width:760px){.theme{grid-template-columns:1fr}}
+
+/* ── phone frame ── */
+.ph{width:300px;height:600px;border-radius:30px;border:8px solid #1c1c1e;overflow:hidden;position:relative;box-shadow:0 10px 30px rgba(0,0,0,.18);flex:none}
+.scr{position:absolute;inset:0;overflow:hidden;background:var(--bg);background-image:var(--bgimg);background-size:var(--bgsz,auto);color:var(--ink);font-family:var(--font);font-weight:var(--fw,600)}
+
+/* ── shared mock components (all styled by tokens) ── */
+.hh{display:flex;align-items:center;gap:9px;padding:16px 14px 0;height:58px}
+.logo{width:28px;height:28px;display:grid;place-items:center;background:var(--seal);color:var(--seal-tx,#fff);font:700 12px var(--mono);border-radius:var(--logo-r,7px);transform:var(--logo-rot,rotate(-4deg));flex:none}
+.ht{flex:1;font:var(--hfw,800) 16px/1.15 var(--fh)}
+.ht small{display:block;font:600 10px var(--font);color:var(--muted);letter-spacing:var(--sm-ls,0)}
+.gear{width:20px;height:20px;fill:none;stroke:var(--ink);stroke-width:2}
+.lbl{font:var(--lfw,800) 12.5px var(--fh);margin:16px 14px 7px;letter-spacing:var(--lbl-ls,0);text-transform:var(--lbl-tt,none);color:var(--lbl-c,var(--ink))}
+.tile{--c2:color-mix(in srgb,var(--c) 78%,#000);--soft:color-mix(in srgb,var(--c) 35%,var(--card));--line:color-mix(in srgb,var(--c) 22%,var(--card));--box:color-mix(in srgb,var(--c) 8%,var(--card));
+  margin:0 14px 9px;padding:11px 12px;background:var(--card);border:var(--tile-bd,2px solid var(--line));border-radius:var(--r);box-shadow:var(--sh,0 2px 6px rgba(44,36,27,.05));display:flex;flex-direction:column;gap:8px}
+.t-top{display:flex;align-items:center;gap:9px}
+.badge{width:36px;height:36px;display:grid;place-items:center;background:var(--badge-bg,var(--c));color:var(--badge-tx,#fff);border:var(--badge-bd,0);border-radius:var(--badge-r,10px);font:700 11px var(--mono);flex:none}
+.tn{font:var(--hfw,800) 14px/1.2 var(--fh)}
+.td{font-size:11px;color:var(--muted);font-weight:700;margin-top:1px}
+.pill{margin-left:auto;padding:3px 8px;border-radius:var(--pill-r,999px);font:800 10px var(--font);white-space:nowrap}
+.pill.on{background:var(--c);color:var(--on-tx,#fff)}
+.pill.off{background:var(--box);color:var(--c);border:1px solid var(--line)}
+.chev{color:var(--muted);font-size:16px}
+.trk{display:grid;grid-template-columns:3.6em 1fr 2.4em;align-items:center;gap:7px;font-size:10.5px;font-weight:800;color:var(--muted)}
+.trk b{color:var(--c);text-align:right;font:700 10.5px var(--mono)}
+.bar{height:var(--bar-h,5px);border-radius:var(--bar-r,99px);background:var(--track);overflow:hidden;border:var(--bar-bd,0)}
+.bar i{display:block;height:100%;background:var(--bar-fill,linear-gradient(90deg,var(--soft),var(--c)))}
+.rbox{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:calc(var(--r) - 4px);background:var(--box);border:1px solid var(--line)}
+.ring{width:28px;height:28px;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:4}.ring .tr{stroke:var(--line)}.ring .fl{stroke:var(--c);stroke-dasharray:69.1;stroke-linecap:round}
+.rn{font:700 12px var(--mono)}.rl{font-size:10px;color:var(--muted);font-weight:700}
+.tile.full{background:var(--full-bg,linear-gradient(135deg,var(--c),var(--c2)));color:var(--full-tx,#fff);border-color:var(--c2)}
+.tile.full .badge{background:rgba(255,255,255,.22);color:inherit;border:0}
+.tile.full .td,.tile.full .trk,.tile.full .trk b,.tile.full .chev{color:inherit;opacity:.85}
+.tile.full .bar{background:rgba(255,255,255,.25)}.tile.full .bar i{background:currentColor}
+.tile.full .pill{background:rgba(255,255,255,.2);color:inherit;border:0}
+
+/* deck home */
+.tb{display:flex;align-items:center;gap:6px;padding:26px 10px 9px;background:var(--tb-bg,var(--c));color:var(--tb-tx,#fff);border-bottom:var(--tb-bd,3px solid var(--c2));font-family:var(--fh)}
+.tb h3{flex:1;text-align:center;font:var(--hfw,800) 15px var(--fh);letter-spacing:var(--tb-ls,0)}
+.tb svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.deck{--c2:color-mix(in srgb,var(--c) 78%,#000);--soft:color-mix(in srgb,var(--c) 35%,var(--card));--line:color-mix(in srgb,var(--c) 22%,var(--card));--box:color-mix(in srgb,var(--c) 8%,var(--card))}
+.dbox{margin:0 14px 9px;background:var(--card);border:var(--dbox-bd,2.5px solid var(--c));border-radius:var(--r);box-shadow:var(--sh,0 2px 6px rgba(44,36,27,.05));padding:10px 12px;display:flex;align-items:center;gap:9px}
+.dg{flex:1;min-width:0}
+.dt{display:block;font:var(--hfw,800) 13.5px var(--fh)}
+.ds{display:block;font-size:10.5px;color:var(--muted);margin-top:1px}
+.dn{font:700 11px var(--mono);color:var(--c)}
+.dots{display:flex;flex-wrap:wrap;gap:3px;margin-top:6px}
+.dots i{width:9px;height:9px;border:1.5px solid var(--c);border-radius:var(--dot-r,2px)}.dots i.on{background:var(--c)}
+.cap{font-size:9.5px;color:var(--muted);margin:-3px 14px 5px}
+.strip{display:grid;grid-template-columns:repeat(30,1fr);gap:2px;margin:0 14px}
+.strip i{aspect-ratio:1;border:1px solid var(--c);border-radius:var(--dot-r,1px)}.strip i.on{background:var(--c)}
+.foot{text-align:center;font-size:11px;margin-top:12px}.foot a{color:var(--muted);text-decoration:underline}
+.code{margin:0 14px;background:var(--code-bg);border:1px solid var(--border);border-radius:calc(var(--r) - 4px);padding:8px 9px;font:500 10px/1.5 var(--mono);white-space:pre;color:var(--ink);overflow:hidden}
+.code .k{color:var(--c);font-weight:700}.code .c{color:var(--muted)}
+
+/* ══════════ 1 · GRAPH PAPER (current default) ══════════ */
+.ph[data-t=graph]{--bg:#f4f1ea;--bgimg:linear-gradient(rgba(60,50,30,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(60,50,30,.05) 1px,transparent 1px);--bgsz:18px 18px;
+  --card:#fffdf8;--ink:#24272d;--muted:#6f6a61;--border:#e4dccd;--track:#ece6da;--code-bg:#f3efe6;--seal:#b5502a;--r:13px;
+  --font:"Nunito",system-ui,sans-serif;--fh:"Nunito",system-ui,sans-serif;--mono:"JetBrains Mono",monospace}
+
+/* ══════════ 2 · JAVADOC 1.x (late-90s API docs) ══════════ */
+.ph[data-t=javadoc]{--bg:#ffffff;--card:#ffffff;--ink:#000000;--muted:#4d4d4d;--border:#9a9a9a;--track:#e6e6e6;--code-bg:#f6f6f6;
+  --seal:#ccccff;--seal-tx:#000;--logo-r:0;--logo-rot:none;--r:0px;--sh:none;
+  --font:"Tinos","Times New Roman",serif;--fh:"Arimo",Arial,Helvetica,sans-serif;--mono:"Courier New",Courier,monospace;--fw:400;--hfw:700;
+  --tile-bd:2px outset #d0d0d0;--dbox-bd:2px outset #d0d0d0;--badge-r:0;--pill-r:0;--bar-r:0;--dot-r:0;
+  --tb-bg:#eeeeff;--tb-tx:#000;--tb-bd:0;--bar-fill:var(--c)}
+.ph[data-t=javadoc] .tb{border-top:0;box-shadow:inset 0 -26px 0 #ccccff;padding-bottom:30px;position:relative}
+.ph[data-t=javadoc] .tb h3{text-align:left;font-size:16px}
+.ph[data-t=javadoc] .tb::after{content:"OVERVIEW  PACKAGE  CLASS  TREE  INDEX";position:absolute;left:10px;bottom:7px;font:700 9.5px Arial,sans-serif;letter-spacing:.04em;color:#000}
+.ph[data-t=javadoc] .lbl{background:#ccccff;margin:12px 14px 0;padding:4px 7px;font-size:12px;border:1px solid #9a9a9a;border-bottom:0}
+.ph[data-t=javadoc] .lbl + .tile,.ph[data-t=javadoc] .lbl + .dbox{margin-top:0}
+.ph[data-t=javadoc] .tn,.ph[data-t=javadoc] .dt{color:#0000ee;text-decoration:underline;font-family:"Tinos",serif;font-weight:700}
+.ph[data-t=javadoc] .hh{border-bottom:2px solid #000;margin:0 14px;padding:16px 0 6px;height:auto}
+.ph[data-t=javadoc] .ht{font-size:20px}
+.ph[data-t=javadoc] .foot a{color:#551a8b}
+.ph[data-t=javadoc] .tile.full{--full-bg:#ccccff;--full-tx:#000}
+.ph[data-t=javadoc] .tile.full .tn{color:#000;text-decoration:none}
+
+/* ══════════ 3 · SWING METAL (Ocean look-and-feel, Java 5) ══════════ */
+.ph[data-t=metal]{--bg:#eeeeee;--card:#f6f8fb;--ink:#333333;--muted:#5f6b78;--border:#7a8a99;--track:#ffffff;--code-bg:#ffffff;
+  --seal:linear-gradient(#ffffff,#b8cfe5);--seal-tx:#333;--logo-r:3px;--logo-rot:none;--r:4px;--sh:none;
+  --font:Arial,Helvetica,sans-serif;--fh:Arial,Helvetica,sans-serif;--mono:"Courier New",monospace;--fw:400;--hfw:700;
+  --tile-bd:1px solid #7a8a99;--dbox-bd:1px solid #7a8a99;--badge-r:3px;--pill-r:3px;--bar-r:2px;--bar-h:9px;--bar-bd:1px solid #7a8a99;
+  --bar-fill:linear-gradient(#a3b8cc,#6382bf 60%,#5578b0);
+  --tb-bg:linear-gradient(#ffffff 0%,#dde8f3 45%,#b8cfe5 100%);--tb-tx:#333;--tb-bd:1px solid #7a8a99}
+.ph[data-t=metal] .logo{background:linear-gradient(#ffffff,#b8cfe5);border:1px solid #7a8a99}
+.ph[data-t=metal] .hh{background:linear-gradient(#ffffff,#dde8f3 60%,#c8d8ea);border-bottom:1px solid #7a8a99;padding:14px 12px 8px;height:auto}
+.ph[data-t=metal] .lbl{font-size:11.5px;color:#333;border-bottom:1px solid #b8cfe5;padding-bottom:3px}
+.ph[data-t=metal] .badge{background:linear-gradient(color-mix(in srgb,var(--c) 55%,#fff),var(--c));border:1px solid var(--c2)}
+.ph[data-t=metal] .pill.off{background:linear-gradient(#fff,#dde8f3);color:#333;border:1px solid #7a8a99}
+.ph[data-t=metal] .pill.on{background:linear-gradient(#ffffff,#b8cfe5);color:#333;border:1px solid #7a8a99}
+.ph[data-t=metal] .rbox{background:#fff;border:1px solid #b8cfe5}
+.ph[data-t=metal] .tile.full{--full-bg:linear-gradient(#e8f0f8,#b8cfe5);--full-tx:#333}
+.ph[data-t=metal] .tile.full .badge{background:linear-gradient(color-mix(in srgb,var(--c) 55%,#fff),var(--c));color:#fff}
+.ph[data-t=metal] .tile.full .bar i{background:linear-gradient(#a3b8cc,#6382bf 60%,#5578b0)}
+
+/* ══════════ 4 · PHOSPHOR (green CRT terminal) ══════════ */
+.ph[data-t=phos]{--p:#41ff6f;--bg:#050a06;--bgimg:repeating-linear-gradient(rgba(0,0,0,.35) 0 1px,transparent 1px 3px),radial-gradient(circle at 50% 35%,#0d2412,#030603 75%);
+  --card:transparent;--ink:var(--p);--muted:#1fa645;--border:#1fa645;--track:#0c2a14;--code-bg:transparent;--seal:var(--p);--seal-tx:#050a06;--logo-r:0;--logo-rot:none;--r:0px;--sh:none;
+  --font:"VT323",monospace;--fh:"VT323",monospace;--mono:"VT323",monospace;--fw:400;--hfw:400;
+  --tile-bd:1px dashed #1fa645;--dbox-bd:1px dashed #1fa645;--badge-bg:transparent;--badge-tx:var(--p);--badge-bd:1px solid var(--p);--badge-r:0;--pill-r:0;--bar-r:0;--dot-r:0;--bar-h:7px;
+  --bar-fill:repeating-linear-gradient(90deg,var(--p) 0 5px,transparent 5px 7px);--tb-bg:var(--p);--tb-tx:#050a06;--tb-bd:0;--on-tx:#050a06;--lbl-tt:uppercase;--lbl-ls:.12em}
+.ph[data-t=phos] .tile,.ph[data-t=phos] .deck{--c:var(--p)!important}
+.ph[data-t=phos] .scr{text-shadow:0 0 4px rgba(65,255,111,.55)}
+.ph[data-t=phos] .tb{text-shadow:none}
+.ph[data-t=phos] .tn,.ph[data-t=phos] .dt{font-size:17px;white-space:nowrap}.ph[data-t=phos] .td,.ph[data-t=phos] .ds,.ph[data-t=phos] .rl,.ph[data-t=phos] .trk{font-size:14px}
+.ph[data-t=phos] .ht{font-size:22px}.ph[data-t=phos] .ht small{font:13px "VT323",monospace}.ph[data-t=phos] .lbl{font-size:15px}
+.ph[data-t=phos] .badge::before{content:"["}.ph[data-t=phos] .badge::after{content:"]"}.ph[data-t=phos] .badge{font-size:16px;width:auto;min-width:0;padding:0;border:0;display:flex;white-space:nowrap}
+.ph[data-t=phos] .tn::before,.ph[data-t=phos] .dt::before{content:"> "}
+.ph[data-t=phos] .rn,.ph[data-t=phos] .dn,.ph[data-t=phos] .trk b{font-size:15px}.ph[data-t=phos] .pill{font-size:13px;padding:2px 5px}
+.ph[data-t=phos] .rbox{background:transparent;border:1px solid #0f5a24}
+.ph[data-t=phos] .tile.full{--full-bg:rgba(65,255,111,.12);--full-tx:var(--p)}
+.ph[data-t=phos] .tile.full .bar i{background:repeating-linear-gradient(90deg,var(--p) 0 5px,transparent 5px 7px)}
+.ph[data-t=phos] .cursor{display:inline-block;width:8px;height:15px;background:var(--p);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* ══════════ 5 · AMBER 3270 (amber mainframe terminal) ══════════ */
+.ph[data-t=amber]{--p:#ffb000;--bg:#0f0902;--bgimg:repeating-linear-gradient(rgba(0,0,0,.3) 0 1px,transparent 1px 3px),radial-gradient(circle at 50% 35%,#2a1904,#080501 75%);
+  --card:rgba(255,176,0,.04);--ink:var(--p);--muted:#b37a00;--border:#7a5300;--track:#2a1c04;--code-bg:transparent;--seal:var(--p);--seal-tx:#0f0902;--logo-r:2px;--logo-rot:none;--r:2px;--sh:none;
+  --font:"IBM Plex Mono",monospace;--fh:"IBM Plex Mono",monospace;--mono:"IBM Plex Mono",monospace;--fw:400;--hfw:600;
+  --tile-bd:1px solid #7a5300;--dbox-bd:1px solid #b37a00;--badge-bg:var(--p);--badge-tx:#0f0902;--badge-r:2px;--pill-r:2px;--bar-r:0;--dot-r:0;
+  --bar-fill:var(--p);--tb-bg:transparent;--tb-tx:var(--p);--tb-bd:2px solid var(--p);--on-tx:#0f0902;--lbl-tt:uppercase;--lbl-ls:.14em;--lbl-c:#b37a00}
+.ph[data-t=amber] .tile,.ph[data-t=amber] .deck{--c:var(--p)!important}
+.ph[data-t=amber] .scr{text-shadow:0 0 5px rgba(255,176,0,.45)}
+.ph[data-t=amber] .tb{border-top:2px solid var(--p);margin:0 0 4px}
+.ph[data-t=amber] .tb h3{letter-spacing:.2em;text-transform:uppercase;font-size:13px}
+.ph[data-t=amber] .lbl::before{content:"── "}
+.ph[data-t=amber] .rbox{background:transparent;border:1px dashed #7a5300}
+.ph[data-t=amber] .tile.full{--full-bg:rgba(255,176,0,.14);--full-tx:var(--p)}
+.ph[data-t=amber] .tile.full .badge{background:var(--p);color:#0f0902}
+.ph[data-t=amber] .status{position:absolute;left:0;right:0;bottom:0;padding:5px 10px;font:11px "IBM Plex Mono",monospace;background:var(--p);color:#0f0902;text-shadow:none;display:flex;justify-content:space-between}
+
+/* ══════════ 6 · FIRST EDITION (classic programming-book cover) ══════════ */
+.ph[data-t=book]{--bg:#f3ecdc;--bgimg:radial-gradient(rgba(120,90,40,.06) 1px,transparent 1.2px);--bgsz:5px 5px;
+  --card:#fbf7ee;--ink:#1b1a17;--muted:#6b6457;--border:#1b1a17;--track:#e3d9c4;--code-bg:#efe7d6;--seal:#1b1a17;--seal-tx:#f3ecdc;--logo-r:0;--logo-rot:none;--r:0px;--sh:none;
+  --font:"EB Garamond",Georgia,serif;--fh:"EB Garamond",Georgia,serif;--mono:"IBM Plex Mono",monospace;--fw:500;--hfw:700;
+  --tile-bd:1px solid #1b1a17;--dbox-bd:1px solid #1b1a17;--badge-r:0;--pill-r:0;--bar-r:0;--bar-h:3px;--bar-fill:var(--c);--dot-r:50%;
+  --tb-bd:0;--lbl-tt:uppercase;--lbl-ls:.18em}
+.ph[data-t=book] .hh{flex-direction:column;align-items:flex-start;height:auto;padding:18px 14px 10px;border-bottom:3px double #1b1a17;margin:0 14px;padding-left:0;padding-right:0;position:relative}
+.ph[data-t=book] .hh .logo{display:none}
+.ph[data-t=book] .hh .gear{position:absolute;right:0;top:20px}
+.ph[data-t=book] .ht{font-size:30px;font-weight:700;letter-spacing:-.01em}
+.ph[data-t=book] .ht small{font:italic 500 12px "EB Garamond",serif;color:var(--muted);margin-top:2px}
+.ph[data-t=book] .lbl{font-size:10.5px;font-weight:700;color:var(--muted)}
+.ph[data-t=book] .tn{font-size:16.5px}.ph[data-t=book] .td{font:italic 500 12px "EB Garamond",serif}
+.ph[data-t=book] .badge{font:700 11px "IBM Plex Mono",monospace}
+.ph[data-t=book] .tile{box-shadow:3px 3px 0 #1b1a17}
+.ph[data-t=book] .dbox{box-shadow:3px 3px 0 #1b1a17}
+.ph[data-t=book] .tb{padding:28px 14px 12px;flex-direction:row}
+.ph[data-t=book] .tb h3{font:italic 700 20px "EB Garamond",serif;text-align:left}
+.ph[data-t=book] .tb::after{content:"";}
+.ph[data-t=book] .band{height:6px;background:var(--c2);border-bottom:1px solid #1b1a17}
+.ph[data-t=book] .rbox{background:transparent;border:1px solid var(--line)}
+.ph[data-t=book] .tile.full{--full-bg:var(--c);--full-tx:#fbf7ee}
+
+/* ══════════ 7 · BLUEPRINT (UML / architecture diagrams) ══════════ */
+.ph[data-t=blue]{--bg:#16457a;--bgimg:linear-gradient(rgba(255,255,255,.11) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.11) 1px,transparent 1px),linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px);--bgsz:60px 60px,60px 60px,12px 12px,12px 12px;
+  --card:rgba(22,69,122,.65);--ink:#eaf2ff;--muted:#a9c3e6;--border:#eaf2ff;--track:rgba(255,255,255,.15);--code-bg:rgba(0,0,0,.15);--seal:transparent;--seal-tx:#eaf2ff;--logo-r:0;--logo-rot:none;--r:2px;--sh:none;
+  --font:"Share Tech Mono",monospace;--fh:"Share Tech Mono",monospace;--mono:"Share Tech Mono",monospace;--fw:400;--hfw:400;
+  --tile-bd:1.5px solid #eaf2ff;--dbox-bd:1.5px solid #eaf2ff;--badge-bg:transparent;--badge-tx:#eaf2ff;--badge-bd:1.5px solid #eaf2ff;--badge-r:50%;--pill-r:0;--bar-r:0;--bar-h:6px;--bar-bd:1px solid rgba(234,242,255,.6);
+  --tb-bg:transparent;--tb-tx:#eaf2ff;--tb-bd:1.5px solid #eaf2ff;--on-tx:#16457a;--lbl-tt:uppercase;--lbl-ls:.14em;--lbl-c:#a9c3e6}
+.ph[data-t=blue] .tile,.ph[data-t=blue] .deck{--line:rgba(234,242,255,.35)!important;--box:rgba(255,255,255,.06)!important}
+.ph[data-t=blue] .bar i{background:#eaf2ff}
+.ph[data-t=blue] .deck{--c:#eaf2ff!important}
+.ph[data-t=blue] .trk b,.ph[data-t=blue] .dn,.ph[data-t=blue] .code .k{color:#eaf2ff}
+.ph[data-t=blue] .deck .tb{--c2:#eaf2ff}
+.ph[data-t=blue] .logo{border:1.5px solid #eaf2ff}
+.ph[data-t=blue] .tile{position:relative;border-style:solid}
+.ph[data-t=blue] .tile::after{content:"";position:absolute;top:-4px;left:-4px;width:6px;height:6px;border:1.5px solid #eaf2ff;background:#16457a}
+.ph[data-t=blue] .lbl::before{content:"FIG. ";opacity:.7}
+.ph[data-t=blue] .badge{box-shadow:inset 0 0 0 3px #16457a,inset 0 0 0 40px var(--c)}
+.ph[data-t=blue] .pill.off{background:transparent;color:#eaf2ff;border:1px dashed #eaf2ff}
+.ph[data-t=blue] .pill.on{background:#eaf2ff;color:#16457a}
+.ph[data-t=blue] .tb h3{font-size:15px;letter-spacing:.14em;text-transform:uppercase}
+.ph[data-t=blue] .tb{margin:0 10px;padding-left:0;padding-right:0}
+.ph[data-t=blue] .dots i,.ph[data-t=blue] .strip i{border-color:#eaf2ff}.ph[data-t=blue] .dots i.on,.ph[data-t=blue] .strip i.on{background:#eaf2ff}
+.ph[data-t=blue] .ring .fl{stroke:#eaf2ff}
+.ph[data-t=blue] .tile.full{--full-bg:rgba(255,255,255,.12);--full-tx:#eaf2ff;border-style:double;border-width:4px}
+.ph[data-t=blue] .stamp{position:absolute;right:12px;bottom:12px;border:1.5px solid #eaf2ff;font:10px "Share Tech Mono",monospace;color:#eaf2ff;display:grid;grid-template-columns:auto auto}
+.ph[data-t=blue] .stamp span{padding:3px 6px;border:.5px solid rgba(234,242,255,.6)}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Java Hub · Theme mocks</h1>
+  <p>Each theme is shown on the hub and on a deck home (Java). Tile states shown: in progress with reviews due, untouched, and fully known.</p>
+</div>
+<div id="out"></div>
+
+<script>
+const THEMES = [
+  { t:"graph",   name:"Graph Paper", tag:"default", insp:"Engineering notebook. The current base design.",
+    pts:["Warm paper on a faint grid","Rounded tiles, one hex per deck","Nunito + JetBrains Mono"], sw:["#f4f1ea","#fffdf8","#a84a26","#2c5d8f","#24272d"] },
+  { t:"javadoc", name:"Javadoc 1.x", insp:"Sun’s API docs around JDK 1.2–1.4: lavender nav bars, blue underlined links, Times.",
+    pts:["Section labels become #CCCCFF table headers","Title bar = the old OVERVIEW · PACKAGE · CLASS nav","Square corners, outset table borders"], sw:["#ffffff","#eeeeff","#ccccff","#0000ee","#551a8b"] },
+  { t:"metal",   name:"Swing Metal", insp:"Java’s own Swing look-and-feel (Metal / Ocean theme, Java 5).",
+    pts:["Glossy blue-grey gradient title bars","Bevelled JButton pills, JProgressBar bars","Arial bold, 1px #7A8A99 borders"], sw:["#eeeeee","#ffffff","#b8cfe5","#6382bf","#7a8a99"] },
+  { t:"phos",    name:"Phosphor", insp:"Green-screen CRT terminal: VT100 era, scanlines, glow.",
+    pts:["All decks share one phosphor green","[JV] badges, > prompts, segmented bars","Inverse-video title bar, VT323 font"], sw:["#050a06","#0c2a14","#1fa645","#41ff6f"] },
+  { t:"amber",   name:"Amber 3270", insp:"Amber mainframe terminal: IBM 3270 sessions, status line at the bottom.",
+    pts:["Amber on brown-black, softer than green","Ruled title bar in caps, ── section rules","IBM Plex Mono, status bar footer"], sw:["#0f0902","#2a1c04","#b37a00","#ffb000"] },
+  { t:"book",    name:"First Edition", insp:"Classic programming-book covers: cream stock, big serif titles, colour band, hard shadow.",
+    pts:["Big serif title with a double rule, no logo","Deck title bar = cover colour band","Garamond text, mono badges, offset shadows"], sw:["#f3ecdc","#fbf7ee","#1b1a17","#a84a26","#2c5d8f"] },
+  { t:"blue",    name:"Blueprint", insp:"UML and architecture diagrams from design books: cyanotype grid, line work.",
+    pts:["White line work on blueprint grid","Ring badges, FIG. labels, corner nodes","Title block stamp, Share Tech Mono"], sw:["#16457a","#a9c3e6","#eaf2ff"] }
+];
+
+const GEAR = '<svg class="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>';
+const ring = p => `<svg class="ring" viewBox="0 0 28 28"><circle class="tr" cx="14" cy="14" r="11"/><circle class="fl" cx="14" cy="14" r="11" style="stroke-dashoffset:${69.1*(1-p)}"/></svg>`;
+const tile = (c, code, name, desc, pill, k, rings, full) => `
+  <div class="tile${full?" full":""}" style="--c:${c}">
+    <div class="t-top"><span class="badge">${code}</span><div><div class="tn">${name}</div><div class="td">${desc}</div></div>${pill}<span class="chev">›</span></div>
+    <div class="trk"><span>Known</span><span class="bar"><i style="width:${k}%"></i></span><b>${k}%</b></div>
+    ${rings}
+  </div>`;
+
+function hub(t){
+  const extra = t==="phos" ? '<span class="cursor"></span>' : "";
+  return `<div class="scr">
+    <div class="hh"><span class="logo">{}</span><div class="ht">Java${extra}<small>Review · Interview prep</small></div>${GEAR}</div>
+    <div class="lbl">Decks</div>
+    ${tile("#a84a26","JV","Java","118 / 280 known",'<span class="pill on">12 due</span>',42,`<div class="rbox">${ring(.6)}<div><div class="rn">6/10</div><div class="rl">Studied</div></div></div>`)}
+    ${tile("#2c5d8f","EE","Jakarta EE","0 / 170 known",'<span class="pill off">All clear</span>',0,`<div class="rbox">${ring(0)}<div><div class="rn">0/10</div><div class="rl">Studied</div></div></div>`)}
+    ${tile("#1d7474","SQL","SQL","All 130 known",'<span class="pill off">All clear</span>',100,"",true)}
+    ${t==="amber" ? '<div class="status"><span>JAVAHUB</span><span>READY</span><span>F1=HELP</span></div>' : ""}
+  </div>`;
+}
+function deck(t){
+  const strip = Array.from({length:30},(_,i)=>`<i class="${[3,4,5,9,10,11,12,16,17,20,21,22,23,24,25,26,27,28,29].includes(i)?"on":""}"></i>`).join("");
+  const dots = Array.from({length:12},(_,i)=>`<i class="${i<4?"on":""}"></i>`).join("");
+  return `<div class="scr deck" style="--c:#a84a26">
+    <div class="tb"><svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg><h3>Java</h3>${GEAR.replace('class="gear"','')}</div>
+    ${t==="book" ? '<div class="band"></div>' : ""}
+    <div class="lbl">Today</div>
+    <div class="dbox"><div class="rbox" style="border:0;background:none;padding:0">${ring(.6)}<div><div class="rn">6/10</div><div class="rl">Studied</div></div></div>
+      <div class="rbox" style="border:0;background:none;padding:0;margin-left:auto">${ring(.4)}<div><div class="rn">5/12</div><div class="rl">Reviewed</div></div></div></div>
+    <div class="cap">Last 30 days · 19 study days · streak 10</div>
+    <div class="strip">${strip}</div>
+    <div class="lbl">Review</div>
+    <div class="dbox"><span class="dg"><span class="dt">Daily Review</span><span class="ds">7 left today</span></span><span class="pill on">7 due</span><span class="chev">›</span></div>
+    <div class="lbl">Study</div>
+    <div class="dbox"><span class="dg"><span class="dt">Study by topic</span><span class="ds">12 topics · 4 complete</span><span class="dots">${dots}</span></span><span class="dn">4/12</span><span class="chev">›</span></div>
+    <div class="dbox"><span class="dg"><span class="dt">All Cards</span><span class="ds">New 140 · Learning 22 · Known 118</span><span class="bar" style="margin-top:6px;display:block"><i style="width:42%"></i></span></span><span class="dn">42%</span><span class="chev">›</span></div>
+    <div class="code"><span class="c">// Write it · LRU cache</span>
+<span class="k">class</span> LRU&lt;K,V&gt; <span class="k">extends</span> LinkedHashMap&lt;K,V&gt; {</div>
+    <div class="foot"><a>References</a></div>
+    ${t==="blue" ? '<div class="stamp"><span>DWG</span><span>JAVA-01</span><span>REV</span><span>2026-11</span></div>' : ""}
+    ${t==="amber" ? '<div class="status"><span>DECK JAVA</span><span>12 DUE</span><span>F3=EXIT</span></div>' : ""}
+  </div>`;
+}
+
+document.getElementById("out").innerHTML = THEMES.map((x,i) => `
+  <section class="theme">
+    <div class="meta">
+      <h2><span class="no">${i+1}</span>${x.name}${x.tag?` <span style="font-size:12px;color:#6f6a61;font-weight:700">· ${x.tag}</span>`:""}</h2>
+      <div class="insp">${x.insp}</div>
+      <ul>${x.pts.map(p=>`<li>${p}</li>`).join("")}</ul>
+      <div class="sw">${x.sw.map(c=>`<i style="background:${c}"></i>`).join("")}</div>
+    </div>
+    <div class="phones">
+      <div class="ph" data-t="${x.t}">${hub(x.t)}</div>
+      <div class="ph" data-t="${x.t}">${deck(x.t)}</div>
+    </div>
+  </section>`).join("");
+</script>
+</body>
+</html>

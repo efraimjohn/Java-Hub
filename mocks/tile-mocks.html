@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deck Tile Colour Mocks</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&family=JetBrains+Mono:wght@700&display=swap">
+<style>
+/* Mock only (2026-11-12): ways to colour the whole deck tile, not just its badge. Graph look, tablet landscape, 2 columns. */
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#f4f1ea;--card:#fffdf8;--ink:#24272d;--muted:#6f6a61;--track:#ece6da;
+  --sans:"Nunito",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+body{font-family:var(--sans);font-weight:600;color:var(--ink);background-color:var(--bg);padding:24px 16px 60px;
+  background-image:linear-gradient(rgba(60,50,30,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(60,50,30,.045) 1px,transparent 1px);background-size:24px 24px}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:24px;font-weight:800}
+.lead{color:var(--muted);font-size:14px;margin:6px 0 4px;max-width:820px;line-height:1.5}
+.opt{margin-top:30px}
+.opt h2{font-size:17px;font-weight:800;display:flex;align-items:center;gap:8px}
+.opt h2 b{font:700 12px var(--mono);background:var(--ink);color:#fff;border-radius:6px;padding:2px 8px}
+.opt p{font-size:13.5px;color:var(--muted);margin:4px 0 12px;line-height:1.5;max-width:820px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}}
+
+/* base tile = today's hub tile */
+.tile{--c2:color-mix(in srgb,var(--c) 78%,#000);--soft:color-mix(in srgb,var(--c) 35%,#fff);--line:color-mix(in srgb,var(--c) 22%,#fff);--box:color-mix(in srgb,var(--c) 7%,#fff);
+  display:flex;flex-direction:column;gap:12px;padding:14px 16px;border-radius:14px;background:var(--card);border:2px solid var(--line);box-shadow:0 2px 6px rgba(44,36,27,.04);overflow:hidden}
+.t-top{display:flex;align-items:center;gap:12px}
+.badge{width:48px;height:48px;border-radius:12px;background:var(--c);color:#fff;display:grid;place-items:center;font:700 .95rem/1 var(--mono);flex:none}
+.t-name{font-size:1.12rem;font-weight:800;line-height:1.25}
+.t-desc{font-size:.85rem;color:var(--muted);margin-top:2px;font-weight:700}
+.due{margin-left:auto;padding:4px 10px;border-radius:999px;font-size:.75rem;font-weight:800;white-space:nowrap;background:var(--box);color:var(--c);border:1px solid var(--line)}
+.due.on{background:var(--c);color:#fff;border-color:var(--c)}
+.chev{color:var(--muted);font-size:1.3rem;margin-left:2px}
+.trk-ln{display:grid;grid-template-columns:4.4em 1fr 2.8em;align-items:center;gap:10px}
+.trk-ln span{font-size:.82rem;font-weight:800;color:var(--muted)}
+.trk-ln b{color:var(--c);font:700 .85rem var(--mono);text-align:right}
+.bar{height:6px;border-radius:999px;background:var(--track);overflow:hidden}
+.bar>i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--soft),var(--c))}
+.ring-box{display:flex;align-items:center;gap:10px;padding:10px;border-radius:12px;background:var(--box);border:1px solid var(--line)}
+.ring-num{font:700 1rem var(--mono)}
+.ring-lbl{font-size:.8rem;color:var(--muted);font-weight:700}
+svg.ring{width:40px;height:40px;transform:rotate(-90deg);flex:none}
+svg.ring circle{fill:none;stroke-width:5}
+svg.ring .track{stroke:var(--line)}
+svg.ring .fill{stroke:var(--c);stroke-linecap:round;stroke-dasharray:100.5}
+
+/* A · soft tint */
+.A .tile{background:color-mix(in srgb,var(--c) 9%,var(--card));border-color:color-mix(in srgb,var(--c) 38%,#fff)}
+.A .ring-box{background:var(--card)}
+.A .bar{background:color-mix(in srgb,var(--c) 14%,#fff)}
+
+/* B · solid colour */
+.B .tile{background:linear-gradient(135deg,var(--c),var(--c2));border-color:var(--c2);color:#fff}
+.B .badge{background:rgba(255,255,255,.2)}
+.B .t-desc,.B .ring-lbl,.B .chev,.B .trk-ln span,.B .trk-ln b{color:rgba(255,255,255,.86)}
+.B .due{background:rgba(255,255,255,.2);color:#fff;border-color:transparent}
+.B .due.on{background:#fff;color:var(--c2)}
+.B .bar{background:rgba(255,255,255,.25)}.B .bar>i{background:#fff}
+.B .ring-box{background:rgba(255,255,255,.15);border-color:transparent}
+.B svg.ring .track{stroke:rgba(255,255,255,.3)}.B svg.ring .fill{stroke:#fff}
+
+/* C · colour header band */
+.C .tile{padding:0;gap:0;border-color:var(--c)}
+.C .t-top{background:var(--c);color:#fff;padding:12px 16px}
+.C .badge{background:rgba(255,255,255,.2)}
+.C .t-desc,.C .chev{color:rgba(255,255,255,.86)}
+.C .due{background:rgba(255,255,255,.2);color:#fff;border-color:transparent}
+.C .due.on{background:#fff;color:var(--c2)}
+.C .body{padding:12px 16px 14px;display:flex;flex-direction:column;gap:12px}
+
+/* D · colour side bar + tint */
+.D .tile{border-left:10px solid var(--c);background:color-mix(in srgb,var(--c) 5%,var(--card));border-color:var(--line);border-left-color:var(--c)}
+.D .ring-box{background:var(--card)}
+
+/* E · solid top, white stats panel */
+.E .tile{background:var(--c);border-color:var(--c2);color:#fff;padding:14px 10px 10px;gap:10px}
+.E .t-top{padding:0 6px}
+.E .badge{background:rgba(255,255,255,.2)}
+.E .t-desc,.E .chev{color:rgba(255,255,255,.86)}
+.E .due{background:rgba(255,255,255,.2);color:#fff;border-color:transparent}
+.E .due.on{background:#fff;color:var(--c2)}
+.E .body{background:var(--card);color:var(--ink);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Deck tile colour · mocks</h1>
+  <p class="lead">Five ways to colour the whole tile. Same content and the same deck colours as now; shown at tablet landscape, two columns. The second tile in each set shows a deck with reviews due, so you can see the pill and progress bars in use.</p>
+  <div id="out"></div>
+</div>
+<script>
+const DECKS = [
+  { code:"JV", name:"Java", c:"#a84a26", desc:"0 / 123 points known", pct:0, due:0, st:"0/3", p:0 },
+  { code:"EE", name:"Jakarta EE", c:"#2c5d8f", desc:"14 / 60 points known", pct:23, due:6, st:"2/3", p:.66 },
+  { code:"SQL", name:"SQL", c:"#1d7474", desc:"0 / 58 points known", pct:0, due:0, st:"0/3", p:0 },
+  { code:"SP", name:"Spring", c:"#2f7a3e", desc:"31 / 61 points known", pct:51, due:0, st:"3/3", p:1 }
+];
+const ring = p => `<svg class="ring" viewBox="0 0 40 40"><circle class="track" cx="20" cy="20" r="16"/><circle class="fill" cx="20" cy="20" r="16" stroke-dashoffset="${100.5 * (1 - p)}"/></svg>`;
+function tile(d, wrapBody){
+  const top = `<div class="t-top"><span class="badge">${d.code}</span><div><div class="t-name">${d.name}</div><div class="t-desc">${d.desc}</div></div><span class="due${d.due ? " on" : ""}">${d.due ? d.due + " due" : "All clear"}</span><span class="chev">›</span></div>`;
+  const rest = `<div class="trk-ln"><span>Known</span><span class="bar"><i style="width:${d.pct}%"></i></span><b>${d.pct}%</b></div>
+    <div class="ring-box">${ring(d.p)}<div><div class="ring-num">${d.st}</div><div class="ring-lbl">Studied</div></div></div>`;
+  return `<div class="tile" style="--c:${d.c}">${top}${wrapBody ? `<div class="body">${rest}</div>` : rest}</div>`;
+}
+const OPTS = [
+  ["A", "Soft tint", "The whole tile takes a light wash of the deck colour, with a stronger border. Closest to today; text stays dark, so it reads the same.", false],
+  ["B", "Solid colour", "The tile is the deck colour with white text. Strongest look. Today this style means \"deck finished\", so that signal would need a new one (for example a check mark).", false],
+  ["C", "Colour header", "A solid colour band holds the name and the due pill; the stats sit on white underneath. Colourful, and the numbers stay easy to read.", true],
+  ["D", "Colour side bar", "A thick colour bar on the left edge plus a faint tint. The most restrained option.", false],
+  ["E", "Solid frame, white panel", "The tile is solid colour and the stats sit in a white panel inside it. As bold as B, but progress stays dark-on-light.", true]
+];
+document.getElementById("out").innerHTML = OPTS.map(o => `<section class="opt ${o[0]}"><h2><b>${o[0]}</b>${o[1]}</h2><p>${o[2]}</p><div class="grid">${DECKS.map(d => tile(d, o[3])).join("")}</div></section>`).join("");
+</script>
+</body>
+</html>

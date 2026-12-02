@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Java Hub Update Mocks</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+/* Mock only — proposed additions to the Java hub (2026-11-12). Each phone scrolls. */
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--page:#e9e6df;--bg:#faf8f4;--card:#fff;--ink:#2b2620;--muted:#6b6259;--border:#e7dfd3;--track:#efe9df;--code:#f5f1ea;
+  --c:#a84a26;--box:color-mix(in srgb,var(--c) 8%,#fff);--line:color-mix(in srgb,var(--c) 25%,#fff);
+  --right:#2f7a4f;--wrong:#b8432f;--warn:#c98a1b;--blue:#2c5d8f;--gold:#c99a2e;
+  --sans:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+body{font-family:var(--sans);background:var(--page);color:var(--ink);padding:24px 16px 60px}
+.page-h{max-width:1200px;margin:0 auto 20px}.page-h h1{font-size:26px;font-weight:800}
+.page-h p{color:#5f5a52;margin-top:6px;font-weight:600;max-width:860px;line-height:1.5;font-size:14.5px}
+.row{max-width:1200px;margin:0 auto 34px;display:grid;grid-template-columns:260px 1fr;gap:22px;align-items:start}
+@media(max-width:780px){.row{grid-template-columns:1fr}}
+.meta h2{font-size:18px;font-weight:800;display:flex;gap:8px;align-items:center}
+.num{font:700 12px var(--mono);background:#24272d;color:#fff;border-radius:6px;padding:2px 7px}
+.meta p{font-size:13.5px;color:#4d4a45;font-weight:600;line-height:1.5;margin-top:6px}
+.meta ul{font-size:13px;line-height:1.5;padding-left:18px;margin-top:8px;font-weight:600;color:#4d4a45}
+.phones{display:flex;gap:18px;flex-wrap:wrap}
+.ph{width:330px;height:700px;border-radius:30px;border:8px solid #1c1c1e;overflow:hidden;position:relative;box-shadow:0 10px 30px rgba(0,0,0,.18);flex:none;background:var(--bg)}
+.scr{position:absolute;inset:0;overflow-y:auto;font-weight:600;font-size:14px}.scr::-webkit-scrollbar{width:0}
+.tb{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:12px;padding:28px 14px 12px;background:var(--bg);border-bottom:1px solid var(--border)}
+.tb svg{width:20px;height:20px;fill:none;stroke:var(--ink);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.tb h3{flex:1;font-size:16px;font-weight:800}.tb h3 b{color:var(--c)}
+.tb .tm{font:700 13px var(--mono);color:var(--wrong);background:color-mix(in srgb,var(--wrong) 10%,#fff);padding:4px 8px;border-radius:8px}
+.body{padding:12px 14px 26px}
+.lbl{font-size:14px;font-weight:800;margin:16px 2px 8px}.lbl:first-child{margin-top:2px}
+.sub{font-size:12px;color:var(--muted);margin:-4px 2px 8px}
+.box{background:var(--card);border:1px solid var(--border);border-radius:16px;margin-bottom:10px}
+.rowi{display:flex;align-items:center;gap:12px;padding:12px 13px}
+.ico{width:40px;height:40px;border-radius:11px;background:var(--c);display:grid;place-items:center;flex:none;color:#fff;font:700 12px var(--mono)}
+.ico svg{width:21px;height:21px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.g{flex:1;min-width:0}.t{display:block;font-size:14.5px;font-weight:800}.s{display:block;font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.35}
+.chev{color:var(--muted);font-size:18px}
+.pill{font:800 10.5px var(--sans);padding:3px 8px;border-radius:999px;background:var(--box);color:var(--c);border:1px solid var(--line);white-space:nowrap}
+.pill.b{background:var(--blue);color:#fff;border-color:var(--blue)}
+.pill.g{background:var(--right);color:#fff;border-color:var(--right);flex:none}
+.bar{display:block;height:4px;border-radius:9px;background:var(--track);margin-top:7px;overflow:hidden}.bar i{display:block;height:100%;background:var(--c)}
+.new{font:800 9px var(--mono);background:var(--warn);color:#fff;border-radius:5px;padding:1px 5px;margin-left:6px;vertical-align:2px}
+/* hub head */
+.hh{display:flex;align-items:center;gap:10px;padding:30px 14px 4px}
+.logo{width:32px;height:32px;border-radius:9px;background:#b5502a;display:grid;place-items:center;color:#fff;font:700 13px var(--mono);flex:none}
+.ht{flex:1;font-size:18px;font-weight:800;line-height:1.15}.ht small{display:block;font-size:10.5px;color:var(--muted);font-weight:700;margin-top:2px}
+.ht small b{color:var(--c)}
+.hh svg{width:20px;height:20px;fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;flex:none}
+.tile{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:11px 12px;margin-bottom:9px;display:flex;align-items:center;gap:10px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sb{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.sb .ico{width:34px;height:34px;font-size:10.5px;border-radius:9px}
+.sb .ico{color:#fff;font-size:10.5px}
+.sb b{font-size:13px}.sb span{font-size:10.5px;color:var(--muted);line-height:1.3}
+/* content blocks */
+.h{font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:14px 2px 6px}
+.p{font-size:13.5px;line-height:1.5;margin:0 2px}
+.key{padding:10px 12px;border-radius:12px;background:var(--box);border-left:4px solid var(--c);font-size:13.5px;line-height:1.5;font-weight:700}
+code{font:500 .86em var(--mono);background:var(--code);border:1px solid var(--border);border-radius:5px;padding:0 4px}
+pre{background:var(--code);border:1px solid var(--border);border-radius:12px;padding:10px 11px;font:500 11px/1.6 var(--mono);white-space:pre;overflow-x:auto}
+pre .k{color:var(--c);font-weight:700}pre .c{color:var(--muted)}pre .q{color:#7a3a1c}
+.tabs{display:flex;gap:5px;margin-bottom:8px;overflow-x:auto}.tabs span{padding:6px 10px;border-radius:9px;border:1px solid var(--border);background:var(--card);font-size:11.5px;font-weight:800;white-space:nowrap;color:var(--muted)}
+.tabs span.on{background:var(--c);color:#fff;border-color:var(--c)}
+.drill{border:1.5px dashed color-mix(in srgb,var(--blue) 55%,#fff);background:color-mix(in srgb,var(--blue) 5%,#fff);border-radius:14px;padding:11px;margin-bottom:9px}
+.drill .dh{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.drill .dh b{font-size:12.5px;color:var(--blue)}
+.ta{margin-top:8px;padding:10px;border-radius:10px;border:1.5px solid var(--border);background:#fff;font:500 11.5px/1.5 var(--mono);color:var(--muted);min-height:58px}
+.btn{display:block;margin-top:10px;padding:12px;border-radius:12px;background:var(--ink);color:#fff;text-align:center;font-weight:800;font-size:13.5px}
+.btn.o{background:var(--card);color:var(--c);border:2px solid var(--c)}
+.btn.c{background:var(--c)}
+.iq{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px 11px;margin-bottom:7px}
+.iq .top{display:flex;gap:5px;margin-bottom:5px;flex-wrap:wrap}
+.iq b{font-size:13.5px;line-height:1.35;display:block}
+.iq .rev{margin-top:7px;font-size:12px;color:var(--c);font-weight:800}
+.ma{margin-top:8px;padding:10px 12px;border-radius:12px;background:var(--card);border:1px solid var(--border);font-size:13px;line-height:1.5}
+.ma h5{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--c);margin:8px 0 3px}.ma h5:first-child{margin-top:0}
+.ma ul{padding-left:16px}
+.grade{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:10px}
+.grade span{text-align:center;padding:10px 4px;border-radius:12px;font-weight:800;font-size:12.5px;border:2px solid}
+.g1{border-color:var(--wrong);color:var(--wrong)}.g2{background:var(--c);border-color:var(--c);color:#fff}.g3{border-color:var(--c);color:var(--c)}
+/* cert */
+.cert{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:12px;margin-bottom:10px}
+.cert .ct{display:flex;gap:10px;align-items:center}
+.cert .badge{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font:700 10px/1.1 var(--mono);color:#fff;text-align:center;flex:none}
+.facts{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:10px}
+.facts div{background:var(--track);border-radius:9px;padding:6px 7px;font-size:10.5px;color:var(--muted);font-weight:700}
+.facts b{display:block;font:700 13px var(--mono);color:var(--ink)}
+.steps{counter-reset:s;display:flex;flex-direction:column;gap:7px}
+.steps div{counter-increment:s;display:grid;grid-template-columns:22px 1fr;gap:8px;font-size:13px;line-height:1.45}
+.steps div::before{content:counter(s);width:22px;height:22px;border-radius:50%;background:var(--c);color:#fff;font:700 11px/22px var(--mono);text-align:center}
+.cov{display:grid;grid-template-columns:1fr 64px 34px;gap:8px;align-items:center;font-size:12px;padding:6px 0;border-top:1px solid var(--border)}
+.cov:first-child{border-top:0}.cov .bar{margin:0}.cov b{font:700 11px var(--mono);color:var(--c);text-align:right}
+.mk{display:flex;align-items:center;gap:10px;padding:11px 12px}
+.ring{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font:700 10px var(--mono);flex:none}
+.note{font-size:11px;color:var(--muted);line-height:1.45;margin:8px 2px}
+/* exam */
+.eq{font-size:14px;font-weight:800;line-height:1.4;margin:4px 2px 8px}
+.ch{font-size:11.5px;color:var(--blue);font-weight:800;margin:0 2px 8px}
+.opt{display:flex;gap:9px;align-items:flex-start;padding:10px 11px;border-radius:11px;border:1.5px solid var(--border);background:var(--card);font-size:12.5px;line-height:1.4;margin-bottom:6px;font-family:var(--mono)}
+.opt i{width:17px;height:17px;border-radius:4px;border:2px solid var(--c);flex:none;margin-top:1px}.opt.on{border-color:var(--c)}.opt.on i{background:var(--c)}
+.navg{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;margin-top:12px}
+.navg i{aspect-ratio:1;border-radius:4px;background:var(--track);font:700 8px/1 var(--mono);display:grid;place-items:center;color:var(--muted);font-style:normal}
+.navg i.a{background:var(--c);color:#fff}.navg i.f{background:var(--warn);color:#fff}.navg i.cur{outline:2px solid var(--ink)}
+.erow{display:flex;gap:7px;margin-top:10px}.erow span{flex:1;text-align:center;padding:10px 4px;border-radius:11px;border:1.5px solid var(--border);background:var(--card);font-weight:800;font-size:12px}
+.score{text-align:center;padding:16px 0 6px}.score b{display:block;font:700 40px var(--mono);color:var(--right)}.score span{font-size:12px;color:var(--muted)}
+/* supplements */
+.cmd{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px;line-height:1.4;padding:9px 11px;border-top:1px solid var(--border);align-items:start}
+.cmd:first-child{border-top:0}
+.cmd code{font-size:11px;white-space:nowrap}.cmd span{color:#4d4a45}
+.qi{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.qi div{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:8px;font-size:11.5px;line-height:1.4}
+.qi b{display:block;font-size:9.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--c);margin-bottom:2px}
+.why{padding:10px 12px;border-radius:12px;background:#fff6dc;border:1px solid #ecd9a4;font-size:12.5px;line-height:1.5;color:#3d2c06;margin-bottom:8px}
+.why b{color:#8a6410}
+.refs ul{padding-left:18px;font-size:12.5px;line-height:1.5;display:flex;flex-direction:column;gap:5px}
+.refs a{color:var(--c);font-weight:700}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Java hub · proposed update (mock)</h1>
+  <p>Goal: review for and pass a <b>senior Java developer</b> role and the <b>official certifications</b> (Oracle OCP Java SE, Spring Certified Professional). New: subtitle, Interview prep section, Certifications with mock exams and "how to get", Code drills in every lesson, interview questions per point and per chapter, a Supplements deck, and a "Why this deck" page in every deck's References. Each phone scrolls.</p>
+</div>
+<div id="out"></div>
+
+<script>
+const BACK = '<svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>';
+const X = '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+const GEAR = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>';
+const I = {
+  mic:'<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+  cert:'<svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="6"/><path d="M8.5 14 7 22l5-3 5 3-1.5-8"/></svg>',
+  clock:'<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>',
+  box:'<svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/></svg>',
+  code:'<svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>'
+};
+const ph = (title, body, o = {}) => `<div class="ph"><div class="scr">${o.nohead ? "" : `<div class="tb">${o.x ? X : BACK}<h3>${title}</h3>${o.timer ? `<span class="tm">${o.timer}</span>` : ""}${o.gear ? GEAR : ""}</div>`}<div class="body">${body}</div></div></div>`;
+const deckTile = (c, code, name, s) => `<div class="tile" style="--c:${c};border-color:color-mix(in srgb,${c} 25%,#fff)"><span class="ico" style="background:${c}">${code}</span><span class="g"><span class="t">${name}</span><span class="s">${s}</span><span class="bar"><i style="width:12%;background:${c}"></i></span></span><span class="chev">›</span></div>`;
+
+/* 1 · Hub home */
+const HUB = ph("", `
+  <div class="hh" style="padding:18px 2px 10px"><span class="logo">{}</span><span class="ht">Java<small>Senior Java developer · <b>OCP Java SE</b> & <b>Spring Professional</b> certification prep</small></span>${GEAR}</div>
+  <div class="lbl">Decks</div>
+  ${deckTile("#a84a26","JV","Java","14 / 116 points known · OCP objectives mapped")}
+  ${deckTile("#2c5d8f","EE","Jakarta EE","0 / 60 points known")}
+  ${deckTile("#1d7474","SQL","SQL","0 / 58 points known")}
+  ${deckTile("#2f7a3e","SP","Spring","0 / 61 points known · Spring Pro objectives mapped")}
+  ${deckTile("#9e3650","SD","System Design","0 / 47 points known")}
+  <div class="lbl">Prepare<span class="new">NEW</span></div>
+  <div class="box"><div class="rowi"><span class="ico" style="background:#2c5d8f">${I.mic}</span><span class="g"><span class="t">Senior interview prep</span><span class="s">600+ questions with model answers · technical, coding, design, behavioural</span></span><span class="chev">›</span></div></div>
+  <div class="box"><div class="rowi"><span class="ico" style="background:#c99a2e">${I.cert}</span><span class="g"><span class="t">Certifications</span><span class="s">OCP Java SE 21 · OCP Java SE 17 · Spring Professional · mock exams</span></span><span class="chev">›</span></div></div>
+  <div class="box"><div class="rowi"><span class="ico" style="background:#24272d">${I.clock}</span><span class="g"><span class="t">Mock Interview</span><span class="s">10 mixed questions · timed</span></span><span class="chev">›</span></div></div>
+  <div class="lbl">Supplements<span class="new">NEW</span></div>
+  <div class="box"><div class="rowi"><span class="ico" style="background:#5c6b1e">${I.box}</span><span class="g"><span class="t">Tools & web stack</span><span class="s">bash · HTML · CSS · XML · JSON · TypeScript · Angular · Node.js · git · nginx · Docker</span></span><span class="chev">›</span></div></div>`, { nohead: true });
+
+/* 2 · Lesson: code drills + interview questions */
+const LESSON = ph("4.1 HashMap internals", `
+  <div class="key">An array of buckets. <code>hashCode</code> picks the bucket, <code>equals</code> picks the entry.</div>
+  <div class="h">Examples<span class="new">MORE</span></div>
+  <div class="tabs"><span class="on">Basic</span><span>Custom key</span><span>Bad hashCode</span><span>Java 7 vs 8</span></div>
+<pre><span class="k">record</span> Sku(String code, <span class="k">int</span> size) {}
+Map&lt;Sku, Integer&gt; stock = <span class="k">new</span> HashMap&lt;&gt;();
+stock.put(<span class="k">new</span> Sku(<span class="q">"TEE"</span>, 2), 10);
+stock.get(<span class="k">new</span> Sku(<span class="q">"TEE"</span>, 2));   <span class="c">// 10 — record equals/hashCode</span></pre>
+  <div class="h">Code drills · 4<span class="new">NEW</span></div>
+  <div class="drill"><div class="dh"><b>What prints?</b><span class="pill">exam style</span></div>
+<pre>Map&lt;String,Integer&gt; m = <span class="k">new</span> HashMap&lt;&gt;();
+m.put(<span class="k">null</span>, 1); m.put(<span class="k">null</span>, 2);
+System.out.println(m.size() + <span class="q">" "</span> + m.get(<span class="k">null</span>));</pre></div>
+  <div class="drill"><div class="dh"><b>Fix the bug</b><span class="pill">code</span></div>
+<pre><span class="k">class</span> Key { String id;
+  <span class="k">public boolean</span> equals(Object o) {...} }</pre><div class="ta">// type the missing method…</div></div>
+  <div class="drill"><div class="dh"><b>Write it</b><span class="pill">from memory</span></div><span class="p" style="font-size:12.5px">Count word frequency in a <code>List&lt;String&gt;</code> with a HashMap.</span><div class="ta">// your code…</div></div>
+  <div class="h">Interview questions · 5<span class="new">NEW</span></div>
+  <div class="iq"><div class="top"><span class="pill b">Asked often</span><span class="pill">Mid</span></div><b>How does HashMap work internally?</b><div class="rev">Show model answer ›</div></div>
+  <div class="iq"><div class="top"><span class="pill b">Senior follow-up</span><span class="pill">Senior</span></div><b>Why must capacity be a power of two?</b><div class="rev">Show model answer ›</div></div>
+  <div class="iq"><div class="top"><span class="pill b">Senior follow-up</span></div><b>What changed in Java 8 for collisions?</b><div class="rev">Show model answer ›</div></div>`);
+
+/* 3 · Interview prep home */
+const IP = ph("Senior interview prep", `
+  <div class="p" style="font-size:12.5px;color:var(--muted)">Questions asked in senior Java interviews, each with a model answer you say out loud, then grade yourself. Graded questions join Daily Review.</div>
+  <div class="lbl">Rounds</div>
+  <div class="grid2">
+    <div class="sb"><span class="ico" style="background:#a84a26">${I.code}</span><b>Technical</b><span>Java, Spring, JPA, SQL · 420 Qs</span></div>
+    <div class="sb"><span class="ico" style="background:#2c5d8f">{ }</span><b>Coding round</b><span>Live-coding tasks with solutions · 60</span></div>
+    <div class="sb"><span class="ico" style="background:#9e3650">SD</span><b>System design</b><span>Design prompts with walk-throughs · 25</span></div>
+    <div class="sb"><span class="ico" style="background:#5c6b1e">${I.mic}</span><b>Behavioural</b><span>STAR prompts for seniors · 40</span></div>
+  </div>
+  <div class="lbl">By deck</div>
+  <div class="box"><div class="rowi"><span class="ico">JV</span><span class="g"><span class="t">Java</span><span class="s">14 chapters · 180 questions · 32 practised</span><span class="bar"><i style="width:18%"></i></span></span><span class="chev">›</span></div></div>
+  <div class="box"><div class="rowi"><span class="ico" style="background:#2f7a3e">SP</span><span class="g"><span class="t">Spring</span><span class="s">11 chapters · 110 questions</span><span class="bar"><i style="width:0"></i></span></span><span class="chev">›</span></div></div>
+  <div class="box"><div class="rowi"><span class="ico" style="background:#2c5d8f">EE</span><span class="g"><span class="t">Jakarta EE & JPA</span><span class="s">12 chapters · 70 questions</span></span><span class="chev">›</span></div></div>
+  <div class="lbl">Quick drills</div>
+  <div class="box"><div class="rowi"><span class="g"><span class="t">Top 50 most-asked</span><span class="s">The questions that show up in almost every Java interview</span></span><span class="pill g">Start</span></div></div>
+  <div class="box"><div class="rowi"><span class="g"><span class="t">Senior follow-ups only</span><span class="s">The "why" and "what if" questions after the basics</span></span><span class="pill">Start</span></div></div>`);
+
+/* 4 · Interview question card */
+const IQ = ph("Java · Concurrency", `
+  <div class="note" style="margin-top:0">12 / 18 · say your answer out loud first</div>
+  <div class="iq" style="padding:13px"><div class="top"><span class="pill b">Asked often</span><span class="pill">Senior</span><span class="pill">2–3 min</span></div>
+  <b style="font-size:15px">How would you avoid a deadlock between two money transfers A→B and B→A?</b></div>
+  <div class="ma">
+    <h5>Short answer</h5>Always lock both accounts in a fixed global order, e.g. by account id.
+    <h5>Explain</h5><ul><li>Deadlock needs a circular wait; a fixed order removes it.</li><li>Alternative: <code>tryLock</code> with a timeout and retry.</li><li>Confirm in prod with a thread dump ("Found one Java-level deadlock").</li></ul>
+    <h5>Code</h5>
+<pre>Account first = a.id() &lt; b.id() ? a : b;
+Account second = first == a ? b : a;
+<span class="k">synchronized</span> (first) { <span class="k">synchronized</span> (second) { move(a, b, amt); } }</pre>
+    <h5>Expect next</h5><ul><li>What if accounts live in different databases?</li><li>How would the DB do it instead (SELECT … FOR UPDATE in id order)?</li></ul>
+  </div>
+  <div class="grade"><span class="g1">Missed</span><span class="g2">Got it</span><span class="g3">Nailed it</span></div>
+  <div class="note">Lesson: 8.6 Deadlock, livelock, starvation ›</div>`);
+
+/* 5 · Certifications list */
+const CL = ph("Certifications", `
+  <div class="cert"><div class="ct"><span class="badge" style="background:#c74634">OCP<br>21</span><span class="g"><span class="t">Java SE 21 Developer Professional</span><span class="s">Oracle · exam 1Z0-830</span></span><span class="pill g">Target</span></div>
+  <div class="facts"><div><b>50</b>questions</div><div><b>120m</b>time</div><div><b>$245</b>approx.</div></div>
+  <span class="bar"><i style="width:22%;background:#c74634"></i></span><div class="note" style="margin:6px 0 0">Readiness 22% · best mock 31/50</div></div>
+  <div class="cert"><div class="ct"><span class="badge" style="background:#c74634;opacity:.85">OCP<br>17</span><span class="g"><span class="t">Java SE 17 Developer Professional</span><span class="s">Oracle · exam 1Z0-829</span></span></div>
+  <div class="facts"><div><b>50</b>questions</div><div><b>90m</b>time</div><div><b>$245</b>approx.</div></div></div>
+  <div class="cert"><div class="ct"><span class="badge" style="background:#2f7a3e">SPRING<br>PRO</span><span class="g"><span class="t">Spring Certified Professional</span><span class="s">Broadcom (VMware) · exam 2V0-72.22</span></span></div>
+  <div class="facts"><div><b>60</b>questions</div><div><b>130m</b>time</div><div><b>300</b>scaled pass</div></div></div>
+  <div class="note">Jakarta EE: no active vendor exam to target — covered by the senior interview track instead.<br>Facts from official exam guides; always re-check the provider page before booking.</div>`);
+
+/* 6 · Cert detail */
+const CD = ph("OCP Java SE 21", `
+  <div class="tabs"><span class="on">How to get it</span><span>Objectives</span><span>Mock exams</span></div>
+  <div class="steps">
+    <div><span><b>Provider:</b> Oracle University. Exam <code>1Z0-830</code>, Java SE 21 Developer Professional.</span></div>
+    <div><span><b>Buy:</b> exam voucher on Oracle's education site (about US$245; price varies by country).</span></div>
+    <div><span><b>Take:</b> online proctored — webcam, quiet room, ID. 50 multiple-choice questions, 120 minutes.</span></div>
+    <div><span><b>Result:</b> score shown after the exam; digital badge and certificate via Oracle CertView.</span></div>
+  </div>
+  <div class="h">Objective coverage</div>
+  <div class="box" style="padding:6px 11px">
+    <div class="cov"><span>Primitives, Strings, text</span><span class="bar"><i style="width:70%"></i></span><b>70%</b></div>
+    <div class="cov"><span>Control flow & switch patterns</span><span class="bar"><i style="width:55%"></i></span><b>55%</b></div>
+    <div class="cov"><span>OOP, records, sealed</span><span class="bar"><i style="width:60%"></i></span><b>60%</b></div>
+    <div class="cov"><span>Exceptions</span><span class="bar"><i style="width:50%"></i></span><b>50%</b></div>
+    <div class="cov"><span>Collections & generics</span><span class="bar"><i style="width:65%"></i></span><b>65%</b></div>
+    <div class="cov"><span>Streams & lambdas</span><span class="bar"><i style="width:45%"></i></span><b>45%</b></div>
+    <div class="cov"><span>Modules</span><span class="bar"><i style="width:10%"></i></span><b>10%</b></div>
+    <div class="cov"><span>Concurrency, virtual threads</span><span class="bar"><i style="width:40%"></i></span><b>40%</b></div>
+    <div class="cov"><span>I/O & NIO.2</span><span class="bar"><i style="width:5%"></i></span><b>5%</b></div>
+    <div class="cov"><span>Localization</span><span class="bar"><i style="width:0"></i></span><b>0%</b></div>
+  </div>
+  <div class="note">Coverage = share of objective drills you've passed. Tap an objective to drill it.</div>
+  <div class="h">Mock exams</div>
+  <div class="box"><div class="mk"><span class="ring" style="background:var(--box);color:var(--c)">31</span><span class="g"><span class="t">Mock exam 1</span><span class="s">50 Qs · 120 min · best 31/50 (62%)</span></span><span class="chev">›</span></div></div>
+  <div class="box"><div class="mk"><span class="ring" style="background:var(--track);color:var(--muted)">—</span><span class="g"><span class="t">Mock exam 2</span><span class="s">50 Qs · 120 min · not taken</span></span><span class="chev">›</span></div></div>
+  <div class="box"><div class="mk"><span class="ring" style="background:var(--track);color:var(--muted)">—</span><span class="g"><span class="t">Objective drill</span><span class="s">10 Qs from your weakest objective</span></span><span class="chev">›</span></div></div>`);
+
+/* 7 · Mock exam question */
+const EX = ph("Mock exam 1", `
+  <div class="note" style="margin-top:0;display:flex;justify-content:space-between"><span>Question 12 of 50</span><span>⚑ Mark for review</span></div>
+  <div class="eq">Which two statements are true about this code?</div>
+  <div class="ch">Choose two.</div>
+<pre><span class="k">sealed interface</span> Shape <span class="k">permits</span> Circle, Square {}
+<span class="k">record</span> Circle(<span class="k">double</span> r) <span class="k">implements</span> Shape {}
+<span class="k">final class</span> Square <span class="k">implements</span> Shape {}
+<span class="k">static double</span> area(Shape s) {
+  <span class="k">return switch</span> (s) {
+    <span class="k">case</span> Circle c -&gt; Math.PI * c.r() * c.r();
+    <span class="k">case</span> Square q -&gt; 1;
+  };
+}</pre>
+  <div class="opt on"><i></i>The switch compiles without a default branch.</div>
+  <div class="opt"><i></i>Square must be declared non-sealed.</div>
+  <div class="opt on"><i></i>Adding a Triangle to permits breaks area() at compile time.</div>
+  <div class="opt"><i></i>Circle needs an explicit constructor.</div>
+  <div class="opt"><i></i>The code fails at runtime with MatchException.</div>
+  <div class="navg">${Array.from({length:50},(_, i)=>`<i class="${i===11?"cur a":i<11?"a":[3,8].includes(i)?"f":""}">${i+1}</i>`).join("")}</div>
+  <div class="erow"><span>‹ Prev</span><span>Review marked</span><span>Next ›</span></div>`, { x: true, timer: "1:24:07" });
+
+/* 8 · Mock result */
+const RES = ph("Mock exam 1 · result", `
+  <div class="score"><b>68%</b><span>34 / 50 · passing target 68% (practice threshold)</span></div>
+  <div class="h">By objective</div>
+  <div class="box" style="padding:6px 11px">
+    <div class="cov"><span>OOP, records, sealed</span><span class="bar"><i style="width:86%;background:var(--right)"></i></span><b>6/7</b></div>
+    <div class="cov"><span>Streams & lambdas</span><span class="bar"><i style="width:50%;background:var(--warn)"></i></span><b>4/8</b></div>
+    <div class="cov"><span>Concurrency</span><span class="bar"><i style="width:40%;background:var(--wrong)"></i></span><b>2/5</b></div>
+    <div class="cov"><span>Modules</span><span class="bar"><i style="width:33%;background:var(--wrong)"></i></span><b>1/3</b></div>
+  </div>
+  <span class="btn c">Review 16 wrong answers</span>
+  <span class="btn o">Drill weakest: Modules</span>
+  <div class="note">Every explanation links to its lesson and cites the JLS / JDK docs.</div>`);
+
+/* 9 · Supplements deck */
+const sub = (c, code, name, s) => `<div class="sb"><span class="ico" style="background:${c}">${code}</span><b>${name}</b><span>${s}</span></div>`;
+const SUP = ph("<b>Tools & web stack</b>", `
+  <div class="p" style="font-size:12.5px;color:var(--muted)">What a Java senior touches around the code. Each subdeck: what it is, what you use it for, the commands you'll type, and a short quiz.</div>
+  <div class="lbl">Command line & delivery</div>
+  <div class="grid2">${sub("#3b4a5c",">_","bash","shell, files, pipes · 40 cmds")}${sub("#b5502a","git","git","branch, rebase, recover · 45")}${sub("#1d63a6","🐳".replace("🐳","DK"),"Docker","images, compose · 35")}${sub("#2f7a3e","NG","nginx","reverse proxy, TLS · 20")}</div>
+  <div class="lbl">Data formats</div>
+  <div class="grid2">${sub("#8a6a1c","{}","JSON","syntax, Jackson · 15")}${sub("#6d4fa0","&lt;/&gt;","XML","XSD, XPath, JAXB · 18")}</div>
+  <div class="lbl">Front end</div>
+  <div class="grid2">${sub("#c0392b","H","HTML","semantics, forms · 20")}${sub("#2c5d8f","C","CSS","box model, flex, grid · 22")}${sub("#2f6db5","TS","TypeScript","types, generics · 25")}${sub("#b52e31","A","Angular","components, DI, RxJS · 30")}${sub("#3c873a","N","Node.js","npm, runtime, scripts · 20")}</div>`);
+
+/* 10 · Subdeck page (git) */
+const GIT = ph("git", `
+  <div class="tabs"><span class="on">Quick info</span><span>Commands</span><span>Workflows</span><span>Quiz</span></div>
+  <div class="qi">
+    <div><b>What</b>Distributed version control: every clone has full history.</div>
+    <div><b>Used for</b>Branching, code review (PRs), releases, rollbacks.</div>
+    <div><b>Key idea</b>Commits form a graph; branches are just pointers.</div>
+    <div><b>Senior angle</b>Rebase vs merge, recovering lost work, clean history.</div>
+  </div>
+  <div class="h">Everyday commands</div>
+  <div class="box">
+    <div class="cmd"><code>git switch -c feat/x</code><span>New branch and switch to it</span></div>
+    <div class="cmd"><code>git add -p</code><span>Stage changes hunk by hunk</span></div>
+    <div class="cmd"><code>git commit --amend</code><span>Fix the last commit</span></div>
+    <div class="cmd"><code>git rebase -i main</code><span>Clean up commits before a PR</span></div>
+    <div class="cmd"><code>git stash</code><span>Park work in progress; <b>stash pop</b> restores it</span></div>
+    <div class="cmd"><code>git reflog</code><span>Find "lost" commits after a bad reset</span></div>
+    <div class="cmd"><code>git bisect</code><span>Binary-search the commit that broke it</span></div>
+    <div class="cmd"><code>git revert &lt;sha&gt;</code><span>Undo a pushed commit safely</span></div>
+  </div>
+  <div class="h">Look-alike</div>
+  <div class="why"><b>merge vs rebase:</b> merge keeps history as it happened (extra merge commit); rebase rewrites your commits on top — never rebase shared branches.</div>`);
+
+/* 11 · References: why this deck */
+const REF = ph("References", `
+  <div class="h" style="margin-top:2px">Why this deck</div>
+  <div class="why"><b>Java</b> is the core of both targets: the OCP Java SE exam tests it line by line, and senior interviews open with it (OOP, collections, concurrency, JVM).</div>
+  <div class="refs"><ul>
+    <li><b>Chapters follow</b> the OCP Java SE 21 objectives plus the topics senior interviews add (JVM tuning, upgrades, patterns).</li>
+    <li><b>Legacy notes</b> because many PH enterprises still run Java 8/11.</li>
+    <li><b>Left out:</b> Swing/JavaFX, applets, JNI — rarely asked and not on the exam.</li></ul></div>
+  <div class="h">Exam map</div>
+  <div class="refs"><ul><li>OCP 1Z0-830 objectives → chapters 1–7, 9–11, 14</li><li>Senior interview topics → chapters 8, 10–13</li></ul></div>
+  <div class="h">Sources</div>
+  <div class="refs"><ul>
+    <li><a>Java Language Specification (SE 21)</a></li><li><a>Java SE 21 API docs</a></li><li><a>OpenJDK JEP index</a></li><li><a>Oracle 1Z0-830 exam page</a></li><li><a>Effective Java, 3rd ed.</a> (book)</li></ul></div>`);
+
+const ROWS = [
+  { n:"1", t:"Hub home", p:"New subtitle states the goal. New Prepare section and a Supplements deck.", pts:["Subtitle: Senior Java developer · OCP Java SE & Spring Professional prep","Decks show which exam objectives they map"], ph:[HUB] },
+  { n:"2", t:"Lesson additions", p:"Every point gets more examples (tabs), 2–4 code drills, and its own interview questions with model answers.", pts:["Examples: basic → edge cases → legacy","Drills: What prints? · Fix the bug · Write it","Interview questions per point; per chapter in the quiz"], ph:[LESSON] },
+  { n:"3", t:"Senior interview prep", p:"A separate section: by round (technical, coding, system design, behavioural) and by deck/chapter.", pts:["Model answer you say out loud, then grade","Top-50 and follow-ups-only drills","Graded questions join Daily Review"], ph:[IP, IQ] },
+  { n:"4", t:"Certifications", p:"Each exam: provider, cost, format, how to book, objective coverage and timed mock exams.", pts:["OCP Java SE 21 (1Z0-830) as the main target","OCP 17 and Spring Professional also listed","Mock exams match the real format: choose-two, timer, mark for review"], ph:[CL, CD] },
+  { n:"5", t:"Mock exam", p:"Exam-style: timed, multi-select, flag and review, question grid; result by objective with links back to lessons.", pts:["Explanations cite JLS / JDK docs","Drill your weakest objective next"], ph:[EX, RES] },
+  { n:"6", t:"Supplements deck", p:"11 subdecks for the tools around Java work. Each: Quick info, Commands, Workflows, Quiz.", pts:["bash, git, Docker, nginx","JSON, XML","HTML, CSS, TypeScript, Angular, Node.js"], ph:[SUP, GIT] },
+  { n:"7", t:"References · Why this deck", p:"Every deck explains what it covers, why, what it leaves out, and which exam objectives it maps to.", pts:["Why this deck · Exam map · Sources"], ph:[REF] }
+];
+document.getElementById("out").innerHTML = ROWS.map(r => `
+  <section class="row"><div class="meta"><h2><span class="num">${r.n}</span>${r.t}</h2><p>${r.p}</p><ul>${r.pts.map(x => `<li>${x}</li>`).join("")}</ul></div>
+  <div class="phones">${r.ph.join("")}</div></section>`).join("");
+</script>
+</body>
+</html>

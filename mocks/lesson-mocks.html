@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Java Lesson Mocks</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+/* Mock only. Grammar-hub layout adapted for Java. Each phone scrolls on its own. */
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--page:#e9e6df;--bg:#ebe7e0;--card:#fbf9f4;--ink:#2b2620;--muted:#6b6259;--border:#e2dbcf;--track:#ece5da;--code:#f3eee5;
+  --c:#a84a26;--c2:color-mix(in srgb,var(--c) 78%,#000);--box:color-mix(in srgb,var(--c) 8%,var(--card));--line:color-mix(in srgb,var(--c) 25%,var(--card));
+  --right:#2f7a4f;--wrong:#b8432f;--warn:#c98a1b;--blue:#2c5d8f;
+  --sans:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+body{font-family:var(--sans);background:var(--page);color:var(--ink);padding:24px 16px 60px}
+.page-h{max-width:1200px;margin:0 auto 20px}.page-h h1{font-size:26px;font-weight:800}
+.page-h p{color:#5f5a52;margin-top:6px;font-weight:600;max-width:820px;line-height:1.5;font-size:14.5px}
+.row{max-width:1200px;margin:0 auto 34px;display:grid;grid-template-columns:270px 1fr;gap:22px;align-items:start}
+@media(max-width:780px){.row{grid-template-columns:1fr}}
+.meta h2{font-size:19px;font-weight:800;display:flex;gap:8px;align-items:center}
+.num{font:700 12px var(--mono);background:#24272d;color:#fff;border-radius:6px;padding:2px 7px}
+.meta p{font-size:13.5px;color:#4d4a45;font-weight:600;line-height:1.5;margin-top:6px}
+.meta ul{font-size:13px;line-height:1.5;padding-left:18px;margin-top:8px;font-weight:600;color:#4d4a45}
+.meta .sci{margin-top:10px;font-size:12px;color:#6b6259;font-weight:600;line-height:1.45;border-left:3px solid #cfc6b6;padding-left:8px}
+.phones{display:flex;gap:18px;flex-wrap:wrap}
+.ph{width:330px;height:700px;border-radius:30px;border:8px solid #1c1c1e;overflow:hidden;position:relative;box-shadow:0 10px 30px rgba(0,0,0,.18);flex:none;background:var(--bg)}
+.scr{position:absolute;inset:0;overflow-y:auto;font-weight:600;font-size:14px}
+.scr::-webkit-scrollbar{width:0}
+
+/* title bar (grammar style: plain, left-aligned) */
+.tb{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:12px;padding:28px 14px 12px;background:var(--bg);border-bottom:1px solid var(--border)}
+.tb svg{width:20px;height:20px;fill:none;stroke:var(--ink);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.tb h3{flex:1;font-size:16px;font-weight:800}
+.tb h3 b{color:var(--c)}
+.tb.ctr h3{text-align:center}
+.body{padding:12px 14px 26px}
+.lbl{font-size:14.5px;font-weight:800;margin:14px 2px 7px}.lbl:first-child{margin-top:2px}
+.sub{font-size:12px;color:var(--muted);margin:-3px 2px 8px;display:flex;justify-content:space-between}
+.sub b{color:var(--c)}
+.box{background:var(--card);border:1px solid var(--border);border-radius:16px;box-shadow:0 1px 2px rgba(0,0,0,.04);margin-bottom:10px}
+.rowi{display:flex;align-items:center;gap:12px;padding:13px 14px}
+.ico{width:40px;height:40px;border-radius:11px;background:var(--c);display:grid;place-items:center;flex:none;position:relative}
+.ico svg{width:21px;height:21px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ico i{position:absolute;right:-5px;bottom:-5px;width:17px;height:17px;border-radius:50%;background:var(--card);border:1.5px solid var(--c);font:700 9px/14px var(--mono);color:var(--c);text-align:center;font-style:normal}
+.g{flex:1;min-width:0}.t{display:block;font-size:15px;font-weight:800}.s{display:block;font-size:12px;color:var(--muted);margin-top:2px;line-height:1.35}
+.chev{color:var(--muted);font-size:18px}
+.bar{display:block;height:4px;border-radius:9px;background:var(--track);margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--c)}
+.gold{background:linear-gradient(120deg,#c99a2e,#f2d27c 45%,#d9a93a 60%,#b98a24);border-color:#c99a2e}
+.gold .t,.gold .s{color:#3d2c06}.gold .ico{background:#9a7419}
+.ringbox{display:flex;align-items:center;gap:12px;padding:12px;margin:10px;border-radius:12px;background:var(--track)}
+.ringbox svg{width:42px;height:42px;transform:rotate(-90deg)}.ringbox circle{fill:none;stroke-width:5}
+.strip{display:grid;grid-template-columns:repeat(30,1fr);gap:2px;margin:0 2px 4px}.strip i{aspect-ratio:1;border:1px solid #b9b0a2;border-radius:1px}.strip i.on{background:var(--c);border-color:var(--c)}
+
+/* chapter list */
+.pt{display:flex;align-items:center;gap:10px;padding:12px 14px}
+.pt .n{font:700 12px var(--mono);color:var(--c);width:30px}
+.pt .tag{font-size:11px;color:var(--muted);font-weight:700}
+.st{width:20px;height:20px;border-radius:50%;border:2px solid var(--border);flex:none}
+.st.on{background:var(--c);border-color:var(--c);position:relative}
+.st.on::after{content:"";position:absolute;left:5px;top:2px;width:5px;height:9px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.qbtn{display:flex;align-items:center;gap:12px;padding:14px;border-radius:16px;background:var(--c);color:#fff;margin-top:6px}
+.qbtn .t{color:#fff}.qbtn .s{color:rgba(255,255,255,.85)}
+.qbtn .ico{background:rgba(255,255,255,.2)}
+
+/* lesson */
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:12px;background:var(--track);border:1px solid var(--border)}
+.seg span{text-align:center;padding:9px;border-radius:9px;font-weight:800;font-size:13.5px;color:var(--muted)}
+.seg .on{background:var(--c);color:#fff}
+.note{font-size:11.5px;color:var(--muted);margin:6px 2px 10px}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}
+.chip{font:700 10.5px var(--mono);padding:3px 8px;border-radius:7px;background:var(--box);color:var(--c);border:1px solid var(--line)}
+.chip.lv{background:var(--card);color:var(--muted);border-color:var(--border)}
+.chip.ask{background:var(--blue);color:#fff;border-color:var(--blue)}
+.lead{font-size:17px;font-weight:800;line-height:1.3;margin:2px 2px 0}
+.predict{margin-top:12px;border:1.5px dashed color-mix(in srgb,var(--blue) 55%,#fff);background:color-mix(in srgb,var(--blue) 6%,var(--card));border-radius:14px;padding:12px}
+.predict .h{color:var(--blue)}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:9px}
+.opts span{padding:10px 6px;border-radius:10px;border:1.5px solid var(--border);background:var(--card);text-align:center;font:700 12.5px var(--mono)}
+.opts span.ok{border-color:var(--right);background:color-mix(in srgb,var(--right) 10%,var(--card))}
+.opts span.no{border-color:var(--wrong);background:color-mix(in srgb,var(--wrong) 9%,var(--card))}
+.fb{margin-top:8px;font-size:12.5px;line-height:1.45;color:#3e3a34}
+.fb b{color:var(--right)}
+.h{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:16px 2px 6px}
+.p{font-size:14px;line-height:1.55;margin:0 2px}
+.key{padding:11px 13px;border-radius:12px;background:var(--box);border-left:4px solid var(--c);font-size:14.5px;line-height:1.5;font-weight:700}
+code{font:500 .86em var(--mono);background:var(--code);border:1px solid var(--border);border-radius:5px;padding:0 4px}
+code.hl{background:color-mix(in srgb,var(--right) 12%,var(--card));border-color:color-mix(in srgb,var(--right) 35%,var(--card));color:#22593a}
+pre{background:var(--code);border:1px solid var(--border);border-radius:12px;padding:10px 11px;font:500 11.5px/1.6 var(--mono);white-space:pre;overflow-x:auto}
+pre .k{color:var(--c);font-weight:700}pre .c{color:var(--muted)}pre .q{color:var(--c2)}pre .a{color:#7a6f60;font-weight:700}
+pre .mk{background:#fff2c7;border-radius:3px}
+.steps{counter-reset:s;display:flex;flex-direction:column;gap:7px;margin:0 2px}
+.steps div{counter-increment:s;display:grid;grid-template-columns:22px 1fr;gap:8px;font-size:13.5px;line-height:1.45}
+.steps div::before{content:counter(s);width:22px;height:22px;border-radius:50%;background:var(--c);color:#fff;font:700 11px/22px var(--mono);text-align:center}
+.steps b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--c)}
+table{width:100%;border-collapse:collapse;font-size:12px;background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;display:table}
+th{background:var(--track);text-align:left;padding:7px 8px;font-size:11px;color:var(--muted);font-weight:800}
+td{padding:7px 8px;border-top:1px solid var(--border);vertical-align:top;line-height:1.4}
+td:first-child{font-weight:800}
+.watch{padding:11px 13px;border-radius:12px;border:1.5px solid color-mix(in srgb,var(--wrong) 40%,var(--card));background:color-mix(in srgb,var(--wrong) 5%,var(--card));font-size:13.5px;line-height:1.5}
+.watch b{color:var(--wrong)}
+.try{padding:11px 13px;border-radius:12px;border:1.5px solid var(--line);font-size:13.5px;line-height:1.5}
+.try ul{padding-left:18px;margin-top:4px}
+.say{padding:11px 13px;border-radius:12px;background:var(--card);border:1.5px dashed var(--border);font-size:13.5px;line-height:1.5;font-style:italic}
+.fu{display:flex;flex-direction:column;gap:6px;margin:0 2px}
+.fu div{display:flex;gap:8px;font-size:13.5px;line-height:1.4;padding:9px 11px;background:var(--card);border:1px solid var(--border);border-radius:11px}
+.fu div::before{content:"↳";color:var(--blue);font-weight:800}
+.lg{border-left:3px solid var(--border);padding-left:10px;font-size:13px;line-height:1.5;color:var(--muted);margin:0 2px}
+.lg b{color:var(--ink)}
+.chk{padding:12px;border-radius:12px;background:var(--track);font-size:13.5px;line-height:1.5}
+.chk .rev{display:block;margin-top:8px;padding:9px;border-radius:10px;border:1.5px dashed #b9b0a2;text-align:center;font-weight:800;color:var(--muted)}
+.mark{display:block;margin-top:16px;padding:13px;border-radius:12px;background:var(--c);color:#fff;text-align:center;font-weight:800}
+.navr{display:flex;gap:8px;margin-top:10px}.navr span{flex:1;padding:11px;text-align:center;border-radius:12px;border:1.5px solid var(--border);background:var(--card);font-weight:800;font-size:13px}
+
+/* quiz */
+.qtop{display:flex;justify-content:space-between;font:700 11.5px var(--mono);color:var(--muted);margin:0 2px 6px}
+.qbar{display:flex;gap:3px;margin:0 2px 12px}.qbar i{flex:1;height:6px;border-radius:3px;background:var(--track)}.qbar i.on{background:var(--c)}
+.qp{font-size:16px;font-weight:800;line-height:1.35;margin:2px 2px 4px}
+.src{font-size:11.5px;color:var(--muted);margin:0 2px 8px}
+.qo{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.qo span{padding:12px 13px;border-radius:12px;border:1.5px solid var(--border);background:var(--card);font-size:13.5px;line-height:1.4}
+.qo span.ok{border-color:var(--right);background:color-mix(in srgb,var(--right) 10%,var(--card))}
+.qo span.no{border-color:var(--wrong);background:color-mix(in srgb,var(--wrong) 8%,var(--card))}
+.qfb{margin-top:12px;padding:12px 13px;border-radius:12px;border:1.5px solid var(--wrong);background:var(--card);font-size:13.5px;line-height:1.5}
+.qfb b{color:var(--wrong)}.qfb a{display:block;margin-top:6px;color:var(--c);font-weight:800;text-decoration:none}
+.kp{display:flex;flex-direction:column;gap:7px;margin-top:10px}
+.kp label{display:flex;gap:9px;align-items:flex-start;padding:10px 11px;border-radius:11px;border:1.5px solid var(--border);background:var(--card);font-size:13.5px;line-height:1.4}
+.kp label i{width:18px;height:18px;border-radius:5px;border:2px solid var(--c);flex:none;margin-top:1px}
+.kp label.on i{background:var(--c)}
+.ta{margin-top:10px;padding:11px;border-radius:12px;border:1.5px solid var(--border);background:var(--card);font:500 12.5px/1.5 var(--mono);color:var(--muted);min-height:84px}
+.btn{display:block;margin-top:12px;padding:13px;border-radius:12px;background:var(--ink);color:#fff;text-align:center;font-weight:800}
+
+/* cheat sheet + look-alikes */
+.cs{padding:11px 13px;border-top:1px solid var(--border);font-size:13px;line-height:1.5}
+.cs:first-of-type{border-top:0}
+.cs b{display:block;font:700 11px var(--mono);color:var(--c);margin-bottom:2px}
+.cs.lock{color:#b1a898}.cs.lock b{color:#b1a898}
+.lk{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}
+.lk div{padding:11px;border-radius:12px;background:var(--card);border:1px solid var(--border);font-size:13px;line-height:1.45}
+.lk div b{display:block;font:700 13px var(--mono);color:var(--c);margin-bottom:4px}
+.hook{margin-top:10px;padding:11px 13px;border-radius:12px;background:#fff6dc;border:1px solid #ecd9a4;font-size:13px;line-height:1.5}
+.hook b{color:#8a6410}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Java hub · grammar-style lessons</h1>
+  <p>Your grammar hub's structure, rebuilt for Java: chapters of numbered points, each point a short lesson. Every section is there for a learning-science reason (grey notes on the left). A quiz per chapter uses questions that are actually asked in interviews, plus the follow-ups a senior interviewer adds. Each phone scrolls.</p>
+</div>
+<div id="out"></div>
+
+<script>
+const BACK = '<svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>';
+const X = '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+const GEAR = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>';
+const I = {
+  review:'<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M9 12l2 2 4-4"/></svg>',
+  sheet:'<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>',
+  pair:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="8" height="14" rx="2"/><rect x="13" y="5" width="8" height="14" rx="2"/></svg>',
+  coll:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/></svg>',
+  thread:'<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="1.5"/><circle cx="14" cy="12" r="1.5"/><circle cx="10" cy="18" r="1.5"/></svg>',
+  jvm:'<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg>',
+  quiz:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14"/><path d="M12 17h.01"/></svg>'
+};
+const ph = (title, body, opt = {}) => `<div class="ph"><div class="scr"><div class="tb${opt.ctr ? " ctr" : ""}">${opt.x ? X : BACK}<h3>${title}</h3>${opt.gear ? GEAR : ""}</div><div class="body">${body}</div></div></div>`;
+
+/* 1 · deck home */
+const HOME = ph(`<b>Java</b>`, `
+  <div class="lbl">Daily</div>
+  <div class="box"><div class="ringbox"><svg viewBox="0 0 42 42"><circle cx="21" cy="21" r="17" stroke="#d9d1c4"/><circle cx="21" cy="21" r="17" stroke="#a84a26" stroke-dasharray="106.8" stroke-dashoffset="64" stroke-linecap="round"/></svg><div><b style="font:700 17px var(--mono)">2/5</b><div class="s" style="margin:0">Points studied</div></div></div></div>
+  <div class="strip">${Array.from({length:30},(_, i)=>`<i class="${[20,21,23,24,25,26,27,28,29].includes(i)?"on":""}"></i>`).join("")}</div>
+  <div class="lbl">Review</div>
+  <div class="box"><div class="rowi"><span class="ico">${I.review}</span><span class="g"><span class="t">Daily Review</span><span class="s">7 points due · recall from the title</span></span><span class="chev">›</span></div></div>
+  <div class="lbl">Quick reference</div>
+  <div class="box gold"><div class="rowi"><span class="ico">${I.sheet}</span><span class="g"><span class="t">Cheat sheet</span><span class="s">18 of 96 points unlocked · the night-before-interview page</span><span class="bar" style="background:rgba(0,0,0,.12)"><i style="width:19%;background:#6b4f12"></i></span></span><span class="chev">›</span></div></div>
+  <div class="box"><div class="rowi"><span class="ico">${I.pair}</span><span class="g"><span class="t">Look-alikes</span><span class="s">24 pairs · == vs equals, orElse vs orElseGet…</span></span><span class="chev">›</span></div></div>
+  <div class="lbl">Chapters</div>
+  <div class="sub"><span>18 of 96 points studied</span><b>19%</b></div>
+  <div class="box"><div class="rowi"><span class="ico">${I.coll}<i>1</i></span><span class="g"><span class="t">Collections</span><span class="s">6 / 9 studied · quiz best 8/10</span><span class="bar"><i style="width:66%"></i></span></span><span class="chev">›</span></div></div>
+  <div class="box"><div class="rowi"><span class="ico">${I.thread}<i>2</i></span><span class="g"><span class="t">Concurrency</span><span class="s">0 / 11 studied</span><span class="bar"><i style="width:0"></i></span></span><span class="chev">›</span></div></div>
+  <div class="box"><div class="rowi"><span class="ico">${I.jvm}<i>3</i></span><span class="g"><span class="t">JVM & memory</span><span class="s">0 / 8 studied</span><span class="bar"><i style="width:0"></i></span></span><span class="chev">›</span></div></div>
+  <div style="text-align:center;font-size:12px;margin-top:12px"><span style="color:var(--muted);text-decoration:underline">References</span></div>`, { gear: true });
+
+/* 2 · chapter */
+const pts = [["1.1","HashMap internals","Asked often",1],["1.2","equals & hashCode",'Asked often',1],["1.3","Mutable keys","Core",1],["1.4","ArrayList vs LinkedList","Asked often",1],["1.5","Fail-fast iterators","Core",1],["1.6","ConcurrentHashMap","Asked often",1],["1.7","TreeMap & ordering","Core",0],["1.8","Immutable collections","Core",0],["1.9","LRU cache","Write it",0]];
+const CHAP = ph("Chapter 1: Collections", `
+  ${pts.map(p => `<div class="box"><div class="pt"><span class="n">${p[0]}</span><span class="g"><span class="t" style="font-size:14.5px">${p[1]}</span><span class="tag">${p[2]}</span></span><span class="st${p[3] ? " on" : ""}"></span></div></div>`).join("")}
+  <div class="qbtn"><span class="ico">${I.quiz}</span><span class="g"><span class="t">Chapter quiz</span><span class="s">10 interview questions, mixed · best 8/10</span></span><span class="chev" style="color:#fff">›</span></div>`);
+
+/* 3 · lesson */
+const LESSON = ph("1.1 HashMap internals", `
+  <div class="seg"><span class="on">Lesson</span><span>🔒 Cheat sheet</span></div>
+  <div class="note">Mark this point Studied to unlock its cheat sheet line.</div>
+  <div class="chips"><span class="chip ask">Asked often</span><span class="chip">Java 8+</span><span class="chip lv">Mid → Senior</span></div>
+  <div class="lead">How does HashMap find a value?</div>
+
+  <div class="predict"><div class="h" style="margin:0 0 4px">Predict first</div>
+<pre>Map&lt;String,Integer&gt; m = <span class="k">new</span> HashMap&lt;&gt;();
+m.put(<span class="q">"a"</span>, 1);
+m.put(<span class="q">"a"</span>, 2);
+System.out.println(m.size() + <span class="q">" "</span> + m.get(<span class="q">"a"</span>));</pre>
+    <div class="opts"><span>2 1</span><span class="ok">1 2</span><span>2 2</span><span>1 1</span></div>
+    <div class="fb"><b>Right.</b> Same key → same bucket → <code>equals</code> matches → the value is replaced.</div>
+  </div>
+
+  <div class="h">Key idea</div>
+  <div class="key">An array of buckets. <code>hashCode</code> picks the bucket, <code>equals</code> picks the entry inside it.</div>
+
+  <div class="h">How it works</div>
+  <div class="steps">
+    <div><span><b>Hash</b><code>hash = h ^ (h &gt;&gt;&gt; 16)</code> spreads the high bits.</span></div>
+    <div><span><b>Index</b><code>(n - 1) &amp; hash</code> picks one of n buckets.</span></div>
+    <div><span><b>Match</b>Walk the bucket; compare with <code>equals</code>.</span></div>
+    <div><span><b>Grow</b>Past 75% full, double and rehash. A bucket of 8+ turns into a tree.</span></div>
+  </div>
+
+  <div class="h">Numbers to know</div>
+  <table><tr><th>Setting</th><th>Default</th><th>Why</th></tr>
+    <tr><td>Capacity</td><td><code>16</code></td><td>Always a power of two</td></tr>
+    <tr><td>Load factor</td><td><code>0.75</code></td><td>Space vs collisions</td></tr>
+    <tr><td>Treeify</td><td><code>8</code> (table ≥ 64)</td><td>O(log n) worst case</td></tr></table>
+
+  <div class="h">Watch out</div>
+  <div class="watch"><b>Bad hashCode = slow map.</b> If every key returns the same hash, every lookup walks one bucket. Since Java 8 it degrades to O(log n), not O(n).</div>
+
+  <div class="h">Investigate</div>
+  <div class="try">Change one thing and predict:<ul><li>The key's <code>hashCode</code> returns <code>1</code> for all keys?</li><li>You change a field of a key after <code>put</code>?</li></ul></div>
+
+  <div class="h">Say it</div>
+  <div class="say">"It's an array of buckets: hashCode picks the bucket, equals finds the key, and it resizes at 75% load."</div>
+
+  <div class="h">Interview follow-ups</div>
+  <div class="fu"><div>Why must equal keys have equal hash codes?</div><div>What happens with a mutable key?</div><div>Why is capacity a power of two?</div><div>HashMap vs ConcurrentHashMap?</div></div>
+
+  <div class="h">Legacy way</div>
+  <div class="lg"><b>Java 7 and older:</b> buckets were linked lists only, so a collision attack made lookups O(n).</div>
+
+  <div class="h">Check yourself</div>
+  <div class="chk">In your own words: what do <code>hashCode</code> and <code>equals</code> each do in a lookup?<span class="rev">Show answer</span></div>
+
+  <span class="mark">Mark Studied</span>
+  <div class="navr"><span>‹ Prev</span><span>1.2 equals & hashCode ›</span></div>`);
+
+/* 4 · chapter quiz: question + feedback */
+const QUIZ = ph("Chapter quiz", `
+  <div class="qtop"><span>4 / 10</span><span>3 right</span></div>
+  <div class="qbar">${Array.from({length:10},(_, i)=>`<i class="${i<3?"on":""}"></i>`).join("")}</div>
+  <div class="chips"><span class="chip ask">Asked often</span><span class="chip">Spot the bug</span></div>
+  <div class="qp">A user-defined key "disappears" from a HashMap. Why?</div>
+  <div class="src">Glassdoor senior Java rounds: "user-defined key in HashMap"</div>
+<pre><span class="k">class</span> Key {
+  String id;
+  <span class="k">public boolean</span> equals(Object o) { ... }
+  <span class="c">// no hashCode()</span>
+}</pre>
+  <div class="qo">
+    <span class="no">HashMap only accepts String keys</span>
+    <span class="ok">equals is overridden but hashCode isn't</span>
+    <span>The map needs to be a TreeMap</span>
+    <span>id must be final</span>
+  </div>
+  <div class="qfb"><b>Not quite.</b> Two equal keys get different identity hash codes, so they land in different buckets.<a>Review 1.2 equals & hashCode ›</a></div>
+  <span class="btn">Next</span>`, { x: true });
+
+/* 5 · chapter quiz: explain (self-graded) */
+const QUIZ2 = ph("Chapter quiz", `
+  <div class="qtop"><span>7 / 10</span><span>5 right</span></div>
+  <div class="qbar">${Array.from({length:10},(_, i)=>`<i class="${i<5?"on":""}"></i>`).join("")}</div>
+  <div class="chips"><span class="chip ask">Senior follow-up</span><span class="chip">Explain</span></div>
+  <div class="qp">Why does ConcurrentHashMap reject null keys and values?</div>
+  <div class="src">Common follow-up after "HashMap vs ConcurrentHashMap"</div>
+  <div class="ta">Say or type your answer…</div>
+  <div class="h">Tick what you covered</div>
+  <div class="kp">
+    <label class="on"><i></i>null from get() must mean "absent"</label>
+    <label class="on"><i></i>Can't check containsKey + get atomically</label>
+    <label><i></i>HashMap can, because it's single-threaded</label>
+  </div>
+  <span class="btn">2 of 3 · Next</span>`, { x: true });
+
+/* 6 · cheat sheet */
+const CHEAT = ph("Cheat sheet", `
+  <div class="seg"><span class="on">Cards</span><span>Full</span></div>
+  <div class="lbl">1 · Collections</div>
+  <div class="box">
+    <div class="cs"><b>1.1 HashMap</b>hashCode → bucket, equals → entry. 16 · 0.75 · treeify at 8.</div>
+    <div class="cs"><b>1.2 equals/hashCode</b>Equal ⇒ same hash. Override both or neither.</div>
+    <div class="cs"><b>1.3 Mutable keys</b>Changing a key's fields after put loses the entry.</div>
+    <div class="cs"><b>1.4 ArrayList vs LinkedList</b>ArrayList almost always; LinkedList loses on cache locality.</div>
+    <div class="cs lock"><b>1.7 TreeMap</b>🔒 Study it to unlock</div>
+  </div>`);
+
+/* 7 · look-alike */
+const LOOK = ph("Look-alikes", `
+  <div class="chips"><span class="chip ask">Asked often</span><span class="chip">Java 8+</span></div>
+  <div class="lead">orElse vs orElseGet</div>
+  <div class="lk">
+    <div><b>orElse(x)</b>Always evaluates <code>x</code>, even when a value is present.</div>
+    <div><b>orElseGet(fn)</b>Calls <code>fn</code> only when empty.</div>
+  </div>
+<pre style="margin-top:10px">opt.orElse(<span class="mk">loadFromDb()</span>);    <span class="c">// runs every time</span>
+opt.orElseGet(<span class="k">this</span>::loadFromDb); <span class="c">// runs if empty</span></pre>
+  <div class="hook"><b>Hook:</b> orElse<b>Get</b> = only <b>get</b> it when needed.</div>
+  <div class="h">Quick check</div>
+  <div class="qo"><span class="ok">orElseGet — the fallback is expensive</span><span>orElse — it's shorter</span></div>
+  <div class="navr"><span>‹ Prev pair</span><span>Next pair ›</span></div>`);
+
+const ROWS = [
+  { n:"1", t:"Deck home", p:"Same layout as your grammar deck. Points, not cards; Cheat sheet and Look-alikes as quick reference.",
+    pts:["Daily ring counts points studied","Daily Review recalls points from their title","Chapter rows show studied count + quiz best"],
+    sci:"Spacing: reviews are spread over growing gaps (Cepeda et al. 2006).", ph:[HOME] },
+  { n:"2", t:"Chapter", p:"Numbered points with a tag: Asked often, Core, or Write it. A chapter quiz at the bottom.",
+    pts:["Tick = Studied","Asked often = shows up in real interview reports","Quiz unlocks once you've studied a few points"],
+    sci:"Chunking a topic into small ordered steps lowers cognitive load (Sweller).", ph:[CHAP] },
+  { n:"3", t:"Lesson (one point)", p:"Predict → Key idea → How it works → Numbers → Watch out → Investigate → Say it → Follow-ups → Legacy → Check yourself.",
+    pts:["Predict first, like grammar's Guess first","Subgoal-labelled steps (Hash · Index · Match · Grow)","Table for numbers or comparisons","Follow-ups = the chain interviewers ask next"],
+    sci:"Predict-first is PRIMM's first step (Sentance et al. 2019) and uses the pretesting effect. Labelled steps follow subgoal-label research (Margulieux & Catrambone). 'Say it' and 'Check yourself' are self-explanation and retrieval practice (Chi 1994; Roediger & Karpicke 2006).", ph:[LESSON] },
+  { n:"4", t:"Chapter quiz · multiple choice", p:"Real interview questions, tagged with where they come from. A miss links back to the point that teaches it.",
+    pts:["Mixed order across the chapter","Types: what prints, spot the bug, pick one","Feedback explains, then links to the lesson"],
+    sci:"Interleaving questions from different points beats blocked practice for telling concepts apart (Rohrer & Taylor 2007).", ph:[QUIZ] },
+  { n:"5", t:"Chapter quiz · explain", p:"Senior follow-ups are open questions. Answer out loud or type, then tick the key points you covered.",
+    pts:["No fake multiple choice for 'why' questions","Key-point checklist = honest self-grading"],
+    sci:"Generating an answer before seeing it (generation effect) sticks better than recognising one.", ph:[QUIZ2] },
+  { n:"6", t:"Cheat sheet", p:"One line per point, unlocked when studied. Cards or one long Full page.", pts:["Built for the night before an interview"],
+    sci:"Short summaries work as retrieval cues once the full lesson is learned.", ph:[CHEAT] },
+  { n:"7", t:"Look-alikes", p:"Pairs people mix up, side by side with a hook and a one-tap check.", pts:["== vs equals, REQUIRED vs REQUIRES_NEW, WHERE vs HAVING…"],
+    sci:"Contrasting cases help learners notice the feature that matters (Schwartz & Bransford 1998).", ph:[LOOK] }
+];
+document.getElementById("out").innerHTML = ROWS.map(r => `
+  <section class="row"><div class="meta"><h2><span class="num">${r.n}</span>${r.t}</h2><p>${r.p}</p><ul>${r.pts.map(x => `<li>${x}</li>`).join("")}</ul><div class="sci">${r.sci}</div></div>
+  <div class="phones">${r.ph.join("")}</div></section>`).join("");
+</script>
+</body>
+</html>
