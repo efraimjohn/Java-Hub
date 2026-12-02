@@ -59,7 +59,7 @@ Never put a double pipe inside text: it is the option separator.
 import json, re, pathlib
 
 ROOT = pathlib.Path(__file__).parent
-HTML = ROOT / "java-hub.html"
+HTML = ROOT / "app" / "java-hub.html"
 SRC = ROOT / "src"
 DECKS = ["java", "jee", "sql", "spring", "design", "ai", "py", "aws", "algo", "sup", "gaps"]
 BANKS = ["ocp", "spring", "aws"]

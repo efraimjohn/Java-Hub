@@ -1,8 +1,9 @@
 const {chromium}=require('playwright');
+const HUB='file://'+require('path').resolve(__dirname,'../app/java-hub.html');
 (async()=>{const b=await chromium.launch();
 for (const [vw,vh,tag,look] of [[1280,612,'land','tutorial'],[800,1100,'port','tutorial'],[1280,612,'land-def','default'],[400,800,'phone','tutorial']]){
  const p=await b.newPage({viewport:{width:vw,height:vh},deviceScaleFactor:1.5});const errs=[];p.on('pageerror',e=>errs.push(e.message));
- await p.goto('file:///home/claude/java-hub/java-hub.html');
+ await p.goto(HUB);
  await p.evaluate(look=>{localStorage.clear();localStorage.setItem('jh_settings',JSON.stringify({look}));
   const t=new Date(),d=x=>{const z=new Date(t);z.setDate(z.getDate()+x);return z.getFullYear()+'-'+String(z.getMonth()+1).padStart(2,'0')+'-'+String(z.getDate()).padStart(2,'0')};
   const put=(k,n,known,due,days)=>{const dk=DECKS.find(x=>x.key===k),ids=dk.data.pts.slice(0,n).map(p=>p.id),tags={},sc={};ids.forEach((id,j)=>{tags[id]=j<known?'known':'learning';sc[id]={s:j<known?2:0,d:j<due?d(-1):d(3)}});

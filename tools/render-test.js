@@ -1,9 +1,10 @@
 const {chromium}=require('playwright');
+const HUB='file://'+require('path').resolve(__dirname,'../app/java-hub.html');
 (async()=>{const b=await chromium.launch();
 for (const [w,h,tag] of [[390,844,'ph'],[1280,617,'ls']]){
 const p=await b.newPage({viewport:{width:w,height:h}});
 const errs=[];p.on('pageerror',e=>errs.push(e.message));
-await p.goto('file:///home/claude/java-hub/java-hub.html');await p.waitForTimeout(900);
+await p.goto(HUB);await p.waitForTimeout(900);
 await p.screenshot({path:`p-${tag}-hub.png`,fullPage:true});
 const shot=async n=>{await p.waitForTimeout(250);await p.screenshot({path:`p-${tag}-${n}.png`})};
 await p.evaluate(()=>prepOpen('iv'));await shot('iv');
@@ -36,7 +37,7 @@ console.log(tag,errs);
 await p.close();}
 // all decks
 const p=await b.newPage({viewport:{width:390,height:844}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
-await p.goto('file:///home/claude/java-hub/java-hub.html');await p.waitForTimeout(800);
+await p.goto(HUB);await p.waitForTimeout(800);
 const n=await p.evaluate(()=>DECKS.length);
 const DECKS_KEYS = await p.evaluate(()=>DECKS.map(d=>d.key));
 for(let i=0;i<n;i++){

@@ -1,8 +1,9 @@
 const {chromium}=require('playwright');
+const HUB='file://'+require('path').resolve(__dirname,'../app/java-hub.html');
 (async()=>{const b=await chromium.launch();
 for (const [w,h,tag] of [[1280,620,'ls'],[1000,800,'pt'],[390,844,'ph']]){
  const p=await b.newPage({viewport:{width:w,height:h}});const errs=[];p.on('pageerror',e=>errs.push(e.message));
- await p.goto('file:///home/claude/java-hub/java-hub.html');await p.waitForTimeout(800);
+ await p.goto(HUB);await p.waitForTimeout(800);
  const cols=async(fr,label)=>{const r=await fr.evaluate(()=>{const out=[];document.querySelectorAll('*').forEach(el=>{const cs=getComputedStyle(el);if(cs.display!=='grid'||el.offsetParent===null)return;const n=cs.gridTemplateColumns.split(' ').filter(x=>x&&x!=='0px').length;if(n>2)out.push((el.id||el.className||el.tagName)+':'+n)});return [...new Set(out)]});console.log(tag,label,JSON.stringify(r))};
  await cols(p,'hub');
  await p.evaluate(()=>{document.querySelector('.gear,#gearBtn,[onclick*="Settings"]')?.click()});await p.waitForTimeout(200);await cols(p,'settings');
