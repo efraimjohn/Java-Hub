@@ -1,0 +1,276 @@
+// Jakarta EE deck, part 3. Append-only.
+
+@ 0
+Q: What did Jakarta EE 10 add?
+A: The Core Profile, CDI Lite, and updates like `@Asynchronous` on CDI beans and the Jakarta Security improvements.
+L: X
+V: EE 10
+R: jspec
+
+Q: What did Jakarta EE 11 add?
+A: Jakarta Data (repository interfaces), records support in more specs, virtual-thread-friendly Concurrency, and dropped the old SecurityManager.
+L: X
+V: EE 11
+R: jspec
+
+Q: What is Jakarta Data?
+A: Spring Data-style repository interfaces in the Jakarta standard: declare `@Repository` interfaces and the provider implements them.
+L: S
+V: EE 11
+R: jspec
+
+@ 1
+Q: What does an XA data source add?
+A: It can take part in a two-phase commit with other resources (another DB, a JMS queue).
+G: Use non-XA unless you truly need a distributed transaction; XA is slower.
+L: S
+R: jtut
+
+Q: How do you tune a server data source pool?
+A: Set initial/min/max size, a connection test on reserve, statement cache, and leak detection timeouts.
+L: S
+R: jtut
+
+Q: Why do containers often replace big app servers?
+A: Boot or Quarkus apps run as one self-contained JAR, start fast and scale per service; app servers share one heavy runtime.
+L: S
+R: jtut
+
+@ 2
+Q: How do you protect a servlet URL with roles?
+A: `<security-constraint>` in `web.xml` or `@ServletSecurity` with `@HttpConstraint(rolesAllowed = "ADMIN")`.
+L: S
+R: jspec
+
+Q: GET vs POST in servlets?
+A: GET is for reads and is idempotent; parameters are in the URL. POST sends a body and changes state.
+L: M
+R: jspec
+
+Q: What is a `HttpServletRequestWrapper` for?
+A: Wrapping a request in a filter to change what the app sees, e.g. sanitizing parameters or caching the body.
+L: X
+R: jspec
+
+@ 3
+Q: How do you inject config or third-party objects you can't annotate?
+A: A `@Produces` method in a CDI bean returns the object; inject it like any bean.
+AC:
+```
+@Produces @ApplicationScoped
+HttpClient httpClient() { return HttpClient.newHttpClient(); }
+```
+L: S
+R: jspec
+
+Q: What does `@Disposes` do?
+A: Cleans up an object created by a producer when its scope ends.
+L: X
+R: jspec
+
+Q: What does `Instance<T>` let you do?
+A: Look up beans lazily or pick among several at runtime: `instance.select(qualifier).get()`.
+L: S
+R: jspec
+
+Q: How do you write a CDI interceptor?
+A: An `@InterceptorBinding` annotation, an `@Interceptor` class with an `@AroundInvoke` method, and `@Priority` to enable it.
+AC:
+```
+@Logged @Interceptor @Priority(Interceptor.Priority.APPLICATION)
+public class LogInterceptor {
+  @AroundInvoke Object log(InvocationContext ctx) throws Exception {
+    long t = System.nanoTime();
+    try { return ctx.proceed(); }
+    finally { LOG.info(ctx.getMethod() + " " + (System.nanoTime() - t)); }
+  }
+}
+```
+L: S
+R: jspec
+
+@ 4
+Q: Which HTTP status for a validation error, a missing resource and a conflict?
+A: 400 Bad Request, 404 Not Found, 409 Conflict.
+L: M
+R: jspec
+
+Q: How do you read a header in Jakarta REST?
+A: `@HeaderParam("X-Request-Id") String requestId`.
+L: M
+R: jspec
+
+Q: How do you return JSON from a Jakarta REST method?
+A: `@Produces(MediaType.APPLICATION_JSON)` and return the object; JSON-B serializes it.
+L: M
+R: jspec
+
+@ 6
+Q: When does a managed entity become detached?
+A: When the persistence context closes (end of transaction), on `clear()`, `detach()`, or after serialization.
+L: M
+R: jpaspec
+
+Q: What does `remove` need?
+A: A managed entity. Removing a detached one throws IllegalArgumentException; `merge` or `find` it first.
+L: S
+R: jpaspec
+
+Q: What does `em.refresh(e)` do?
+A: Reloads the entity from the DB, overwriting unflushed changes.
+L: S
+R: jpaspec
+
+Q: What does `@Transient` do on an entity field?
+A: The field isn't persisted.
+L: M
+R: jpaspec
+
+Q: What is an extended persistence context?
+A: One that lives across transactions (stateful EJBs), keeping entities managed between requests.
+L: X
+R: jpaspec
+
+@ 7
+Q: How do you map a composite primary key?
+A: `@EmbeddedId` with an `@Embeddable` key class, or `@IdClass`. The key class needs equals/hashCode.
+L: S
+R: jpaspec
+
+Q: How do you map a many-to-many with extra columns?
+A: Turn the join table into its own entity with two `@ManyToOne`s, e.g. `Enrollment(student, course, grade)`.
+L: S
+R: hpjp
+
+Q: What does `@JoinColumn` set?
+A: The foreign key column name on the owning side.
+L: M
+R: jpaspec
+
+Q: What does `@MapsId` do?
+A: Shares the primary key with a parent in a one-to-one, so the child's id is the parent's id.
+L: X
+R: hpjp
+
+Q: What does `@ElementCollection` map?
+A: A collection of basic or embeddable values in a separate table, without its own entity, e.g. a set of tags.
+L: S
+R: jpaspec
+
+Q: Why is `@OneToOne` on the inverse side often eager anyway?
+A: Hibernate must know if the association is null, so without bytecode enhancement it can't make it lazy.
+L: X
+R: hpjp
+
+@ 8
+Q: What is a Hibernate proxy?
+A: A generated subclass standing in for a lazy entity; it loads on first access to a non-id field.
+G: `getClass()` on it is the proxy class, which breaks naive equals.
+L: S
+R: hib
+
+Q: What does `Hibernate.initialize(x)` do?
+A: Forces a lazy proxy or collection to load while the session is open.
+L: S
+R: hib
+
+Q: How do you load a parent with two collections?
+A: Fetch one collection per query (or use `@BatchSize`). Joining two bags at once throws MultipleBagFetchException.
+L: X
+R: hib, hpjp
+
+Q: How do you catch N+1 in tests?
+A: Count statements with Hibernate statistics or a datasource proxy and assert the expected number.
+L: S
+R: hpjp
+
+@ 9
+Q: How do you paginate in JPQL?
+A: `setFirstResult(offset)` and `setMaxResults(size)` on the query.
+L: M
+R: jpaspec
+
+Q: What is a named query?
+A: A JPQL query defined with `@NamedQuery` on the entity, checked at startup.
+L: M
+R: jpaspec
+
+Q: What is `LockModeType.OPTIMISTIC_FORCE_INCREMENT`?
+A: Bumps the version even when the entity itself didn't change — e.g. to lock an aggregate root when children change.
+L: X
+R: jpaspec
+
+Q: Which entities are good for the second-level cache?
+A: Read-mostly reference data: countries, product types, settings.
+L: S
+R: hib
+
+Q: What's the risk of a second-level cache in a cluster?
+A: Nodes can serve stale data unless the cache is distributed or invalidated across nodes.
+L: S
+R: hib
+
+Q: What does `hibernate.hbm2ddl.auto=update` risk in production?
+A: Uncontrolled schema changes and no history. Use Flyway or Liquibase migrations.
+L: S
+R: hib
+
+@ 10
+Q: Why can't you call a REQUIRES_NEW EJB method on `this`?
+A: Like Spring, the container's proxy is bypassed, so the attribute is ignored. Call it through the injected bean.
+L: S
+R: jspec
+
+Q: What does SUPPORTS propagation mean?
+A: Run in the caller's transaction if there is one, otherwise without a transaction.
+L: S
+R: jspec
+
+Q: What does NOT_SUPPORTED do?
+A: Suspends any current transaction and runs without one — e.g. a slow report that shouldn't hold locks.
+L: S
+R: jspec
+
+Q: Where should a transaction boundary sit?
+A: At the service method that represents one business operation — not in DAOs or controllers.
+L: S
+R: jspec
+
+Q: What is a transaction timeout for?
+A: It rolls back transactions that run too long so they don't hold locks and connections forever.
+L: S
+R: jspec
+
+@ 11
+Q: How do you make an MDB process one queue in order?
+A: Limit it to one consumer (max sessions 1), at the cost of throughput.
+L: X
+R: jspec
+
+Q: What does MicroProfile Rest Client give you?
+A: A typed interface for calling a REST API; the runtime generates the HTTP client.
+AC:
+```
+@RegisterRestClient(configKey = "orders")
+@Path("/orders")
+public interface OrderClient {
+  @GET @Path("/{id}") Order get(@PathParam("id") long id);
+}
+```
+L: S
+R: mp
+
+Q: What does MicroProfile JWT do?
+A: Validates JWT bearer tokens and maps their groups claim to roles for `@RolesAllowed`.
+L: S
+R: mp
+
+Q: What does MicroProfile OpenAPI do?
+A: Generates an OpenAPI document from your REST resources at `/openapi`.
+L: M
+R: mp
+
+Q: What is Jakarta Concurrency's `ManagedExecutorService`?
+A: A container-managed thread pool. Use it instead of creating threads, which app servers can't manage.
+L: S
+R: jspec

@@ -1,0 +1,407 @@
+// Jakarta EE deck, part 2. Append-only.
+
+@ 0
+Q: What Java version does Jakarta EE 11 need?
+A: Java 17 minimum (Java 21 supported). EE 10 needs Java 11.
+L: S
+V: EE 11
+R: jspec
+
+Q: How do you migrate source code from `javax` to `jakarta`?
+A: Upgrade dependencies to their jakarta versions, then rename imports — tools like OpenRewrite or the Eclipse Transformer automate it.
+G: XML descriptors and string-based names (e.g. `javax.persistence.jdbc.url` properties) need renaming too.
+L: S
+V: EE 9
+R: jspec
+
+Q: Which `javax` packages did NOT move to `jakarta`?
+A: Those that belong to Java SE, e.g. `javax.sql`, `javax.crypto`, `javax.net`, `javax.naming`.
+L: X
+R: jspec
+
+Q: What is MicroProfile vs Jakarta EE?
+A: Jakarta EE is the core platform. MicroProfile adds cloud/microservice specs on top and moves faster.
+L: M
+R: mp, jspec
+
+Q: Name popular Jakarta EE runtimes.
+A: WildFly / JBoss EAP, Payara, Open Liberty / WebSphere Liberty, GlassFish, WebLogic, TomEE.
+L: M
+R: jspec
+
+@ 1
+Q: What is JNDI?
+A: A naming directory where the server registers resources (data sources, queues, EJBs) that apps look up by name.
+L: M
+R: jtut
+
+Q: What is a JTA vs RESOURCE_LOCAL persistence unit?
+A: JTA: the server's transaction manager and data source. RESOURCE_LOCAL: the app manages transactions itself (typical outside an app server).
+L: S
+R: jpaspec
+
+Q: Why do apps break with "class already loaded" or wrong versions on WebLogic/WebSphere?
+A: The server ships its own copies of libraries. Use `prefer-application-packages` (WebLogic) or parent-last classloading (WebSphere).
+L: X
+R: jtut
+
+Q: What does a deployment descriptor do?
+A: `web.xml`, `ejb-jar.xml` or server-specific XML configure what annotations don't: security roles, resource refs, context roots.
+L: M
+R: jtut
+
+Q: How do server clusters share HTTP sessions?
+A: Session replication across nodes or a shared store; otherwise use sticky sessions at the load balancer.
+G: Session attributes must be Serializable to replicate.
+L: S
+R: jtut
+
+Q: Where do you look first when a WebLogic app is slow?
+A: Thread dumps for stuck threads (WebLogic warns after 600 s), data source pool usage, and GC logs.
+L: S
+R: jtut
+
+@ 2
+Q: How do you make servlet code thread-safe?
+A: No mutable instance fields; keep request data in local variables or request attributes.
+L: M
+R: jspec
+
+Q: What are request, session and application scope in servlets?
+A: Request: one HTTP request. Session: one user across requests. Application (`ServletContext`): the whole app.
+L: M
+R: jspec
+
+Q: What is async servlet processing for?
+A: `startAsync()` frees the container thread while a slow operation runs, then completes the response later.
+L: S
+R: jspec
+
+Q: What does a `ServletContextListener` do?
+A: Runs code at app startup (`contextInitialized`) and shutdown (`contextDestroyed`).
+L: M
+R: jspec
+
+Q: How does a container track sessions?
+A: A `JSESSIONID` cookie (or URL rewriting) maps the browser to a server-side session.
+G: Set cookies HttpOnly and Secure, and invalidate the session on login to prevent fixation.
+L: M
+R: jspec
+
+Q: Can you control filter order with `@WebFilter`?
+A: Not reliably. Declare order in `web.xml` with `<filter-mapping>` entries.
+L: S
+R: jspec
+
+@ 3
+Q: What does `@Inject` need to find a bean?
+A: Exactly one bean of the type (and qualifiers); none or many fails at deployment.
+L: M
+R: jspec
+
+Q: How do you observe CDI events?
+A: Fire with `Event<T>.fire(...)`, receive with a method parameter annotated `@Observes`.
+AC:
+```
+@Inject Event<OrderPlaced> events;
+void place(Order o) { events.fire(new OrderPlaced(o.id())); }
+
+void onPlaced(@Observes OrderPlaced e) { mailer.send(e); }
+```
+L: S
+R: jspec
+
+Q: What is `@PostConstruct` for?
+A: Init code that runs after dependencies are injected, before the bean is used.
+L: M
+R: jspec
+
+Q: What is `beans.xml` for?
+A: It marks a bean archive. With `bean-discovery-mode="annotated"` only classes with a scope annotation become beans.
+L: S
+R: jspec
+
+Q: What is an `@Alternative`?
+A: A bean that replaces the default one when enabled, e.g. a mock gateway in test.
+L: S
+R: jspec
+
+Q: Why can't a normal-scoped CDI bean be `final`?
+A: CDI creates a proxy subclass for it, which `final` prevents.
+L: S
+R: jspec
+
+Q: CDI `@ApplicationScoped` vs EJB `@Singleton`?
+A: CDI: lazy, proxied, no locking. EJB singleton: container-managed locking and can start eagerly with `@Startup`.
+L: S
+R: jspec
+
+@ 4
+Q: How do you register a Jakarta REST application?
+A: A class extending `Application` with `@ApplicationPath("/api")`.
+L: M
+R: jspec
+
+Q: How do you return 201 Created with a Location header?
+A: `Response.created(uri).build()`.
+AC:
+```
+URI uri = UriBuilder.fromResource(OrderResource.class).path("{id}").build(id);
+return Response.created(uri).build();
+```
+L: M
+R: jspec
+
+Q: What is a ContainerRequestFilter for?
+A: Code that runs before resource methods: auth checks, logging, request ids.
+L: S
+R: jspec
+
+Q: How do you call another REST service in Jakarta EE?
+A: The Jakarta REST Client API, or MicroProfile Rest Client with a typed interface.
+AC:
+```
+Order o = ClientBuilder.newClient()
+    .target("https://api.example.com/orders/{id}").resolveTemplate("id", id)
+    .request(MediaType.APPLICATION_JSON).get(Order.class);
+```
+L: S
+R: jspec, mp
+
+Q: How do you validate a REST request body?
+A: Put `@Valid` on the parameter; violations return 400 automatically.
+L: M
+R: jspec
+
+Q: What does `@BeanParam` do?
+A: Groups several `@QueryParam` / `@HeaderParam` fields into one class.
+L: S
+R: jspec
+
+@ 5
+Q: How do you write a custom constraint?
+A: An annotation with `@Constraint(validatedBy = ...)` plus a `ConstraintValidator` class.
+AC:
+```
+@Constraint(validatedBy = TinValidator.class)
+@Target(FIELD) @Retention(RUNTIME)
+public @interface ValidTin {
+  String message() default "invalid TIN";
+  Class<?>[] groups() default {};
+  Class<? extends Payload>[] payload() default {};
+}
+```
+L: S
+R: jspec
+
+Q: How do you validate a whole object, e.g. start before end?
+A: A class-level constraint that checks several fields together.
+L: S
+R: jspec
+
+Q: How do you validate manually?
+A: Get a `Validator` and call `validate(obj)`; it returns a set of violations.
+L: M
+R: jspec
+
+Q: Do constraints work on method return values?
+A: Yes — method validation checks parameters and return values on CDI beans and REST resources.
+L: S
+R: jspec
+
+@ 6
+Q: Who provides the EntityManager in an app server?
+A: The container injects it with `@PersistenceContext`, bound to the current JTA transaction.
+L: M
+R: jpaspec
+
+Q: Is an EntityManager thread-safe?
+A: No. The injected one is a thread-safe proxy that routes to one per transaction.
+L: S
+R: jpaspec
+
+Q: `find` vs `getReference`?
+A: `find` hits the DB (or cache) and returns null if absent. `getReference` returns a lazy proxy without a query and fails later if absent.
+L: S
+R: jpaspec
+
+Q: What does `em.clear()` do?
+A: Detaches every managed entity — used in batch jobs to keep memory flat.
+L: S
+R: jpaspec
+
+Q: What are entity lifecycle callbacks?
+A: `@PrePersist`, `@PreUpdate`, `@PostLoad`, etc. — e.g. setting audit timestamps.
+L: M
+R: jpaspec
+
+Q: Why must an entity have a no-arg constructor?
+A: The provider creates instances by reflection, then fills fields. It can be protected.
+L: M
+R: jpaspec
+
+@ 7
+Q: How do you map a value type inside an entity?
+A: `@Embeddable` class plus an `@Embedded` field; its columns live in the owner's table.
+L: M
+R: jpaspec
+
+Q: How should you map an enum column?
+A: `@Enumerated(EnumType.STRING)`.
+G: The default ORDINAL breaks when someone reorders or inserts a constant.
+L: M
+R: jpaspec
+
+Q: Why use helper methods for bidirectional relationships?
+A: Both sides must stay in sync in memory; an `addItem` method sets the list and the item's parent together.
+AC:
+```
+public void addItem(Item i) {
+  items.add(i);
+  i.setOrder(this);
+}
+```
+L: S
+R: hib, hpjp
+
+Q: Why prefer `Set` over `List` for `@ManyToMany`?
+A: Hibernate deletes and re-inserts all join rows when removing from a List mapping.
+L: X
+R: hib
+
+Q: What does an AttributeConverter do?
+A: Converts a Java type to a column value and back, e.g. `Money` → `BigDecimal`.
+L: S
+R: jpaspec
+
+Q: How should entity `equals`/`hashCode` work with generated ids?
+A: Compare by id when both are non-null, and return a constant hashCode, so it stays stable before and after persist.
+L: X
+R: hpjp
+
+@ 8
+Q: What does `@EntityGraph` do?
+A: Declares which associations to fetch for a query, without writing JOIN FETCH.
+L: S
+R: jpaspec
+
+Q: What does `@BatchSize` do?
+A: Loads lazy collections for many parents with one `IN (...)` query instead of one each.
+L: S
+R: hib
+
+Q: How do you see the SQL Hibernate runs?
+A: Enable SQL logging (`hibernate.show_sql` / logger `org.hibernate.SQL`) and statistics, or use a datasource proxy.
+L: M
+R: hib
+
+Q: Why avoid `FetchType.EAGER` as a fix?
+A: It loads the association on every query, even where unused, and can cause N+1 itself.
+L: S
+R: hpjp
+
+@ 9
+Q: JPQL vs native query?
+A: JPQL queries entities and is portable. Native SQL uses vendor features (hints, window functions) but ties you to the DB.
+L: M
+R: jpaspec
+
+Q: Why use named parameters in JPQL?
+A: They're safe from SQL injection and readable: `where u.email = :email`.
+G: Never concatenate user input into a query string.
+L: M
+R: jpaspec
+
+Q: When do you use the Criteria API?
+A: For dynamic queries built from optional filters, with type safety.
+L: S
+R: jpaspec
+
+Q: What is the query cache?
+A: Caches query result ids by parameters; it needs the second-level cache and is cleared whenever the tables change.
+L: X
+R: hib
+
+Q: How do you speed up a big insert job?
+A: JDBC batching (`hibernate.jdbc.batch_size`), a sequence id generator, and `flush()` + `clear()` every N rows.
+L: S
+R: hib, hpjp
+
+Q: What happens on `OptimisticLockException`?
+A: The transaction rolls back. Reload and retry, or tell the user someone else changed the record.
+L: S
+R: jpaspec
+
+@ 10
+Q: How does `@TransactionAttribute` relate to `@Transactional`?
+A: `@TransactionAttribute` is for EJBs. `jakarta.transaction.Transactional` is the same idea for CDI beans.
+L: S
+R: jspec
+
+Q: What is an application exception in EJB?
+A: A checked exception, or one marked `@ApplicationException`; it doesn't roll back by default.
+L: S
+R: jspec
+
+Q: How do you roll back without throwing?
+A: Call `setRollbackOnly()` on the EJB context or the TransactionManager.
+L: S
+R: jspec
+
+Q: What does `@Asynchronous` do on an EJB?
+A: The container runs the method on another thread and returns a `Future` immediately.
+L: S
+R: jspec
+
+Q: What does `@Schedule` do?
+A: A container timer with cron-like fields, e.g. `@Schedule(hour = "2")` for a nightly job.
+G: In a cluster it may run on every node unless the timer is persistent and cluster-aware.
+L: S
+R: jspec
+
+Q: How do you run code at app startup in EJB?
+A: `@Singleton @Startup` with a `@PostConstruct` method.
+L: M
+R: jspec
+
+Q: What does MANDATORY propagation mean?
+A: The method requires an existing transaction and throws if there's none.
+L: S
+R: jspec
+
+@ 11
+Q: How do you send a JMS message in Jakarta EE?
+A: Inject a `JMSContext` and the destination, then `createProducer().send(...)`.
+AC:
+```
+@Inject JMSContext ctx;
+@Resource(lookup = "jms/OrderQueue") Queue queue;
+ctx.createProducer().send(queue, json);
+```
+L: M
+R: jspec
+
+Q: What happens when an MDB throws?
+A: The transaction rolls back and the message is redelivered; after a limit it goes to a dead-letter destination.
+L: S
+R: jspec
+
+Q: What does MicroProfile Config do?
+A: Injects config from properties, env vars and system props: `@Inject @ConfigProperty(name = "app.url") String url;`.
+L: M
+R: mp
+
+Q: What do MicroProfile Health checks report?
+A: Liveness (`/health/live`) and readiness (`/health/ready`) for Kubernetes probes.
+L: S
+R: mp
+
+Q: How do you customize JSON-B output?
+A: `@JsonbProperty` for names, `@JsonbTransient` to skip, `@JsonbDateFormat` for dates.
+L: M
+R: jspec
+
+Q: What is Jakarta Batch?
+A: A spec for long batch jobs with chunk steps (reader → processor → writer), checkpoints and restart.
+L: S
+R: jspec

@@ -1,0 +1,289 @@
+// Java deck, part 4 (mixed topics). Append-only.
+
+@ 0
+Q: What does `transient` do?
+A: Excludes a field from Java serialization.
+L: M
+R: jls
+
+Q: What does `protected` allow?
+A: Access from the same package and from subclasses in any package.
+L: M
+R: jls
+
+Q: What does the default `Object.hashCode()` return?
+A: An identity-based number, so two equal-looking objects get different hashes unless you override it.
+L: M
+R: api
+
+Q: Define polymorphism in one line.
+A: One interface, many implementations: the method that runs depends on the object's runtime type.
+L: M
+R: jls
+
+Q: Define encapsulation in one line.
+A: Hide state behind methods so the object controls its own invariants.
+L: M
+R: ej3
+
+@ 1
+Q: How do you combine functions and predicates?
+A: `f.andThen(g)` / `f.compose(g)` for functions; `p.and(q)`, `p.or(q)`, `p.negate()` for predicates.
+L: M
+V: Java 8
+R: api
+
+Q: What is a `UnaryOperator` and a `BiFunction`?
+A: `UnaryOperator<T>`: T → T. `BiFunction<T,U,R>`: (T, U) → R.
+L: M
+V: Java 8
+R: api
+
+Q: How do you loop over a range of ints with streams?
+A: `IntStream.range(0, n)` (end exclusive) or `rangeClosed(1, n)` (inclusive).
+L: M
+V: Java 8
+R: api
+
+Q: How do you sort with nulls last?
+A: `Comparator.nullsLast(Comparator.naturalOrder())`, or wrap a key comparator with it.
+L: S
+V: Java 8
+R: api
+
+Q: How do you encode to Base64 in Java 8+?
+A: `Base64.getEncoder().encodeToString(bytes)`.
+LG: Old code used `sun.misc.BASE64Encoder`, which is gone in Java 9+.
+L: M
+V: Java 8
+R: api
+
+@ 3
+Q: What does this throw?
+QC:
+```
+List<String> l = Arrays.asList("a", "b");
+l.add("c");
+```
+A: `UnsupportedOperationException`. `Arrays.asList` is fixed-size; wrap it in `new ArrayList<>(...)` to grow it.
+Z: out :: UnsupportedOperationException || Nothing, l is [a, b, c] || NullPointerException || ArrayIndexOutOfBoundsException
+L: M
+R: api
+
+Q: `offer` vs `add` on a bounded queue?
+A: `add` throws when full. `offer` returns false.
+L: M
+R: api
+
+Q: Does HashMap allow null keys?
+A: Yes, one null key and many null values. TreeMap and ConcurrentHashMap don't allow null keys.
+L: M
+R: api
+
+Q: What keeps insertion order in a Set?
+A: `LinkedHashSet`.
+L: M
+R: api
+
+Q: Is `Collections.sort` / `List.sort` stable?
+A: Yes. Equal elements keep their order, so you can sort by a second key and then the first.
+L: S
+R: api
+
+Q: How do you build a Map with more than 10 entries inline?
+A: `Map.ofEntries(Map.entry(k, v), ...)` — `Map.of` only has overloads up to 10 pairs.
+L: M
+V: Java 9
+R: api
+
+@ 5
+Q: How do you drop empty Optionals in a stream?
+A: `flatMap(Optional::stream)`.
+L: S
+V: Java 9
+R: api
+
+Q: How do you page a stream?
+A: `skip(page * size).limit(size)`.
+L: M
+V: Java 8
+R: api
+
+Q: How do you join two streams?
+A: `Stream.concat(a, b)`.
+L: M
+V: Java 8
+R: api
+
+Q: What do `takeWhile` and `dropWhile` do?
+A: On an ordered stream, take (or skip) elements while a condition holds, then stop at the first failure.
+L: S
+V: Java 9
+R: api
+
+Q: Why might `peek` not run before `count()`?
+A: Since Java 9, `count()` can skip the pipeline if it can compute the size directly.
+L: X
+V: Java 9
+R: api
+
+@ 6
+Q: What is a suppressed exception?
+A: An exception thrown while closing a resource after another exception; it's attached to the main one via `getSuppressed()`.
+L: S
+V: Java 7
+R: jls
+
+Q: Should a custom exception be checked or unchecked?
+A: Usually unchecked for business and technical failures, with a clear name and the context (ids) in the message.
+L: S
+R: ej3
+
+@ 7
+Q: What does `Thread.join()` do?
+A: Waits until that thread finishes.
+L: M
+R: api
+
+Q: Is `ConcurrentModificationException` only a threading error?
+A: No. It's usually one thread modifying a collection while iterating it.
+L: M
+R: api
+
+Q: What is a daemon thread?
+A: A background thread that doesn't keep the JVM alive; the JVM exits when only daemons remain.
+L: M
+R: api
+
+@ 8
+Q: How do you add a timeout to a CompletableFuture?
+A: `orTimeout(2, SECONDS)` fails it, `completeOnTimeout(fallback, 2, SECONDS)` completes with a default.
+L: S
+V: Java 9
+R: api
+
+Q: What does `invokeAll` do?
+A: Submits a list of Callables and waits until all finish, returning their Futures.
+L: S
+R: api
+
+Q: Can an ExecutorService be used in try-with-resources?
+A: Yes, since Java 19 it's AutoCloseable: `close()` shuts it down and waits for tasks.
+L: S
+V: Java 19
+R: api
+
+Q: What is ConcurrentLinkedQueue?
+A: A lock-free, unbounded, thread-safe queue. It never blocks, unlike BlockingQueue.
+L: S
+R: api
+
+@ 10
+Q: How do you get a thread dump?
+A: `jcmd <pid> Thread.print` or `jstack <pid>`. On Linux, `kill -3 <pid>` prints it to stdout.
+L: M
+R: api
+
+Q: What does `-Xss` set?
+A: The stack size per thread. Raise it for deep recursion; lower it to fit more threads.
+L: S
+R: api
+
+Q: Should you call `System.gc()`?
+A: No. It's only a hint and can trigger a full stop-the-world collection.
+L: M
+R: api
+
+Q: What does `OutOfMemoryError: Direct buffer memory` mean?
+A: Off-heap NIO buffers hit `-XX:MaxDirectMemorySize` — common with Netty or big file I/O.
+L: X
+R: api
+
+Q: How do you compare JVM GC choices quickly?
+A: G1: balanced default. Parallel: max throughput for batch. ZGC: lowest pauses for big heaps.
+L: S
+R: jep
+
+@ 11
+Q: `@PostConstruct` stopped compiling after moving to Java 11. Why?
+A: `javax.annotation` was removed from the JDK. Add the `javax.annotation-api` (or `jakarta.annotation-api`) dependency.
+L: S
+V: Java 11
+R: jep
+
+Q: Why do old Lombok versions break on new JDKs?
+A: Lombok hooks into javac internals, so each new JDK needs a matching Lombok release.
+L: S
+R: jep
+
+Q: Why are `new Integer(5)` and friends deprecated?
+A: Wrapper constructors are deprecated for removal; use `Integer.valueOf(5)`, which can reuse cached instances.
+L: M
+V: Java 9
+R: api
+
+@ 12
+Q: What does the Command pattern do?
+A: Wraps a request as an object, so you can queue, log, retry or undo it.
+L: S
+R: ej3
+
+Q: What does the Composite pattern do?
+A: Treats single objects and groups the same way through one interface, e.g. menu items and submenus.
+L: S
+R: ej3
+
+Q: What is the Prototype pattern?
+A: Create new objects by copying an existing one.
+L: M
+R: ej3
+
+Q: KISS, DRY and YAGNI in one line each?
+A: Keep it simple. Don't repeat knowledge. Don't build it until you need it.
+L: M
+R: ej3
+
+Q: What is an anemic domain model?
+A: Entities that only hold data with getters and setters, while all logic lives in services.
+S: Put behaviour that guards an entity's rules on the entity itself.
+L: S
+R: ej3
+
+Q: Is dependency injection a pattern?
+A: Yes: an object receives its collaborators instead of creating them, which makes it testable and loosely coupled.
+L: M
+R: ej3
+
+@ 13
+Q: How do you make time testable?
+A: Inject a `java.time.Clock` and call `LocalDate.now(clock)`; tests pass a fixed clock.
+L: S
+V: Java 8
+R: api
+
+Q: What is Jan 31 plus one month?
+QC:
+```
+System.out.println(LocalDate.of(2026, 1, 31).plusMonths(1));
+```
+A: `2026-02-28`. It clamps to the last valid day of the month.
+Z: out :: 2026-02-28 || 2026-03-03 || 2026-03-01 || DateTimeException
+L: S
+V: Java 8
+R: api
+
+Q: How do you count days between two dates?
+A: `ChronoUnit.DAYS.between(start, end)`.
+L: M
+V: Java 8
+R: api
+
+Q: What is `serialVersionUID` for?
+A: A version id checked on deserialization; a mismatch throws InvalidClassException.
+L: M
+R: api
+
+Q: How does Lombok generate code?
+A: An annotation processor changes the code at compile time (getters, builders, constructors).
+L: M
+R: jls

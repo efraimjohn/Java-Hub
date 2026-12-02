@@ -1,0 +1,223 @@
+// Spring deck, part 4 (mixed topics). Append-only.
+
+@ 0
+Q: What does `@Value("${app.timeout:30}")` do?
+A: Injects a property, with 30 as the default when it's missing.
+L: M
+R: sf
+
+Q: What is SpEL?
+A: Spring Expression Language: `#{...}` expressions in annotations, e.g. `@PreAuthorize("#id == principal.id")`.
+L: S
+R: sf
+
+Q: What does `@Primary` do?
+A: Marks the default bean when several of the same type exist.
+L: M
+R: sf
+
+Q: What does `@DependsOn` do?
+A: Forces another bean to be created first, when the dependency isn't visible through injection.
+L: S
+R: sf
+
+Q: How does Spring resolve `@Autowired` by type when names differ?
+A: By type first; with several candidates it falls back to matching the parameter name to the bean name.
+L: S
+R: sf
+
+@ 2
+Q: What does a pointcut expression look like?
+A: `execution(* com.app.service..*(..))` — any method in service packages, any args.
+L: S
+R: sf
+
+Q: Why doesn't `@Async` work on a method in the same class?
+A: Same proxy rule: `this.method()` skips the proxy, so it runs synchronously.
+L: S
+R: sf
+
+Q: What order do aspects run in?
+A: Undefined unless you set `@Order` on the aspect (lower runs first, outermost).
+L: X
+R: sf
+
+@ 3
+Q: What does `spring.main.lazy-initialization=true` do?
+A: Creates beans on first use: faster startup, but errors show up later at runtime.
+L: S
+R: sb
+
+Q: How do you run code once Boot has started?
+A: Implement `CommandLineRunner` / `ApplicationRunner`, or listen for `ApplicationReadyEvent`.
+L: M
+R: sb
+
+Q: How do you change the server port?
+A: `server.port=8081` (or `SERVER_PORT` env var). `0` picks a random port.
+L: M
+R: sb
+
+Q: What is Spring Boot DevTools?
+A: Auto-restart and live reload during development. Never ship it to production.
+L: M
+R: sb
+
+Q: How does `spring.config.import` help?
+A: Imports extra config files or a config server/Vault: `spring.config.import=optional:file:./secrets.yml`.
+L: S
+R: sb
+
+Q: What is GraalVM native image for Spring Boot?
+A: An ahead-of-time compiled binary: millisecond startup and small memory, but longer builds and reflection limits.
+L: X
+V: Boot 3
+R: sb
+
+@ 4
+Q: What does Boot 3 drop that Boot 2 users relied on?
+A: Java 8/11 support, `javax.*` libraries, `spring.factories` auto-config registration, and Spring Security's adapter class.
+L: S
+V: Boot 3
+R: sb3m
+
+Q: How do you handle a library that's still `javax` during a Boot 3 upgrade?
+A: Upgrade to its jakarta release; if none exists, replace it or use a transformed (jakarta-classifier) build.
+L: S
+V: Boot 3
+R: sb3m
+
+Q: What changed in `HttpStatus` handling in Spring 6?
+A: `getStatusCode()` returns `HttpStatusCode`, an interface, so custom codes work; `getRawStatusCode()` is deprecated.
+L: X
+V: Boot 3
+R: sb3m
+
+@ 5
+Q: What does `@ResponseStatus` do?
+A: Sets the HTTP status for a handler or an exception class, e.g. `@ResponseStatus(HttpStatus.NOT_FOUND)`.
+L: M
+R: sf
+
+Q: What does `@ControllerAdvice(assignableTypes = ...)` allow?
+A: Scoping an advice to some controllers only.
+L: S
+R: sf
+
+Q: How do you version a REST API in Spring?
+A: Path (`/v1/`), header or media type in `@RequestMapping`. Spring Framework 7 adds first-class API versioning.
+L: S
+R: sf
+
+Q: How do you stream a large download?
+A: Return `StreamingResponseBody` (or a `Resource`) so the file isn't loaded into memory.
+L: S
+R: sf
+
+Q: What is `@ModelAttribute` for?
+A: Binding form or query parameters to an object in MVC.
+L: M
+R: sf
+
+@ 6
+Q: Why can `findAll()` be dangerous?
+A: It loads the whole table into memory. Page it or stream it.
+L: M
+R: sdj
+
+Q: How do you stream big results in Spring Data JPA?
+A: Return `Stream<T>` inside a read-only transaction and close it with try-with-resources.
+L: X
+R: sdj
+
+Q: What is `@Lock` in a repository?
+A: Sets a lock mode on a query method, e.g. `@Lock(LockModeType.PESSIMISTIC_WRITE)`.
+L: S
+R: sdj
+
+Q: What does `deleteBy...` actually do in Spring Data?
+A: Loads each entity and deletes it one by one (with lifecycle events). Use a `@Modifying @Query` for bulk deletes.
+L: S
+R: sdj
+
+Q: How do you get a connection pool in Boot?
+A: HikariCP is the default. Tune `spring.datasource.hikari.maximum-pool-size` and timeouts.
+L: M
+R: sb
+
+Q: What size should the connection pool be?
+A: Small: roughly cores × 2 on the DB side, shared by all app instances — more connections often makes the DB slower.
+L: X
+R: sb
+
+@ 7
+Q: How does Spring Security store the login for session apps?
+A: In the HTTP session via `SecurityContextRepository`, restored on each request.
+L: S
+R: ss
+
+Q: What does `PasswordEncoder.matches` do?
+A: Hashes the raw password with the stored salt and compares — you never decrypt passwords.
+L: M
+R: ss
+
+Q: How do you lock down Actuator endpoints?
+A: Expose only `health` and `info` publicly; put the rest behind an admin role or a separate management port.
+L: S
+R: ss, sb
+
+Q: What are common security headers Spring adds?
+A: `X-Content-Type-Options`, `X-Frame-Options`, cache control, and HSTS on HTTPS.
+L: S
+R: ss
+
+@ 8
+Q: Why test behaviour, not implementation?
+A: Tests that verify internal calls break on every refactor. Assert outputs and side effects instead.
+L: S
+R: junit
+
+Q: How do you disable a test temporarily?
+A: `@Disabled("reason")` — and give a reason or a ticket.
+L: M
+R: junit
+
+Q: How do you run setup once for all tests in a class?
+A: `@BeforeAll` on a static method (or with `@TestInstance(PER_CLASS)`).
+L: M
+R: junit
+
+@ 9
+Q: How do you replace a bean only in tests?
+A: `@TestConfiguration` with your bean, or `@MockitoBean` for a mock.
+L: S
+R: sb
+
+Q: What does `@Sql` do in Spring tests?
+A: Runs SQL scripts before or after a test to set up data.
+L: S
+R: sb
+
+@ 10
+Q: How do you add a request timeout to RestClient?
+A: Configure the underlying request factory's connect and read timeouts.
+AC:
+```
+var f = new SimpleClientHttpRequestFactory();
+f.setConnectTimeout(Duration.ofSeconds(2));
+f.setReadTimeout(Duration.ofSeconds(5));
+RestClient client = RestClient.builder().requestFactory(f).build();
+```
+L: S
+V: Boot 3.2
+R: sf
+
+Q: How do you send to Kafka from Spring?
+A: `KafkaTemplate.send(topic, key, value)`; the key decides the partition.
+L: S
+R: sf
+
+Q: How do you retry a failed Kafka message in Spring?
+A: A `DefaultErrorHandler` with backoff, then a dead-letter topic via `DeadLetterPublishingRecoverer`.
+L: X
+R: sf

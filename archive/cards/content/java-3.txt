@@ -1,0 +1,381 @@
+// Java deck, part 3 (topics 7–13). Append-only.
+
+@ 7
+Q: What lock does a `synchronized` method take?
+A: An instance method locks `this`. A static method locks the `Class` object.
+G: So a static and an instance synchronized method don't block each other.
+L: M
+R: jls17
+
+Q: What's the bug?
+QC:
+```
+if (!map.containsKey(k)) {
+  map.put(k, create(k));
+}
+// map is a ConcurrentHashMap shared by threads
+```
+A: Check-then-act race: two threads can both see "absent". Use `computeIfAbsent`, which is atomic.
+Z: bug :: Two threads can both pass the check, so create runs twice || ConcurrentHashMap can't use containsKey || put needs synchronized on k || Nothing, ConcurrentHashMap makes it atomic
+L: S
+R: jcip
+
+Q: Atomicity vs visibility?
+A: Atomicity: an operation happens all at once. Visibility: other threads see the result. `volatile` gives visibility only; a lock gives both.
+L: S
+R: jcip
+
+Q: Why must `wait()` be called in a loop?
+A: Spurious wakeups and other threads can change the condition, so re-check it after waking.
+AC:
+```
+synchronized (lock) {
+  while (!ready) lock.wait();
+}
+```
+L: S
+R: jcip
+
+Q: Why are immutable objects safe to share between threads?
+A: Their state never changes, and `final` fields are guaranteed visible after construction.
+L: S
+R: jcip
+
+Q: What is the risk of ThreadLocal in a thread pool?
+A: Threads are reused, so values leak into the next task and can leak memory. Always `remove()` in finally.
+L: S
+R: jcip
+
+Q: When do you use a ReadWriteLock?
+A: Many concurrent readers, few writers: readers share the read lock, writers get exclusive access.
+L: S
+R: api
+
+Q: What does a Semaphore do?
+A: Limits how many threads use a resource at once via permits, e.g. max 10 calls to a partner API.
+L: S
+R: api
+
+Q: Livelock vs starvation?
+A: Livelock: threads keep reacting to each other and make no progress. Starvation: a thread never gets the resource.
+L: S
+R: jcip
+
+Q: How do you stop a thread properly?
+A: Call `interrupt()`; the task checks `isInterrupted()` or catches InterruptedException and exits.
+G: `Thread.stop()` is unsafe; since Java 20 it just throws UnsupportedOperationException.
+L: S
+R: jcip
+
+Q: `sleep` vs `wait`?
+A: `sleep` pauses and keeps any locks. `wait` releases the monitor and waits for a notify.
+L: M
+R: api
+
+Q: Name the thread states.
+A: NEW, RUNNABLE, BLOCKED (waiting for a monitor), WAITING, TIMED_WAITING, TERMINATED.
+L: S
+R: api
+
+@ 8
+Q: Runnable vs Callable?
+A: `Runnable.run()` returns nothing and can't throw checked exceptions. `Callable.call()` returns a value and can.
+L: M
+R: api
+
+Q: Where do exceptions from `submit()`ted tasks go?
+A: They're stored in the Future and only thrown (wrapped in ExecutionException) when you call `get()`.
+G: If nobody calls `get()`, the failure is silent.
+L: S
+R: api
+
+Q: `shutdown()` vs `shutdownNow()`?
+A: `shutdown` stops new tasks and lets queued ones finish. `shutdownNow` interrupts running tasks and returns the queued ones.
+L: S
+R: api
+
+Q: What does the CallerRunsPolicy rejection do?
+A: The submitting thread runs the task itself, which slows producers down — natural backpressure.
+W: The default AbortPolicy throws RejectedExecutionException.
+L: S
+R: api
+
+Q: CountDownLatch vs CyclicBarrier?
+A: Latch: threads wait until a count hits zero, one use. Barrier: a group of threads waits for each other, reusable.
+L: S
+R: api
+
+Q: Build a producer–consumer with the JDK.
+A: A `BlockingQueue`: `put` blocks when full, `take` blocks when empty.
+AC:
+```
+BlockingQueue<Job> q = new ArrayBlockingQueue<>(100);
+// producer
+q.put(job);
+// consumer
+Job j = q.take();
+```
+L: S
+R: api
+
+Q: Wait for many CompletableFutures.
+A: `CompletableFuture.allOf(...)` then join each one.
+AC:
+```
+List<CompletableFuture<Price>> fs = ids.stream().map(this::priceAsync).toList();
+CompletableFuture.allOf(fs.toArray(new CompletableFuture[0])).join();
+List<Price> prices = fs.stream().map(CompletableFuture::join).toList();
+```
+L: S
+V: Java 8
+R: api
+
+Q: `scheduleAtFixedRate` vs `scheduleWithFixedDelay`?
+A: Fixed rate: starts every N regardless of run time. Fixed delay: waits N after each run ends.
+L: S
+R: api
+
+Q: Why do logs lose the request id inside thread pools?
+A: MDC is thread-local; pool threads don't inherit it. Copy the context into the task (or use a decorating executor).
+L: S
+R: jcip
+
+Q: What is work stealing in ForkJoinPool?
+A: Idle workers take tasks from the back of busy workers' queues, which keeps all cores busy for split-up work.
+L: X
+R: api
+
+@ 9
+Q: How do you start a single virtual thread?
+A: `Thread.ofVirtual().start(task)` or `Thread.startVirtualThread(task)`.
+L: M
+V: Java 21
+R: jep444
+
+Q: Do virtual threads remove the need for a DB connection pool limit?
+A: No. You can have a million threads but still only N connections; size the pool for the database.
+L: S
+V: Java 21
+R: jep444
+
+Q: What is structured concurrency?
+A: Treating subtasks as one unit: they start and finish inside a scope, and one failure cancels the rest. Still a preview API in Java 25.
+L: X
+V: Java 21
+R: jep
+
+Q: Why are ThreadLocals a problem with virtual threads?
+A: There can be millions of threads, so a big ThreadLocal per thread costs a lot of memory. Scoped values are the replacement.
+L: X
+V: Java 21
+R: jep444
+
+@ 10
+Q: How does class loading delegation work?
+A: A classloader asks its parent first; it only loads the class itself if the parent can't.
+W: That stops apps from replacing core classes like `java.lang.String`.
+L: S
+R: jls
+
+Q: What are GC roots?
+A: Starting points the GC treats as live: thread stacks, static fields, JNI references. Anything unreachable from them is garbage.
+L: S
+R: api
+
+Q: What is the generational hypothesis?
+A: Most objects die young, so the heap has a young generation collected often and cheaply, and an old one collected rarely.
+L: S
+R: api
+
+Q: What do `-Xms` and `-Xmx` set?
+A: The initial and maximum heap size.
+G: In containers, prefer `-XX:MaxRAMPercentage` so the heap follows the container memory limit.
+L: M
+R: api
+
+Q: What does `OutOfMemoryError: GC overhead limit exceeded` mean?
+A: The JVM spends almost all its time in GC and frees almost nothing — the heap is effectively full.
+L: S
+R: api
+
+Q: What does `OutOfMemoryError: unable to create native thread` mean?
+A: The OS refused a new thread (process/thread limits or no native memory), not a heap problem.
+L: S
+R: api
+
+Q: What does the JIT compiler do?
+A: It compiles hot bytecode to native code at runtime (tiered: C1 fast, then C2 optimized).
+L: S
+R: api
+
+Q: What is escape analysis?
+A: The JIT detects objects that never leave a method and can avoid heap allocation for them.
+L: X
+R: api
+
+Q: Strong vs soft vs weak references?
+A: Strong: never collected while reachable. Soft: cleared when memory is low. Weak: cleared at the next GC.
+L: S
+R: api
+
+Q: Why is `finalize()` deprecated?
+A: It runs late or never, slows GC, and can resurrect objects. Use try-with-resources or `Cleaner`.
+L: S
+V: Java 9
+R: jep
+
+Q: What does JFR (Java Flight Recorder) give you?
+A: A low-overhead recording of CPU, allocations, locks, GC and I/O, safe to run in production.
+L: S
+V: Java 11
+R: jep
+
+@ 11
+Q: How do you find uses of JDK internal APIs before upgrading?
+A: Run `jdeps --jdk-internals` on your JARs.
+L: S
+R: jep
+
+Q: What's the difference between `-source/-target` and `--release`?
+A: `--release N` also checks you only use APIs that exist in JDK N.
+AC:
+```
+<maven.compiler.release>17</maven.compiler.release>
+```
+L: S
+V: Java 9
+R: jep
+
+Q: What changed about the default charset in Java 18?
+A: It's UTF-8 everywhere. Before, it followed the OS (e.g. Windows-1252 on Windows servers).
+G: Code that read files without a charset can behave differently after the upgrade.
+L: S
+V: Java 18
+R: jep
+
+Q: What was removed that old apps may still use?
+A: Nashorn JavaScript engine (Java 15), the Java EE modules (Java 11), and the Security Manager is disabled (Java 24).
+L: S
+R: jep
+
+Q: What do you check in Docker images when upgrading Java?
+A: The base JDK image version, container memory flags, and that the image's time zone and fonts still match production.
+L: S
+R: jep
+
+@ 12
+Q: What does the Factory Method pattern do?
+A: A method creates objects so callers don't depend on concrete classes, e.g. `PaymentGateway.of(type)`.
+L: M
+R: ej3
+
+Q: What does the Observer pattern do?
+A: Subscribers register with a subject and are notified on changes — the basis of event listeners.
+L: M
+R: ej3
+
+Q: What does the Template Method pattern do?
+A: A base class fixes the steps of an algorithm and lets subclasses fill in some steps.
+W: Spring's `JdbcTemplate` uses callbacks for the same idea.
+L: M
+R: ej3
+
+Q: What does the Adapter pattern do?
+A: Wraps an existing class to fit the interface a client expects, e.g. a legacy SOAP client behind a new interface.
+L: M
+R: ej3
+
+Q: What does a Facade do?
+A: Gives one simple interface over a complex subsystem.
+L: M
+R: ej3
+
+Q: Where do you see Chain of Responsibility in Java web apps?
+A: Servlet filters and Spring Security's filter chain: each handler acts and passes the request on.
+L: S
+R: ej3
+
+Q: What does the Single Responsibility Principle mean?
+A: A class should have one reason to change.
+L: M
+R: ej3
+
+Q: What does Open/Closed mean?
+A: Open for extension, closed for modification: add behaviour with new classes, not by editing working code.
+L: M
+R: ej3
+
+Q: What does Dependency Inversion mean?
+A: High-level code depends on abstractions, not on concrete low-level classes.
+L: M
+R: ej3
+
+Q: What does Interface Segregation mean?
+A: Many small interfaces beat one big one, so clients don't depend on methods they don't use.
+L: M
+R: ej3
+
+Q: What is the Law of Demeter?
+A: Talk only to your direct collaborators — avoid `a.getB().getC().doIt()`.
+L: S
+R: ej3
+
+Q: What is the Null Object pattern?
+A: A do-nothing implementation instead of null, e.g. a `NoOpNotifier`, so callers skip null checks.
+L: S
+R: ej3
+
+@ 13
+Q: What does this print?
+QC:
+```
+BigDecimal total = BigDecimal.ZERO;
+total.add(new BigDecimal("10"));
+System.out.println(total);
+```
+A: `0`. BigDecimal is immutable; `add` returns a new value you must assign.
+Z: out :: 0 || 10 || 10.0 || null
+L: M
+R: api
+
+Q: What is `RoundingMode.HALF_EVEN`?
+A: Banker's rounding: ties go to the even neighbour (2.5 → 2, 3.5 → 4), which avoids upward bias in totals.
+L: S
+R: api
+
+Q: How do you round money to 2 decimals?
+A: `amount.setScale(2, RoundingMode.HALF_UP)` (or HALF_EVEN if your rules say so).
+L: M
+R: api
+
+Q: What's the bug in `ofPattern("YYYY-MM-dd")`?
+A: `YYYY` is week-based year; around New Year it gives the wrong year. Use `yyyy`.
+L: S
+V: Java 8
+R: api
+
+Q: How do you get the current time in the Philippines?
+A: `ZonedDateTime.now(ZoneId.of("Asia/Manila"))`.
+L: M
+V: Java 8
+R: api
+
+Q: Why is reflection used carefully?
+A: It's slower, bypasses type checks and encapsulation, and breaks with refactoring. Frameworks use it; app code rarely should.
+L: S
+R: api
+
+Q: What does `@Retention(RUNTIME)` do?
+A: Keeps the annotation in the class file and readable by reflection at runtime — needed by Spring, JPA, JUnit.
+L: S
+R: jls
+
+Q: What is a JDK dynamic proxy?
+A: `Proxy.newProxyInstance` creates an object implementing interfaces at runtime, sending every call to an `InvocationHandler`.
+L: S
+R: api
+
+Q: Why is Java serialization risky?
+A: Deserializing untrusted data can run code (gadget chains). Use JSON or another explicit format.
+L: S
+R: ej3

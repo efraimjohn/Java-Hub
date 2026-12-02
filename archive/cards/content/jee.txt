@@ -1,0 +1,352 @@
+// Jakarta EE deck — includes JPA & Hibernate. One idea per card.
+
+@ 0
+Q: What is Jakarta EE?
+A: The continuation of Java EE after Oracle moved it to the Eclipse Foundation. Java EE 8 → Jakarta EE 8 (same `javax.*` APIs).
+L: M
+R: jspec
+
+Q: When did `javax.*` become `jakarta.*`?
+A: Jakarta EE 9 (2020). Only the package names changed; the APIs stayed the same.
+G: You can't mix `javax.persistence` and `jakarta.persistence` libraries in one app.
+S: EE 9 was a pure rename release; EE 10 and 11 added the new features.
+L: M
+V: EE 9
+R: jspec
+
+Q: Which stacks need `jakarta.*`?
+A: Spring Boot 3+, Spring Framework 6+, Hibernate 6+, Tomcat 10+, WildFly 27+.
+LG: Spring Boot 2.x, Hibernate 5, Tomcat 9, WebLogic 12/14 use `javax.*`.
+L: S
+R: jspec
+
+Q: What are the Jakarta EE profiles?
+A: Platform (everything), Web Profile (web apps: Servlet, CDI, REST, JPA, JTA…), Core Profile (microservices, added in EE 10).
+L: M
+V: EE 10
+R: jspec
+
+@ 1
+Q: What does a full app server give you that Tomcat doesn't?
+A: Tomcat is a servlet container. WebLogic, WebSphere and JBoss/WildFly add EJB, JTA, JMS, JNDI data sources and clustering.
+L: M
+R: jtut
+
+Q: How does an app on WebLogic usually get its DB connection?
+A: Through a server-managed data source looked up by JNDI name, e.g. `jdbc/AppDS`.
+W: The pool, credentials and XA settings live in the server, not in the app.
+AC:
+```
+@Resource(lookup = "jdbc/AppDS")
+private DataSource ds;
+```
+L: M
+R: jtut
+
+Q: WAR vs EAR?
+A: WAR = one web module. EAR = an enterprise archive bundling WARs and EJB JARs with shared libraries.
+L: M
+R: jtut
+
+Q: Why do redeploys on an app server end in `OutOfMemoryError: Metaspace`?
+A: A classloader leak: something outside the app (a thread, a driver, a static cache) still holds a class from the old deployment.
+S: I look for leftover threads and JDBC drivers, and restart the server as the short-term fix.
+L: S
+R: jtut
+
+@ 2
+Q: How many instances of a servlet does the container create?
+A: One per declaration. It serves all requests on many threads at once.
+G: So instance fields in a servlet are shared — a classic thread-safety bug.
+L: M
+R: jspec
+
+Q: What is the servlet lifecycle?
+A: `init()` once, `service()` per request (→ `doGet`/`doPost`), `destroy()` once at shutdown.
+L: M
+R: jspec
+
+Q: What is a servlet Filter for?
+A: Cross-cutting work around requests: auth, logging, encoding, CORS. It calls `chain.doFilter` to continue.
+L: M
+R: jspec
+
+Q: Forward vs redirect?
+A: Forward: server-side, same request, URL unchanged. Redirect: a 302 to the browser, which sends a new request.
+S: Redirect after a POST (PRG pattern) so a refresh doesn't resubmit the form.
+L: M
+R: jspec
+
+@ 3
+Q: What is CDI?
+A: Contexts and Dependency Injection: the Jakarta EE standard for injecting beans and managing their scopes.
+L: M
+R: jspec
+
+Q: Name the main CDI scopes.
+A: `@RequestScoped`, `@SessionScoped`, `@ApplicationScoped`, `@ConversationScoped`, and `@Dependent` (the default).
+L: M
+R: jspec
+
+Q: Why can you inject a `@RequestScoped` bean into an `@ApplicationScoped` one?
+A: CDI injects a client proxy for normal scopes. Each call goes to the bean of the current request.
+G: `@Dependent` beans get no proxy; they live as long as whatever they're injected into.
+L: S
+R: jspec
+
+Q: What does a qualifier do?
+A: It picks one bean when several implement the same type.
+AC:
+```
+@Inject @Named("sms") Notifier notifier;
+```
+L: M
+R: jspec
+
+Q: What is a producer method?
+A: A method annotated `@Produces` that creates a bean CDI can't build itself (third-party classes, config values).
+L: S
+R: jspec
+
+Q: Interceptor vs decorator?
+A: An interceptor adds generic behaviour to any bean (logging, timing). A decorator wraps one interface with business logic.
+L: S
+R: jspec
+
+@ 4
+Q: What is the default lifecycle of a Jakarta REST resource class?
+A: A new instance per request.
+L: M
+R: jspec
+
+Q: How do you turn exceptions into HTTP responses in Jakarta REST?
+A: Implement `ExceptionMapper<T>` and annotate it `@Provider`.
+AC:
+```
+@Provider
+public class NotFoundMapper implements ExceptionMapper<NotFoundException> {
+  public Response toResponse(NotFoundException e) {
+    return Response.status(404).entity(e.getMessage()).build();
+  }
+}
+```
+L: M
+R: jspec
+
+Q: `@PathParam` vs `@QueryParam`?
+A: `@PathParam` reads `/users/{id}`. `@QueryParam` reads `/users?page=2`.
+L: M
+R: jspec
+
+Q: What do `@Produces` / `@Consumes` control?
+A: Content negotiation: the media types a method returns and accepts, matched against `Accept` / `Content-Type`.
+L: M
+R: jspec
+
+@ 5
+Q: What does `@Valid` do on a method parameter?
+A: Triggers Bean Validation on the object and cascades into its nested fields.
+G: Without `@Valid` on a nested object field, its constraints are skipped.
+L: M
+R: jspec
+
+Q: `@NotNull` vs `@NotEmpty` vs `@NotBlank`?
+A: NotNull: not null. NotEmpty: not null and size > 0. NotBlank: a string with at least one non-whitespace char.
+L: M
+R: jspec
+
+Q: How do you validate differently on create vs update?
+A: Validation groups: tag constraints with `groups = Create.class`, then validate that group, e.g. `validator.validate(obj, Create.class)` or Spring's `@Validated(Create.class)`.
+L: S
+R: jspec
+
+@ 6
+Q: Name the four entity states.
+A: Transient (new), managed, detached, removed.
+L: M
+R: jpaspec
+
+Q: What is the persistence context?
+A: The set of managed entities in an EntityManager — a first-level cache with one instance per id.
+W: It tracks changes, so modifying a managed entity is saved at flush without calling `save`.
+L: M
+R: jpaspec, hib
+
+Q: Why does this save the new name with no `save` call?
+A: At flush, Hibernate compares managed entities with their loaded snapshot and issues UPDATEs for changes.
+QC:
+```
+@Transactional
+void rename(long id, String name) {
+  User u = em.find(User.class, id);
+  u.setName(name);
+}
+```
+L: M
+R: hib
+
+Q: `persist` vs `merge`?
+A: `persist` makes a new instance managed. `merge` copies a detached entity's state onto a managed copy and returns that copy.
+G: After `merge`, keep using the returned object, not the one you passed in.
+L: S
+R: jpaspec
+
+Q: When does Hibernate flush?
+A: At commit, before a query that touches changed tables (FlushMode AUTO), or when you call `flush()`.
+L: S
+R: hib
+
+@ 7
+Q: What is the owning side of a relationship?
+A: The side whose table holds the foreign key — the side without `mappedBy`. Only it is written to the DB.
+G: Setting only the inverse side (`mappedBy`) does not save the link.
+L: S
+R: jpaspec
+
+Q: Default fetch types?
+A: `@ManyToOne` / `@OneToOne`: EAGER. `@OneToMany` / `@ManyToMany`: LAZY.
+S: I set every `@ManyToOne` to LAZY explicitly and fetch what each use case needs.
+L: S
+R: jpaspec
+
+Q: `CascadeType.REMOVE` vs `orphanRemoval = true`?
+A: REMOVE deletes children when the parent is deleted. orphanRemoval also deletes a child removed from the collection.
+L: S
+R: jpaspec
+
+Q: Why can `GenerationType.IDENTITY` hurt insert performance?
+A: Hibernate must insert immediately to get the id, so it can't batch inserts. A SEQUENCE allows batching.
+LG: MySQL has no sequences, so IDENTITY is common there; on Oracle use a sequence.
+L: S
+R: hib, hpjp
+
+Q: Which inheritance strategies does JPA offer?
+A: SINGLE_TABLE (one table, discriminator, fastest), JOINED (table per class, joins), TABLE_PER_CLASS (unions, rarely used).
+L: S
+R: jpaspec
+
+@ 8
+Q: What is the N+1 problem?
+A: One query loads N parents, then one more query per parent loads its children.
+QC:
+```
+List<Order> orders = em.createQuery("select o from Order o", Order.class).getResultList();
+for (Order o : orders) o.getItems().size();
+```
+Z: pick :: 1 query for orders plus 1 per order for items || 1 query with a join || 2 queries total || N queries, no initial one
+L: S
+R: hib, hpjp
+
+Q: How do you fix N+1?
+A: Fetch what you need in one query: `JOIN FETCH`, an `@EntityGraph`, or `@BatchSize` for batched loading.
+AC:
+```
+select o from Order o join fetch o.items where o.status = :s
+```
+L: S
+R: hib
+
+Q: What causes `LazyInitializationException`?
+A: Touching a lazy association after the persistence context closed (outside the transaction).
+S: Fetch it in the query or map to a DTO inside the transaction; don't switch to EAGER.
+L: S
+R: hib
+
+Q: Why is `JOIN FETCH` with pagination risky?
+A: Hibernate can't LIMIT rows of a collection join, so it loads all rows and pages in memory (warning HHH000104).
+S: Page the parent ids first, then fetch their children for that page.
+L: X
+R: hib, hpjp
+
+@ 9
+Q: How does optimistic locking work in JPA?
+A: A `@Version` column is checked in the UPDATE's WHERE. If another transaction changed it, you get `OptimisticLockException`.
+AC:
+```
+@Version private long version;
+```
+L: S
+R: jpaspec
+
+Q: When do you use a pessimistic lock?
+A: When conflicts are frequent and retries are costly, e.g. decrementing stock. It issues `SELECT ... FOR UPDATE`.
+AC:
+```
+em.find(Item.class, id, LockModeType.PESSIMISTIC_WRITE);
+```
+L: S
+R: jpaspec
+
+Q: What's the catch with a bulk JPQL UPDATE or DELETE?
+A: It goes straight to the DB and bypasses the persistence context, so managed entities become stale.
+L: S
+R: jpaspec
+
+Q: First-level vs second-level cache?
+A: First-level: per EntityManager, always on. Second-level: shared across sessions, off by default, opt-in per entity.
+L: S
+R: hib
+
+Q: Why read into DTO projections?
+A: You select only the columns you need, and nothing is tracked by dirty checking.
+AC:
+```
+select new com.app.OrderRow(o.id, o.total) from Order o
+```
+L: S
+R: hib, hpjp
+
+@ 10
+Q: Name the JTA `TxType` values.
+A: REQUIRED (default), REQUIRES_NEW, MANDATORY, SUPPORTS, NOT_SUPPORTED, NEVER.
+L: S
+R: jspec
+
+Q: Which exceptions roll back a container transaction by default?
+A: Unchecked exceptions (RuntimeException, Error). Checked exceptions commit unless you configure rollback.
+G: Same rule in Spring's `@Transactional` — a checked exception commits.
+L: S
+R: jspec
+
+Q: Stateless vs stateful vs singleton EJB?
+A: Stateless: pooled, no client state. Stateful: one instance per client conversation. Singleton: one per app, container-managed locking.
+L: M
+R: jspec
+
+Q: What is a Message-Driven Bean?
+A: An EJB that consumes JMS messages asynchronously via `onMessage`.
+L: M
+R: jspec
+
+Q: What is XA / two-phase commit?
+A: A transaction manager coordinates several resources (two DBs, DB + JMS) so they all commit or all roll back.
+G: It's slow and couples systems; most new designs use the outbox pattern instead.
+L: X
+R: jspec
+
+Q: How does a REQUIRES_NEW method behave?
+A: It suspends the caller's transaction and runs in its own, committing independently.
+S: Typical use: write an audit log that must stay even if the main transaction rolls back.
+L: S
+R: jspec
+
+@ 11
+Q: Queue vs topic in JMS?
+A: Queue: point-to-point, each message to one consumer. Topic: publish-subscribe, each subscriber gets a copy.
+L: M
+R: jspec
+
+Q: What is MicroProfile?
+A: Specs for microservices on top of Jakarta EE: Config, Health, Fault Tolerance, Rest Client, OpenAPI, JWT, Telemetry.
+L: M
+R: mp
+
+Q: What does MicroProfile Fault Tolerance provide?
+A: Annotations for `@Timeout`, `@Retry`, `@CircuitBreaker`, `@Fallback` and `@Bulkhead`.
+L: S
+R: mp
+
+Q: JSON-B vs JSON-P?
+A: JSON-B binds JSON to Java objects. JSON-P parses and builds JSON as a tree or stream.
+L: M
+R: jspec

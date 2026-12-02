@@ -1,0 +1,128 @@
+// SQL deck, part 3. Append-only.
+
+@ 0
+Q: What does `IS DISTINCT FROM` solve?
+A: A NULL-safe comparison: NULL is treated as a value, so `NULL IS NOT DISTINCT FROM NULL` is true (Postgres, SQL Server 2022). MySQL uses `<=>`.
+L: X
+R: pg
+
+Q: What does `COALESCE(a, b, c)` return?
+A: The first non-NULL argument.
+L: M
+R: ora
+
+@ 1
+Q: Can HAVING be used without GROUP BY?
+A: Yes; the whole result is one group, e.g. `HAVING COUNT(*) > 100`.
+L: S
+R: ora
+
+Q: How do you get the average of the top 3 salaries per department?
+A: Rank in a subquery, filter rank ≤ 3, then GROUP BY department with AVG.
+L: S
+R: ora
+
+@ 3
+Q: When is a CTE re-run vs stored?
+A: It depends on the DB: Postgres 12+ inlines CTEs by default; Oracle may materialize one used several times.
+L: X
+R: pg, ora
+
+Q: What does `EXISTS (SELECT 1 ...)` return per row?
+A: True as soon as one matching row is found; the selected value doesn't matter.
+L: M
+R: ora
+
+@ 4
+Q: Why use `EXPLAIN ANALYZE` over plain `EXPLAIN`?
+A: It runs the query and shows actual rows and timings next to the estimates.
+G: It really executes — wrap DML in a transaction and roll back.
+L: S
+R: pg, my
+
+Q: What does an index range scan vs a full scan mean in a plan?
+A: Range scan: walks part of the index for matching keys. Full scan: reads every row or block.
+L: S
+R: util
+
+Q: What is a function-based index?
+A: An index on an expression, e.g. `CREATE INDEX ix ON users(UPPER(email))`, so `WHERE UPPER(email) = ...` can use it.
+L: S
+R: ora
+
+Q: Why can `SELECT *` hurt performance?
+A: It reads more columns, prevents covering indexes, and breaks when columns change.
+L: M
+R: util
+
+Q: What is a partial (filtered) index?
+A: An index on only some rows, e.g. `WHERE status = 'OPEN'` (Postgres, SQL Server). Smaller and faster for hot subsets.
+L: X
+R: pg, ms
+
+@ 5
+Q: What is a savepoint?
+A: A marker inside a transaction you can roll back to without undoing everything.
+L: S
+R: ora
+
+Q: What does autocommit mean in JDBC?
+A: Each statement commits on its own. Turn it off (`setAutoCommit(false)`) to group statements into one transaction.
+L: M
+R: ora
+
+@ 6
+Q: What does `PRAGMA AUTONOMOUS_TRANSACTION` do?
+A: Lets a PL/SQL block commit independently of the caller — typical for error logging.
+L: X
+R: plsql
+
+Q: Why prefer set-based SQL over a row-by-row loop?
+A: One statement over many rows is far faster than many statements, each with overhead.
+L: S
+R: plsql
+
+@ 7
+Q: What does an index on a UNIQUE constraint give you?
+A: The constraint is enforced through the index, and lookups on that column are fast.
+L: M
+R: ora
+
+Q: What is a check constraint?
+A: A rule on a row's values the DB enforces, e.g. `CHECK (amount >= 0)`.
+L: M
+R: ora
+
+@ 8
+Q: How do you write a safe date literal in each DB?
+A: Use ISO format: Oracle `DATE '2026-11-05'`, SQL Server `'20261105'` or `'2026-11-05'`, MySQL/Postgres `'2026-11-05'`.
+G: Oracle's `TO_DATE('05/11/26')` without a format mask depends on session settings.
+L: S
+R: ora, ms
+
+Q: What does Oracle's `ROWNUM` gotcha look like?
+QC:
+```
+SELECT * FROM emp WHERE ROWNUM <= 5 ORDER BY salary DESC;
+```
+A: ROWNUM is assigned before ORDER BY, so this takes 5 arbitrary rows and sorts them. Sort in a subquery first, or use `FETCH FIRST`.
+Z: bug :: ROWNUM is applied before ORDER BY, so it's not the top 5 earners || ROWNUM can't be used with ORDER BY || <= is not allowed with ROWNUM || Nothing, it returns the top 5
+L: S
+R: ora
+
+@ 9
+Q: Find the Nth highest salary for any N.
+A: DENSE_RANK in a subquery and filter by the bind variable.
+AC:
+```
+SELECT DISTINCT salary FROM (
+  SELECT salary, DENSE_RANK() OVER (ORDER BY salary DESC) r FROM emp
+) WHERE r = :n;
+```
+L: S
+R: ora
+
+Q: Find rows in table A not in table B (same columns).
+A: `A MINUS B` in Oracle, `EXCEPT` in SQL Server and Postgres, or NOT EXISTS anywhere.
+L: S
+R: ora, ms, pg

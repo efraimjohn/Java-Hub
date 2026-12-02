@@ -1,0 +1,279 @@
+// Spring deck, part 2 (topics 0–5). Append-only.
+
+@ 0
+Q: What is the ApplicationContext?
+A: Spring's container: it creates beans, injects them, and adds events, profiles and resources on top of BeanFactory.
+L: M
+R: sf
+
+Q: `@Component` vs `@Service` vs `@Repository`?
+A: All register beans. `@Repository` also translates persistence exceptions into Spring's DataAccessException.
+L: M
+R: sf
+
+Q: `@Bean` vs `@Component`?
+A: `@Component` on your own class (picked up by scanning). `@Bean` on a method that builds an object, typically third-party.
+L: M
+R: sf
+
+Q: What is the bean lifecycle order?
+A: Instantiate → inject → `@PostConstruct` / `afterPropertiesSet` → ready → `@PreDestroy` on shutdown.
+L: S
+R: sf
+
+Q: How do you inject a prototype bean into a singleton?
+A: Inject `ObjectProvider<T>` (or use lookup) and call `getObject()` each time; plain injection gives one instance forever.
+L: S
+R: sf
+
+Q: What do profiles do?
+A: Activate beans and config per environment: `@Profile("prod")` and `spring.profiles.active=prod`.
+L: M
+R: sf
+
+Q: What does `@Conditional` do?
+A: Creates a bean only if a condition holds — the basis of all Boot auto-configuration.
+L: S
+R: sf
+
+Q: How do you inject all beans of a type?
+A: Inject a `List<T>` or `Map<String, T>` (bean name → bean).
+AC:
+```
+PaymentService(Map<String, PaymentGateway> gateways) { this.gateways = gateways; }
+```
+L: S
+R: sf
+
+Q: What does `@Lazy` do?
+A: Creates the bean on first use instead of at startup.
+L: M
+R: sf
+
+Q: How do Spring application events work?
+A: Publish with `ApplicationEventPublisher.publishEvent(e)`; handle with `@EventListener` methods.
+G: Listeners run synchronously in the same thread by default.
+L: S
+R: sf
+
+Q: What does `@TransactionalEventListener` do?
+A: Runs the listener after the transaction commits (by default), e.g. sending an email only if the save succeeded.
+L: X
+R: sf
+
+@ 1
+Q: How does XML config declare a bean with dependencies?
+A: `<bean id="..." class="...">` with `<constructor-arg ref="..."/>` or `<property name="..." ref="..."/>`.
+L: M
+R: sf
+
+Q: How do you mix XML and Java config?
+A: `@ImportResource("classpath:legacy-context.xml")` on a configuration class.
+L: S
+R: sf
+
+Q: What is `PropertyPlaceholderConfigurer` replaced by?
+A: `PropertySourcesPlaceholderConfigurer`, or `@PropertySource` with `${...}` placeholders.
+L: S
+R: sf
+
+Q: What does `<mvc:annotation-driven/>` enable?
+A: Annotation-based Spring MVC: `@RequestMapping`, message converters, validation. Java config uses `@EnableWebMvc`.
+L: S
+R: sf
+
+Q: How do you migrate a legacy Spring MVC WAR to Boot step by step?
+A: Add Boot with `SpringBootServletInitializer` and keep the WAR, import old XML, move config to Java piece by piece, then switch to a JAR.
+L: X
+R: sb
+
+@ 2
+Q: What does `@Around` advice do?
+A: Wraps the method call: code before and after, and it decides whether to call `proceed()`.
+AC:
+```
+@Around("@annotation(Timed)")
+Object time(ProceedingJoinPoint pjp) throws Throwable {
+  long t = System.nanoTime();
+  try { return pjp.proceed(); }
+  finally { log.info("{} took {} ns", pjp.getSignature(), System.nanoTime() - t); }
+}
+```
+L: S
+R: sf
+
+Q: Name the advice types.
+A: `@Before`, `@AfterReturning`, `@AfterThrowing`, `@After` (finally), `@Around`.
+L: M
+R: sf
+
+Q: Spring AOP vs AspectJ?
+A: Spring AOP: proxy-based, method calls on beans only. AspectJ: weaves bytecode, works on any join point including self-calls and fields.
+L: X
+R: sf
+
+Q: How do you fix self-invocation without a new class?
+A: Inject the bean's own proxy lazily (`@Lazy` self-injection), or use `TransactionTemplate` for programmatic transactions.
+L: X
+R: sf
+
+@ 3
+Q: How do you override a single auto-configured bean?
+A: Define your own bean of that type; `@ConditionalOnMissingBean` makes Boot back off.
+L: S
+R: sb
+
+Q: How do you exclude an auto-configuration?
+A: `@SpringBootApplication(exclude = DataSourceAutoConfiguration.class)` or `spring.autoconfigure.exclude`.
+L: M
+R: sb
+
+Q: What is a starter?
+A: A dependency that pulls in a feature's libraries with compatible versions, e.g. `spring-boot-starter-web`.
+L: M
+R: sb
+
+Q: How does Boot manage dependency versions?
+A: The parent POM / BOM pins tested versions, so you omit versions for managed libraries.
+L: M
+R: sb
+
+Q: What does `@ConditionalOnProperty` do?
+A: Enables a bean only when a property has a value, e.g. `feature.sms.enabled=true`.
+L: S
+R: sb
+
+Q: How do you validate configuration properties at startup?
+A: `@Validated` on the `@ConfigurationProperties` class plus constraints like `@NotBlank`.
+L: S
+R: sb
+
+Q: How do you keep secrets out of `application.yml`?
+A: Read them from env vars or a secret store (Vault, cloud secret manager) via placeholders.
+L: S
+R: sb
+
+Q: What does Boot's graceful shutdown do?
+A: `server.shutdown=graceful` stops new requests and lets in-flight ones finish within a timeout.
+L: S
+R: sb
+
+Q: How do you add custom health checks?
+A: Implement `HealthIndicator`; it appears under `/actuator/health`.
+L: S
+R: sb
+
+Q: What are liveness and readiness in Boot?
+A: Liveness: restart me if broken. Readiness: don't send traffic yet. Exposed at `/actuator/health/liveness` and `/readiness`.
+L: S
+R: sb
+
+Q: How do you add metrics?
+A: Micrometer: inject `MeterRegistry` and create counters/timers; Actuator exposes them (Prometheus, etc.).
+L: S
+R: sb
+
+Q: Fat JAR vs layered JAR?
+A: A layered JAR splits dependencies from your code, so Docker caches dependency layers between builds.
+L: S
+R: sb
+
+@ 4
+Q: Which property names changed in Boot 3?
+A: Many, e.g. `spring.redis.*` → `spring.data.redis.*`. The properties migrator logs each one.
+L: S
+V: Boot 3
+R: sb3m
+
+Q: What happened to Spring Cloud Sleuth in Boot 3?
+A: Replaced by Micrometer Tracing.
+L: S
+V: Boot 3
+R: sb3m
+
+Q: Which Hibernate change bites most in Boot 3?
+A: Hibernate 6: `jakarta.persistence` imports, new default sequence naming (one `<entity>_SEQ` per entity, increment 50), and stricter HQL.
+L: S
+V: Boot 3
+R: sb3m
+
+Q: Does Boot 3 change how `@ConstructorBinding` is used?
+A: It's no longer needed on single-constructor `@ConfigurationProperties` classes; it moved to `org.springframework.boot.context.properties.bind`.
+L: X
+V: Boot 3
+R: sb3m
+
+Q: What's in Spring Boot 4?
+A: Spring Framework 7, Jakarta EE 11, Jackson 3, JSpecify null-safety annotations, and modular auto-configuration.
+L: X
+V: Boot 4
+R: sb
+
+Q: What does Boot 3 require from your app server if you deploy a WAR?
+A: A Jakarta EE 9+ container, e.g. Tomcat 10+. A javax server like Tomcat 9 or WebLogic 14 can't run it.
+L: S
+V: Boot 3
+R: sb3m
+
+@ 5
+Q: `@RequestParam` vs `@PathVariable` vs `@RequestBody`?
+A: Query string value, a URL path segment, and the JSON body.
+L: M
+R: sf
+
+Q: How do you validate a request body?
+A: `@Valid @RequestBody` and constraints on the DTO; failures throw MethodArgumentNotValidException (400).
+L: M
+R: sf
+
+Q: What is `ResponseEntity` for?
+A: Full control of status, headers and body.
+AC:
+```
+return ResponseEntity.created(URI.create("/orders/" + id)).body(dto);
+```
+L: M
+R: sf
+
+Q: What is `ProblemDetail`?
+A: The standard error body (RFC 7807, now RFC 9457) with type, title, status and detail, built into Spring 6.
+L: S
+V: Boot 3
+R: sf
+
+Q: What is an HTTP interface client?
+A: Declare an interface with `@GetExchange` etc.; Spring generates the client on top of RestClient or WebClient.
+AC:
+```
+interface OrderApi {
+  @GetExchange("/orders/{id}") Order get(@PathVariable long id);
+}
+```
+L: S
+V: Boot 3
+R: sf
+
+Q: How do you configure CORS?
+A: `@CrossOrigin` on a controller or a global `WebMvcConfigurer.addCorsMappings`; with Spring Security also enable `http.cors()`.
+L: S
+R: sf
+
+Q: Filter vs HandlerInterceptor?
+A: A servlet Filter runs before Spring MVC for every request. An interceptor runs inside MVC and knows the handler method.
+L: S
+R: sf
+
+Q: How do you return JSON with custom date format?
+A: Jackson: `@JsonFormat(pattern = "yyyy-MM-dd")` or `spring.jackson.*` properties.
+L: M
+R: sf
+
+Q: How do you upload a file in Spring MVC?
+A: A `MultipartFile` parameter; set `spring.servlet.multipart.max-file-size`.
+L: M
+R: sf
+
+Q: Why return DTOs instead of entities from controllers?
+A: Entities leak internal fields, trigger lazy loading during JSON writing, and couple the API to the schema.
+L: S
+R: sf

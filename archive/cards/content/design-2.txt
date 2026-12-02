@@ -1,0 +1,282 @@
+// System Design deck, part 2. Append-only.
+
+@ 0
+Q: What is layered architecture?
+A: Controller → service → repository, each calling only the layer below.
+G: It tends to let business logic leak into services and controllers.
+L: M
+R: msio
+
+Q: What is the strangler fig pattern?
+A: Replace a legacy system bit by bit: route one feature at a time to new code until the old one can be switched off.
+L: S
+R: msio
+
+Q: What is an anti-corruption layer?
+A: A translation layer between your model and a legacy or external system, so their model doesn't leak into yours.
+L: S
+R: msio
+
+Q: Database per service — why?
+A: Each service owns its data so it can change schema and deploy independently.
+G: You lose cross-service joins and transactions; use APIs, events and sagas instead.
+L: S
+R: msio
+
+Q: What is event-driven architecture?
+A: Services communicate by publishing and reacting to events instead of calling each other directly.
+L: S
+R: msio
+
+Q: What is CQRS?
+A: Separate models for writes (commands) and reads (queries), often with a read store built from events.
+L: X
+R: msio
+
+Q: What is event sourcing?
+A: Store every change as an event and rebuild state by replaying them, instead of storing only current state.
+L: X
+R: msio
+
+Q: Sync vs async communication between services?
+A: Sync (HTTP/gRPC): simple, but the caller waits and fails with the callee. Async (messages): decoupled and resilient, but eventually consistent.
+L: S
+R: msio
+
+@ 1
+Q: What is ubiquitous language?
+A: The shared vocabulary of developers and domain experts, used in code, docs and talk.
+L: M
+R: msio
+
+Q: What does a repository mean in DDD?
+A: A collection-like interface for loading and saving whole aggregates.
+L: S
+R: msio
+
+Q: How should aggregates reference each other?
+A: By id, not by object reference, so each can be loaded and changed on its own.
+L: X
+R: msio
+
+Q: What is a domain service?
+A: Business logic that doesn't belong to one entity, e.g. a transfer between two accounts.
+L: S
+R: msio
+
+Q: What is a context map?
+A: A diagram of bounded contexts and how they relate (shared kernel, customer–supplier, ACL).
+L: X
+R: msio
+
+@ 2
+Q: What is two-phase commit's main weakness?
+A: The coordinator blocks everyone if it fails between phases, and all participants must be up at once.
+L: X
+R: ddia
+
+Q: Leader–follower vs multi-leader replication?
+A: Leader–follower: one node takes writes. Multi-leader: several do, which needs conflict resolution.
+L: X
+R: ddia
+
+Q: What is a quorum?
+A: Reads and writes need a majority of replicas (W + R > N), so a read sees the latest write.
+L: X
+R: ddia
+
+Q: Strong vs eventual consistency — when is each needed?
+A: Strong for money, stock and uniqueness. Eventual is fine for feeds, analytics and notifications.
+L: S
+R: ddia
+
+Q: What is change data capture (CDC)?
+A: Streaming the database's change log (e.g. Debezium) into events, so other systems follow DB changes.
+L: S
+R: ddia
+
+Q: SQL vs NoSQL — how do you choose?
+A: SQL for relations, transactions and ad-hoc queries. NoSQL for huge scale, flexible schema or a specific access pattern.
+L: S
+R: ddia
+
+@ 3
+Q: What is graceful degradation?
+A: When a dependency fails, serve a reduced result (cached data, a default) instead of an error.
+L: S
+R: msio
+
+Q: What is a retry storm?
+A: Every layer retries a failing call, multiplying load on the struggling service.
+S: Retry at one layer only, with backoff, jitter and a retry budget.
+L: X
+R: ddia
+
+Q: What does a health check endpoint need to report?
+A: Whether the instance can serve traffic — including its critical dependencies for readiness, but not for liveness.
+L: S
+R: msio
+
+Q: What makes a service horizontally scalable?
+A: It's stateless: session and state live in a DB or cache, so any instance can serve any request.
+L: M
+R: ddia
+
+Q: What are SLI, SLO and SLA?
+A: SLI: what you measure (latency, error rate). SLO: your target. SLA: the contract with penalties.
+L: S
+R: ddia
+
+Q: What are the three pillars of observability?
+A: Logs, metrics and traces.
+L: M
+R: msio
+
+@ 4
+Q: Write-through vs write-behind cache?
+A: Write-through: write cache and DB together. Write-behind: write the cache now and the DB later (faster, can lose data).
+L: S
+R: ddia
+
+Q: Local cache vs distributed cache?
+A: Local (Caffeine): fastest, but each instance has its own copy. Distributed (Redis): shared and consistent, with a network hop.
+L: S
+R: ddia
+
+Q: What eviction policies exist?
+A: LRU (least recently used), LFU (least frequently used), TTL (time-based).
+L: M
+R: ddia
+
+Q: What does a CDN do?
+A: Caches static content at edge locations near users, cutting latency and origin load.
+L: M
+R: ddia
+
+Q: Where should a rate limiter live?
+A: At the edge (API gateway) per client or key, with shared counters in Redis for multiple instances.
+L: S
+R: msio
+
+Q: Fixed window vs sliding window rate limiting?
+A: Fixed window allows bursts at the window edge. Sliding window smooths it by weighting the previous window.
+L: X
+R: msio
+
+@ 5
+Q: How does Kafka scale consumers?
+A: Add partitions; each partition is read by one consumer per group, so partitions cap parallelism.
+L: S
+R: kafka
+
+Q: What does `acks=all` do on a producer?
+A: The leader waits for all in-sync replicas before confirming, so a broker failure doesn't lose the write.
+L: S
+R: kafka
+
+Q: How do you get exactly-once in Kafka?
+A: Idempotent producer plus transactions for read-process-write inside Kafka; outside Kafka you still need idempotent consumers.
+L: X
+R: kafka
+
+Q: What is consumer lag?
+A: How far a consumer group is behind the latest offset — the key health metric for consumers.
+L: S
+R: kafka
+
+Q: What is a poison message?
+A: A message that always fails processing and blocks the partition. Send it to a DLQ after limited retries.
+L: S
+R: kafka
+
+Q: Kafka vs RabbitMQ?
+A: Kafka: a durable log with replay and high throughput. RabbitMQ: a broker with flexible routing and per-message acks.
+L: S
+R: kafka
+
+Q: What is a compacted topic?
+A: Kafka keeps only the latest value per key, making the topic a changelog of current state.
+L: X
+R: kafka
+
+@ 6
+Q: PUT vs PATCH?
+A: PUT replaces the whole resource. PATCH changes some fields.
+L: M
+R: msio
+
+Q: Which status codes for async work?
+A: 202 Accepted with a status URL, then the client polls (or gets a webhook).
+L: S
+R: msio
+
+Q: What makes a good REST resource URL?
+A: Plural nouns and ids, no verbs: `/customers/42/orders`, not `/getOrdersForCustomer`.
+L: M
+R: msio
+
+Q: How should an API report errors?
+A: A consistent JSON body (e.g. RFC 9457 problem details) with the right HTTP status and a machine-readable code.
+L: S
+R: msio
+
+Q: What is a webhook and how do you secure it?
+A: The provider calls your URL on an event. Verify an HMAC signature and make the handler idempotent.
+L: S
+R: msio
+
+Q: What is backward compatibility in an API?
+A: Old clients keep working: only add optional fields and endpoints; never rename or remove without a new version.
+L: S
+R: msio
+
+Q: What is an ETag for?
+A: Caching and concurrency: `If-None-Match` returns 304, `If-Match` prevents overwriting someone else's change.
+L: X
+R: msio
+
+@ 7
+Q: How do you estimate capacity quickly?
+A: Daily active users × actions per user ÷ 86,400 = average requests per second; multiply by 2–3 for peak.
+L: S
+R: ddia
+
+Q: Design a rate limiter service — key choices?
+A: Algorithm (token bucket), key (user, IP, API key), shared store (Redis with atomic ops), and response (429 with Retry-After).
+L: S
+R: msio
+
+Q: Design an order checkout — what are the steps?
+A: Reserve stock, take payment, confirm the order — as a saga with compensations (release stock, refund).
+L: X
+R: msio
+
+Q: Design a file upload service — key points?
+A: Upload straight to object storage with pre-signed URLs, store metadata in the DB, process files asynchronously.
+L: S
+R: ddia
+
+Q: Design a job scheduler — what must it handle?
+A: Run each job once across nodes (lock or leader), retries, timeouts, and history.
+L: S
+R: ddia
+
+Q: Design an audit log — key properties?
+A: Append-only, immutable, with who, what, when and before/after; written asynchronously and searchable.
+L: S
+R: ddia
+
+Q: How do you handle a sudden traffic spike (e.g. a payday promo)?
+A: Autoscale stateless services, cache hot reads, queue writes, and rate limit to protect the database.
+L: S
+R: ddia
+
+Q: How do you migrate a busy table with no downtime?
+A: Expand–contract: add the new column/table, dual-write, backfill, switch reads, then drop the old one.
+L: X
+R: ddia
+
+Q: How do you design an OTP / SMS verification flow?
+A: Random short code stored hashed with expiry, limited attempts, rate limits per number, and one-time use.
+L: S
+R: msio

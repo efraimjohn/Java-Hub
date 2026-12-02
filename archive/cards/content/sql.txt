@@ -1,0 +1,400 @@
+// SQL deck — Oracle-first, notes for MySQL / SQL Server / Postgres. One idea per card.
+
+@ 0
+Q: INNER vs LEFT JOIN?
+A: INNER keeps only matching rows. LEFT keeps every left row, with NULLs where there's no match.
+L: M
+R: ora, pg
+
+Q: Find customers with no orders.
+A: An anti-join: LEFT JOIN and keep rows where the right side is NULL, or use NOT EXISTS.
+AC:
+```
+SELECT c.*
+FROM customer c
+WHERE NOT EXISTS (
+  SELECT 1 FROM orders o WHERE o.customer_id = c.id
+);
+```
+Z: write
+L: M
+R: util
+
+Q: Why does this return no rows when `blocked` has a NULL?
+QC:
+```
+SELECT * FROM users
+WHERE id NOT IN (SELECT user_id FROM blocked);
+```
+A: `x NOT IN (..., NULL)` is never true, because `x <> NULL` is unknown. Use NOT EXISTS.
+Z: bug :: A NULL in the subquery makes NOT IN unknown for every row || NOT IN can't take a subquery || It needs DISTINCT || Nothing, it works
+L: S
+R: ora, pg
+
+Q: Why is `WHERE col = NULL` wrong?
+A: Any comparison with NULL is unknown, never true. Use `IS NULL` / `IS NOT NULL`.
+L: M
+R: ora
+
+Q: Where do you filter the right table in a LEFT JOIN?
+A: In the ON clause. A filter on the right table in WHERE throws away the NULL rows and turns it into an inner join.
+QC:
+```
+SELECT c.name, o.id
+FROM customer c
+LEFT JOIN orders o ON o.customer_id = c.id
+WHERE o.status = 'PAID';
+```
+Z: bug :: WHERE on o drops customers with no orders, so it acts like an INNER JOIN || LEFT JOIN can't use ON || status needs double quotes || Nothing, every customer appears
+L: S
+R: util
+
+@ 1
+Q: What is the logical order of a SELECT?
+A: FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT/FETCH.
+W: That's why you can't use a SELECT alias in WHERE.
+L: M
+R: pg
+
+Q: WHERE vs HAVING?
+A: WHERE filters rows before grouping. HAVING filters groups after aggregation.
+L: M
+R: ora
+
+Q: `COUNT(*)` vs `COUNT(col)`?
+A: `COUNT(*)` counts rows. `COUNT(col)` counts non-NULL values in col.
+L: M
+R: ora
+
+Q: What's wrong with this GROUP BY?
+QC:
+```
+SELECT dept, name, MAX(salary)
+FROM emp
+GROUP BY dept;
+```
+A: `name` is neither grouped nor aggregated. Oracle, SQL Server and Postgres reject it.
+G: MySQL with ONLY_FULL_GROUP_BY off returns an arbitrary name — a silent bug.
+Z: bug :: name isn't in GROUP BY or an aggregate || MAX can't be used with GROUP BY || GROUP BY must list salary || Nothing, it returns the top earner's name
+L: M
+R: ora, my
+
+@ 2
+Q: What does a window function do?
+A: It computes over a set of related rows (`OVER (PARTITION BY … ORDER BY …)`) without collapsing them like GROUP BY.
+L: S
+R: ora, pg
+
+Q: ROW_NUMBER vs RANK vs DENSE_RANK on ties?
+A: ROW_NUMBER: 1,2,3 (ties broken arbitrarily). RANK: 1,1,3 (gaps). DENSE_RANK: 1,1,2 (no gaps).
+L: S
+R: ora
+
+Q: Get the top earner in each department.
+A: Rank inside each department, then filter rank 1 in an outer query.
+AC:
+```
+SELECT * FROM (
+  SELECT e.*, ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC) rn
+  FROM emp e
+) WHERE rn = 1;
+```
+Z: write
+L: S
+R: ora
+
+Q: Compute a running total of sales by day.
+A: `SUM` with an ordered window.
+AC:
+```
+SELECT day, amount,
+       SUM(amount) OVER (ORDER BY day) AS running_total
+FROM sales;
+```
+L: S
+R: ora
+
+Q: What do LAG and LEAD return?
+A: A value from the previous (LAG) or next (LEAD) row in the window order — e.g. compare today with yesterday.
+QC:
+```
+SELECT day, amount, ___(amount) OVER (ORDER BY day) AS prev_amount
+FROM sales;
+```
+Z: fill :: LAG
+L: S
+R: ora
+
+@ 3
+Q: What is a CTE?
+A: A named subquery in a `WITH` clause, readable and referenceable later in the query.
+L: M
+R: ora, pg
+
+Q: How do you walk an org chart (manager → reports) in SQL?
+A: A recursive CTE: an anchor row plus a part that joins back to the CTE.
+AC:
+```
+WITH tree (id, name, lvl) AS (
+  SELECT id, name, 1 FROM emp WHERE manager_id IS NULL
+  UNION ALL
+  SELECT e.id, e.name, t.lvl + 1
+  FROM emp e JOIN tree t ON e.manager_id = t.id
+)
+SELECT * FROM tree;
+```
+LG: Oracle before 11gR2: `CONNECT BY PRIOR id = manager_id`.
+L: S
+R: ora, pg
+
+Q: What is a correlated subquery?
+A: A subquery that references the outer row, so it logically runs once per outer row.
+L: M
+R: ora
+
+Q: EXISTS vs IN?
+A: EXISTS stops at the first match and handles NULLs safely. Modern optimizers often plan both the same for IN.
+S: I prefer NOT EXISTS over NOT IN because of NULLs.
+L: S
+R: util
+
+@ 4
+Q: What does a B-tree index speed up?
+A: Equality and range lookups, sorting, and joins on the indexed columns.
+G: Every index slows INSERT/UPDATE/DELETE and takes space.
+L: M
+R: util
+
+Q: Index on `(last_name, first_name)`. Which WHERE can use it?
+A: Filters on `last_name`, or `last_name` + `first_name`. Not `first_name` alone (leftmost prefix rule).
+Z: pick :: WHERE last_name = 'Cruz' || WHERE first_name = 'Ana' || WHERE first_name LIKE 'A%' || WHERE UPPER(last_name) = 'CRUZ'
+L: S
+R: util
+
+Q: Why doesn't this use the index on `created_at`?
+QC:
+```
+SELECT * FROM orders
+WHERE TRUNC(created_at) = DATE '2026-11-05';
+```
+A: A function on the column hides it from the index. Use a range instead, or a function-based index.
+AC:
+```
+WHERE created_at >= DATE '2026-11-05'
+  AND created_at <  DATE '2026-11-06'
+```
+Z: bug :: TRUNC on the column stops the index being used || DATE literals aren't allowed || The = should be LIKE || Nothing, the index is used
+L: S
+R: util, ora
+
+Q: Why doesn't `LIKE '%cruz'` use an index?
+A: A leading wildcard means no known prefix to search the B-tree. `LIKE 'cruz%'` can use it.
+L: M
+R: util
+
+Q: What is a covering index?
+A: An index that holds every column the query needs, so the DB never reads the table rows.
+L: S
+R: util
+
+Q: What do you look for in an execution plan?
+A: Full table scans on big tables, wrong join order, bad row estimates vs actual, sorts and nested loops over many rows.
+S: I compare estimated rows with actual rows; a big gap usually means stale statistics.
+LG: Oracle: `EXPLAIN PLAN FOR …` then `DBMS_XPLAN.DISPLAY`. MySQL / Postgres: `EXPLAIN ANALYZE`.
+L: S
+R: ora, util
+
+Q: Why can an implicit type conversion kill an index?
+A: Comparing a VARCHAR column to a number makes the DB convert the column on every row, e.g. `WHERE phone = 9171234567`.
+L: S
+R: util
+
+@ 5
+Q: What does ACID stand for?
+A: Atomicity, Consistency, Isolation, Durability.
+L: M
+R: pg
+
+Q: Name the read anomalies isolation levels prevent.
+A: Dirty read (uncommitted data), non-repeatable read (row changed between reads), phantom read (new rows appear).
+L: S
+R: pg
+
+Q: What is each database's default isolation level?
+A: Oracle, SQL Server, Postgres: READ COMMITTED. MySQL InnoDB: REPEATABLE READ.
+G: Oracle only offers READ COMMITTED and SERIALIZABLE.
+L: S
+R: ora, my, ms, pg
+
+Q: What is a lost update and how do you prevent it?
+A: Two transactions read the same row and the second write overwrites the first.
+S: Prevent it with `SELECT … FOR UPDATE`, an atomic `UPDATE … SET qty = qty - 1`, or a version column.
+L: S
+R: pg
+
+Q: What is MVCC?
+A: Multi-version concurrency control: readers see a snapshot, so reads don't block writes and writes don't block reads.
+L: S
+R: pg, ora
+
+Q: How do you handle a deadlock error?
+A: The DB kills one transaction. Retry it, and lock rows in a consistent order to make deadlocks rare.
+L: S
+R: ora
+
+@ 6
+Q: Procedure vs function in PL/SQL?
+A: A function returns a value and can be used in SQL. A procedure doesn't return a value (it uses OUT parameters).
+L: M
+R: plsql
+
+Q: Why use a PL/SQL package?
+A: It groups related procedures, holds shared state, separates spec from body and avoids invalidating callers when only the body changes.
+L: S
+R: plsql
+
+Q: What do BULK COLLECT and FORALL fix?
+A: Row-by-row context switches between PL/SQL and SQL. They move whole collections in one switch.
+AC:
+```
+SELECT id BULK COLLECT INTO ids FROM orders WHERE status = 'NEW';
+FORALL i IN 1 .. ids.COUNT
+  UPDATE orders SET status = 'SENT' WHERE id = ids(i);
+```
+L: X
+R: plsql
+
+Q: How do you call a stored procedure from Java?
+A: JDBC `CallableStatement` with `{call ...}` and registered OUT parameters.
+AC:
+```
+try (CallableStatement cs = con.prepareCall("{call pay(?, ?)}")) {
+  cs.setLong(1, orderId);
+  cs.registerOutParameter(2, Types.VARCHAR);
+  cs.execute();
+  String status = cs.getString(2);
+}
+```
+Z: write
+L: M
+R: plsql
+
+Q: What are the trade-offs of business logic in stored procedures?
+A: Fast near the data and shared by every app, but hard to test, version and scale, and it locks you to one vendor.
+S: I keep set-based data work in SQL/PL-SQL and business rules in the Java service.
+L: S
+R: plsql
+
+@ 7
+Q: What is 3NF in one line?
+A: Every non-key column depends on the key, the whole key, and nothing but the key.
+L: M
+R: pg
+
+Q: When do you denormalize?
+A: For read-heavy queries where joins are the bottleneck, accepting duplicated data and the work of keeping it in sync.
+L: S
+R: pg
+
+Q: Surrogate vs natural key?
+A: Surrogate: a meaningless generated id (stable). Natural: a real value like a TIN (meaningful but can change).
+S: I use a surrogate primary key plus a unique constraint on the natural key.
+L: M
+R: pg
+
+Q: Why add an index on foreign key columns?
+A: Joins and parent deletes look up children by the FK; without an index they scan the child table and can lock more.
+L: S
+R: ora, util
+
+@ 8
+Q: How do you paginate in each database?
+A: Oracle 12c+, SQL Server 2012+, Postgres: `OFFSET n ROWS FETCH NEXT m ROWS ONLY`. MySQL / Postgres: `LIMIT m OFFSET n`.
+LG: Oracle 11g: nested `ROWNUM` query. SQL Server 2008: `ROW_NUMBER()` or `TOP`.
+L: M
+R: ora, my, ms, pg
+
+Q: What is surprising about empty strings in Oracle?
+A: Oracle treats `''` as NULL, so `WHERE name = ''` never matches.
+L: S
+R: ora
+
+Q: How does each DB replace NULL with a default?
+A: `COALESCE` everywhere. Vendor versions: Oracle `NVL`, SQL Server `ISNULL`, MySQL `IFNULL`.
+L: M
+R: ora, ms, my
+
+Q: How does each DB generate ids?
+A: Oracle: SEQUENCE (or IDENTITY in 12c+). SQL Server: IDENTITY or SEQUENCE. MySQL: AUTO_INCREMENT. Postgres: IDENTITY / SEQUENCE.
+L: M
+R: ora, ms, my, pg
+
+Q: How do you concatenate strings in each DB?
+A: Oracle / Postgres: `||`. SQL Server: `+` or `CONCAT`. MySQL: `CONCAT` (`||` is OR by default).
+L: M
+R: ora, ms, my
+
+@ 9
+Q: Find the second highest salary.
+A: Rank salaries and take rank 2, which handles ties.
+AC:
+```
+SELECT salary FROM (
+  SELECT salary, DENSE_RANK() OVER (ORDER BY salary DESC) r FROM emp
+) WHERE r = 2;
+```
+Z: write
+L: M
+R: ora
+
+Q: Find duplicate emails.
+A: Group by the value and keep groups with more than one row.
+AC:
+```
+SELECT email, COUNT(*)
+FROM users
+GROUP BY email
+HAVING COUNT(*) > 1;
+```
+Z: write
+L: M
+R: ora
+
+Q: Find employees who earn more than their manager.
+A: Self-join the table on manager id.
+AC:
+```
+SELECT e.name
+FROM emp e
+JOIN emp m ON e.manager_id = m.id
+WHERE e.salary > m.salary;
+```
+Z: write
+L: M
+R: ora
+
+Q: Why is keyset pagination faster than OFFSET on deep pages?
+A: OFFSET still reads and skips every earlier row. Keyset seeks straight to the last seen key with an index.
+AC:
+```
+SELECT * FROM orders
+WHERE id > :last_id
+ORDER BY id
+FETCH FIRST 20 ROWS ONLY;
+```
+L: S
+R: util
+
+Q: Delete duplicate rows but keep one per email.
+A: Number the rows per email and delete everything after the first.
+AC:
+```
+DELETE FROM users WHERE id IN (
+  SELECT id FROM (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY email ORDER BY id) rn
+    FROM users
+  ) WHERE rn > 1
+);
+```
+L: S
+R: ora

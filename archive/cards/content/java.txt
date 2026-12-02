@@ -1,0 +1,676 @@
+// Java deck — topics: see DECKS[java].topics. One idea per card.
+
+@ 0
+Q: What is the equals / hashCode contract?
+A: If `a.equals(b)` is true, `a.hashCode() == b.hashCode()` must be true. Equal hash codes don't imply equality.
+W: HashMap picks the bucket by hashCode, then confirms with equals.
+G: Override equals without hashCode and HashMap/HashSet can't find your objects.
+S: Equal objects must share a hash code, because hash collections look up by hash first.
+L: M
+R: ej3, api
+
+Q: Is Java pass-by-value or pass-by-reference?
+A: Always pass-by-value. For objects, the value passed is a copy of the reference.
+W: The method can mutate the object, but reassigning the parameter doesn't affect the caller.
+QC:
+```
+void reset(List<String> l) { l = new ArrayList<>(); }
+List<String> a = new ArrayList<>(List.of("x"));
+reset(a);
+System.out.println(a);
+```
+Z: out :: [x] || [] || null || Compile error
+L: M
+R: jls
+
+Q: `==` vs `equals()` for Strings?
+A: `==` compares references. `equals()` compares characters.
+G: Literals are interned, so `"a" == "a"` is true — but `new String("a") == "a"` is false. Never rely on `==`.
+QC:
+```
+String a = "hi";
+String b = new String("hi");
+System.out.println(a == b);
+System.out.println(a.equals(b));
+```
+Z: out :: false / true || true / true || false / false || true / false
+L: M
+R: jls
+
+Q: How do you make a class immutable?
+A: `final` class, `private final` fields, no setters, defensive copies of mutable inputs and outputs.
+W: Immutable objects are thread-safe without locks and safe as map keys.
+G: A `final` field holding a `List` is still mutable unless you copy it (e.g. `List.copyOf`).
+S: Final class, final fields set once in the constructor, and copy anything mutable in and out.
+L: M
+R: ej3
+
+Q: Abstract class vs interface (Java 8+)?
+A: Interface: no state, multiple inheritance of type, `default`/`static` methods. Abstract class: can hold state and constructors, single inheritance.
+S: Use an interface for a capability; use an abstract class when subclasses share state or a template.
+L: M
+R: jls
+
+Q: What does `static` mean on a nested class?
+A: A static nested class has no reference to an outer instance. An inner (non-static) class does.
+G: Inner classes keep the outer object alive — a common memory leak (e.g. listeners, Handlers).
+L: S
+R: jls, ej3
+
+Q: Composition vs inheritance — which do you prefer?
+A: Prefer composition: hold a collaborator and delegate to it.
+W: Inheritance couples you to the parent's internals; a parent change can break subclasses (fragile base class).
+S: Favour composition; use inheritance only for a true is-a relationship designed for extension.
+L: S
+R: ej3
+
+Q: What is the class initialization order?
+A: Static fields/blocks (once, top to bottom) → instance fields/blocks → constructor body. Parent before child at each stage.
+L: M
+R: jls
+
+@ 1
+Q: What is a functional interface?
+A: An interface with exactly one abstract method. Lambdas and method references implement it.
+W: `@FunctionalInterface` is optional; it makes the compiler check the single-method rule.
+L: M
+V: Java 8
+R: jls, api
+
+Q: Name the four core `java.util.function` types.
+A: `Supplier<T>` () → T, `Consumer<T>` T → void, `Function<T,R>` T → R, `Predicate<T>` T → boolean.
+L: M
+V: Java 8
+R: api
+
+Q: What can a lambda capture from its enclosing scope?
+A: Only effectively final local variables (and any fields).
+QC:
+```
+int count = 0;
+list.forEach(x -> count++);
+```
+Z: bug :: count isn't effectively final, so it won't compile || forEach can't take a lambda || count++ is not atomic, so it races || Nothing, it prints the size
+G: Use a loop or `AtomicInteger`/reduction instead of mutating a captured local.
+L: M
+V: Java 8
+R: jls
+
+Q: What is `Optional` for, and when not to use it?
+A: A return type that says "may be empty". Don't use it for fields, parameters or collections.
+G: `opt.get()` without a check is just a delayed NPE; use `orElse`, `orElseThrow`, `map`.
+S: Optional is for return values only; return an empty collection instead of Optional of a list.
+L: M
+V: Java 8
+R: api, ej3
+
+Q: `orElse` vs `orElseGet`?
+A: `orElse(x)` always evaluates x. `orElseGet(supplier)` evaluates only when empty.
+QC:
+```
+String v = Optional.of("a").orElse(load());
+// load() hits the database
+```
+Z: bug :: load() runs even though the value is present || Optional.of can't hold "a" || orElse returns null || Nothing, load() is skipped
+L: M
+V: Java 8
+R: api
+
+Q: Name three method-reference forms.
+A: Static `Integer::parseInt`, bound `System.out::println`, unbound `String::length`, constructor `ArrayList::new`.
+L: M
+V: Java 8
+R: jls
+
+Q: Why replace `Date`/`Calendar` with `java.time`?
+A: `java.time` types are immutable and thread-safe, with clear types: `LocalDate`, `LocalDateTime`, `Instant`, `ZonedDateTime`, `Duration`.
+G: `SimpleDateFormat` is not thread-safe; `DateTimeFormatter` is.
+L: M
+V: Java 8
+R: api
+
+@ 2
+Q: What does `var` do?
+A: Local type inference: the compiler infers the static type from the initializer. Still strongly typed.
+G: Locals only — not fields, parameters or return types. `var x = null;` doesn't compile.
+L: M
+V: Java 10
+R: jep
+
+Q: What is a record?
+A: A final, shallowly immutable data carrier. You get the constructor, accessors, `equals`, `hashCode`, `toString`.
+AC:
+```
+record Point(int x, int y) {
+  Point {                       // compact constructor
+    if (x < 0) throw new IllegalArgumentException();
+  }
+}
+```
+G: Accessors are `p.x()`, not `getX()`. Fields holding a `List` are still mutable inside.
+L: M
+V: Java 16
+R: jep
+
+Q: What do sealed classes give you?
+A: You list exactly which classes may extend a type (`permits`). The compiler knows all subtypes.
+W: Lets a `switch` over the type be exhaustive with no `default`.
+AC:
+```
+sealed interface Shape permits Circle, Square {}
+record Circle(double r) implements Shape {}
+record Square(double s) implements Shape {}
+```
+L: S
+V: Java 17
+R: jep
+
+Q: Pattern matching for `instanceof`?
+A: Test and bind in one step: `if (o instanceof String s) { s.length(); }`.
+L: M
+V: Java 16
+LG: Java 8: `if (o instanceof String) { String s = (String) o; ... }`
+R: jep
+
+Q: Write a switch expression over a sealed type with record patterns.
+A: Each case deconstructs the record; no default needed when the type is sealed.
+AC:
+```
+double area(Shape s) {
+  return switch (s) {
+    case Circle(double r) -> Math.PI * r * r;
+    case Square(double side) -> side * side;
+  };
+}
+```
+Z: write
+L: S
+V: Java 21
+R: jep
+
+Q: What is a text block?
+A: A multi-line string literal in `"""`. Indentation is stripped to the least-indented line.
+L: M
+V: Java 15
+R: jep
+
+Q: What are sequenced collections?
+A: New interfaces (`SequencedCollection`, `SequencedMap`) with `getFirst`, `getLast`, `addFirst`, `reversed()`.
+W: `List`, `Deque`, `LinkedHashSet`, `LinkedHashMap`, `TreeMap` all implement them.
+LG: `list.get(list.size() - 1)`
+L: M
+V: Java 21
+R: jep
+
+Q: Which Java 11 APIs do you use most?
+A: `String.isBlank/strip/lines/repeat`, `Files.readString/writeString`, the `java.net.http.HttpClient`.
+L: M
+V: Java 11
+R: api
+
+Q: What are helpful NullPointerExceptions?
+A: The NPE message names exactly what was null, e.g. `Cannot invoke "String.length()" because "user.name" is null`.
+L: M
+V: Java 14
+R: jep
+
+@ 3
+Q: How does `HashMap.get` find a value?
+A: `hash(key)` → bucket index → walk the bucket comparing with `equals`.
+W: Default capacity 16, load factor 0.75; it doubles and rehashes when size passes capacity × 0.75.
+L: M
+R: api
+
+Q: When does a HashMap bucket become a tree?
+A: When a bucket holds 8+ entries and the table has at least 64 slots. Lookup in that bucket becomes O(log n).
+W: Protects against many colliding keys (bad hashCode or hash-flooding).
+L: S
+V: Java 8
+R: api
+
+Q: What happens if you mutate a key after putting it in a HashMap?
+A: Its hashCode changes, so the entry sits in the wrong bucket and `get` can't find it.
+S: Map keys must be immutable, or at least not change the fields used in hashCode.
+L: M
+R: ej3
+
+Q: ArrayList vs LinkedList?
+A: ArrayList: O(1) index access, cache-friendly; inserts in the middle shift elements. LinkedList: O(1) insert at a known node, O(n) access.
+S: ArrayList almost always wins in practice; LinkedList's per-node overhead kills cache locality.
+L: M
+R: api
+
+Q: What is a fail-fast iterator?
+A: It throws `ConcurrentModificationException` if the collection is structurally modified outside the iterator.
+QC:
+```
+for (String s : list) {
+  if (s.isEmpty()) list.remove(s);
+}
+```
+Z: bug :: Removing inside for-each throws ConcurrentModificationException || isEmpty() fails on null-free lists || remove(s) removes by index || Nothing, it removes empty strings
+AC:
+```
+list.removeIf(String::isEmpty);
+```
+L: M
+R: api
+
+Q: What do `List.of(...)` collections reject?
+A: They are unmodifiable and reject `null` elements. `Set.of` / `Map.of` also throw on duplicates.
+G: `Arrays.asList` is different: fixed-size, allows `set`, writes through to the array.
+L: M
+V: Java 9
+R: api
+
+Q: HashMap vs TreeMap vs LinkedHashMap?
+A: HashMap: no order, O(1). TreeMap: sorted keys, O(log n), NavigableMap. LinkedHashMap: insertion (or access) order.
+L: M
+R: api
+
+Q: Implement an LRU cache with the JDK.
+A: `LinkedHashMap` in access order, overriding `removeEldestEntry`.
+AC:
+```
+class Lru<K, V> extends LinkedHashMap<K, V> {
+  private final int max;
+  Lru(int max) { super(16, 0.75f, true); this.max = max; }
+  @Override protected boolean removeEldestEntry(Map.Entry<K, V> e) {
+    return size() > max;
+  }
+}
+```
+Z: write
+L: S
+R: api
+
+Q: Comparable vs Comparator?
+A: `Comparable` is the type's natural order (`compareTo`). `Comparator` is an external order you pass in.
+AC:
+```
+users.sort(Comparator.comparing(User::lastName)
+                     .thenComparing(User::age, Comparator.reverseOrder()));
+```
+L: M
+R: api
+
+@ 4
+Q: What is type erasure?
+A: Generic type arguments exist only at compile time; at runtime `List<String>` is just `List`.
+G: So you can't do `new T()`, `new T[]`, or `instanceof List<String>`.
+L: S
+R: jls
+
+Q: What does PECS mean?
+A: Producer `extends`, Consumer `super`. Read from `<? extends T>`, write into `<? super T>`.
+AC:
+```
+static <T> void copy(List<? super T> dst, List<? extends T> src) {
+  for (T t : src) dst.add(t);
+}
+```
+L: S
+R: ej3
+
+Q: Is `List<Integer>` a subtype of `List<Number>`?
+A: No. Generics are invariant. Use `List<? extends Number>` to accept both.
+W: If it were allowed you could add a Double into a list of Integers.
+L: M
+R: jls
+
+@ 5
+Q: Are streams lazy?
+A: Yes. Intermediate ops (`filter`, `map`) run only when a terminal op (`collect`, `forEach`, `count`) is called.
+G: A stream can be consumed once; reusing it throws `IllegalStateException`.
+L: M
+V: Java 8
+R: api
+
+Q: What does `partitioningBy` give you?
+QC:
+```
+Map<Boolean, List<Integer>> m = Stream.of(1, 2, 3, 4)
+    .collect(Collectors.partitioningBy(n -> n % 2 == 0));
+System.out.println(m.get(true));
+```
+A: `[2, 4]` — partitioningBy splits into true/false lists.
+Z: out :: [2, 4] || [1, 3] || {true=[2, 4]} || 2
+L: M
+V: Java 8
+R: api
+
+Q: Group names by department with a count.
+A: `groupingBy` with a downstream collector.
+AC:
+```
+Map<String, Long> byDept = emps.stream()
+    .collect(Collectors.groupingBy(Emp::dept, Collectors.counting()));
+```
+Z: write
+L: M
+V: Java 8
+R: api
+
+Q: What goes wrong with `Collectors.toMap` on duplicate keys?
+A: It throws `IllegalStateException`. Pass a merge function to resolve duplicates.
+AC:
+```
+Collectors.toMap(User::email, u -> u, (a, b) -> a)
+```
+L: M
+V: Java 8
+R: api
+
+Q: `map` vs `flatMap`?
+A: `map` turns each element into one value. `flatMap` turns each into a stream and flattens them.
+QC:
+```
+List<List<String>> orders = ...;
+List<String> items = orders.stream().___(List::stream).toList();
+```
+Z: fill :: flatMap
+L: M
+V: Java 8
+R: api
+
+Q: When are parallel streams a bad idea?
+A: Small data, blocking I/O, shared mutable state, or ordered ops like `limit` — and on servers, since they share the common ForkJoinPool.
+S: I only use parallel streams for large, CPU-bound, stateless work, and I measure first.
+L: S
+V: Java 8
+R: api
+
+@ 6
+Q: Checked vs unchecked exceptions?
+A: Checked (`Exception` but not `RuntimeException`) must be caught or declared. Unchecked (`RuntimeException`, `Error`) need not be.
+S: Checked for recoverable conditions the caller must handle; unchecked for programming errors.
+L: M
+R: jls, ej3
+
+Q: What does try-with-resources guarantee?
+A: Each `AutoCloseable` is closed in reverse order, even on exception. Close failures are added as suppressed exceptions.
+LG: Java 6: close in `finally` with null checks, and the close exception could hide the real one.
+L: M
+V: Java 7
+R: jls
+
+Q: What does this return?
+QC:
+```
+int f() {
+  try { return 1; }
+  finally { return 2; }
+}
+```
+A: `2`. A return in `finally` overrides the try's return — and swallows exceptions too.
+Z: out :: 2 || 1 || Compile error || Throws at runtime
+L: M
+R: jls
+
+Q: Why is `catch (Exception e) {}` dangerous?
+A: It hides failures, including bugs, and the system continues in a bad state.
+S: Catch the narrowest exception you can handle, and log or rethrow with the cause.
+L: M
+R: ej3
+
+@ 7
+Q: What does `volatile` guarantee?
+A: Visibility and ordering: a write is seen by later reads in other threads (happens-before). It does not make `count++` atomic.
+L: S
+R: jls17, jcip
+
+Q: What is happens-before?
+A: The JMM rule that if A happens-before B, B sees A's effects. Created by locks, volatile, thread start/join, and `final` field init.
+S: Without a happens-before edge, another thread may never see your write, or see it reordered.
+L: S
+R: jls17, jcip
+
+Q: What's the bug in this lazy singleton?
+QC:
+```
+private static Service instance;
+static Service get() {
+  if (instance == null) {
+    synchronized (Service.class) {
+      if (instance == null) instance = new Service();
+    }
+  }
+  return instance;
+}
+```
+A: `instance` must be `volatile`, or another thread can see a half-constructed object.
+Z: bug :: instance isn't volatile, so a partly built object can leak || synchronized on a class is illegal || The second null check is redundant || Nothing, it's correct
+AC:
+```
+// simplest correct version: holder idiom
+static Service get() { return Holder.I; }
+private static class Holder { static final Service I = new Service(); }
+```
+L: S
+R: jcip, ej3
+
+Q: `synchronized` vs `ReentrantLock`?
+A: Both are reentrant mutexes. `ReentrantLock` adds `tryLock`, timeouts, interruptible waits, fairness and multiple Conditions.
+G: With `ReentrantLock` you must `unlock()` in `finally`.
+L: S
+R: api, jcip
+
+Q: How does `AtomicInteger.incrementAndGet` work without a lock?
+A: Compare-and-swap (CAS) in a retry loop, using a CPU instruction.
+W: Under heavy contention, `LongAdder` is faster for counters because it spreads updates across cells.
+L: S
+R: api
+
+Q: What are the four conditions for deadlock?
+A: Mutual exclusion, hold-and-wait, no preemption, circular wait. Break one — usually by always locking in the same order.
+S: I prevent deadlocks with a global lock order or tryLock with timeout, and confirm with a thread dump.
+L: S
+R: jcip
+
+@ 8
+Q: What are ThreadPoolExecutor's key parameters?
+A: corePoolSize, maximumPoolSize, keepAliveTime, the work queue, and the rejection policy.
+G: With an unbounded queue, threads never grow past core — max size is ignored.
+L: S
+R: api, jcip
+
+Q: Why avoid `Executors.newFixedThreadPool` / `newCachedThreadPool` in production?
+A: Fixed uses an unbounded queue (memory can blow up). Cached creates unbounded threads.
+S: I build a ThreadPoolExecutor with a bounded queue and an explicit rejection policy.
+L: S
+R: api
+
+Q: How do you size a thread pool?
+A: CPU-bound: about the number of cores. I/O-bound: cores × (1 + wait time / compute time).
+L: S
+R: jcip
+
+Q: Run two calls in parallel and combine the results.
+A: `supplyAsync` both, then `thenCombine`.
+AC:
+```
+CompletableFuture<User> u = CompletableFuture.supplyAsync(() -> users.get(id), pool);
+CompletableFuture<List<Order>> o = CompletableFuture.supplyAsync(() -> orders.of(id), pool);
+Profile p = u.thenCombine(o, Profile::new).join();
+```
+Z: write
+G: Without an executor argument, it runs on the common ForkJoinPool.
+L: S
+V: Java 8
+R: api
+
+Q: `thenApply` vs `thenCompose`?
+A: `thenApply` maps the result. `thenCompose` flattens when the function itself returns a CompletableFuture.
+L: S
+V: Java 8
+R: api
+
+Q: How do you handle errors in a CompletableFuture chain?
+A: `exceptionally` for a fallback value, `handle` for result-or-error, `whenComplete` for side effects.
+G: An exception you never handle is silently stored in the future.
+L: S
+V: Java 8
+R: api
+
+@ 9
+Q: What is a virtual thread?
+A: A lightweight thread scheduled by the JVM onto a few carrier (platform) threads. Blocking unmounts it instead of blocking the OS thread.
+S: Virtual threads make thread-per-request cheap for blocking I/O, without reactive code.
+L: S
+V: Java 21
+R: jep444
+
+Q: When don't virtual threads help?
+A: CPU-bound work. They add concurrency, not speed.
+G: Don't pool them; create one per task. Limit access to scarce resources with a Semaphore instead.
+L: S
+V: Java 21
+R: jep444
+
+Q: What is pinning?
+A: A virtual thread that can't unmount from its carrier while blocked. Classic causes: blocking inside `synchronized` (fixed in Java 24) and native calls.
+L: S
+V: Java 21
+R: jep444, jep
+
+Q: How do you run tasks on virtual threads?
+A: Use the per-task executor.
+AC:
+```
+try (var ex = Executors.newVirtualThreadPerTaskExecutor()) {
+  for (var id : ids) ex.submit(() -> fetch(id));
+}   // close() waits for all tasks
+```
+Z: write
+L: S
+V: Java 21
+R: jep444
+
+@ 10
+Q: Heap vs stack?
+A: Stack: per-thread frames with locals and references. Heap: shared, holds all objects, managed by the GC.
+G: Deep recursion → `StackOverflowError`; too many live objects → `OutOfMemoryError: Java heap space`.
+L: M
+R: jls
+
+Q: What replaced PermGen?
+A: Metaspace (Java 8), in native memory. It holds class metadata and grows unless capped with `-XX:MaxMetaspaceSize`.
+G: Classloader leaks (e.g. redeploying on an app server) show up as `OutOfMemoryError: Metaspace`.
+L: S
+V: Java 8
+R: jep
+
+Q: Which garbage collector is the default?
+A: G1 since Java 9 (Parallel GC on Java 8). ZGC is for very low pause times on large heaps.
+L: S
+R: jep
+
+Q: Name common causes of Java memory leaks.
+A: Static collections that only grow, caches without eviction, unremoved listeners, ThreadLocals in pooled threads, unclosed resources.
+L: S
+R: ej3
+
+Q: Prod is slow and CPU is high. What do you collect?
+A: Several thread dumps a few seconds apart (`jcmd <pid> Thread.print`), GC logs, and a JFR recording.
+S: Repeated thread dumps show which stack stays hot; GC logs rule out GC thrashing.
+L: S
+R: api
+
+Q: What's in a heap dump and when do you take one?
+A: A snapshot of all objects. Take it on OOM (`-XX:+HeapDumpOnOutOfMemoryError`) and analyse retained size in Eclipse MAT.
+L: S
+R: api
+
+@ 11
+Q: What usually breaks when moving from Java 8 to 11+?
+A: Removed Java EE modules (JAXB, JAX-WS, `javax.annotation`), strong encapsulation of JDK internals, old library versions.
+S: Add JAXB and the others as Maven dependencies, then upgrade libraries that use internal APIs.
+L: S
+V: Java 11
+R: jep
+
+Q: What changed in Java 17 for reflection into JDK internals?
+A: Strong encapsulation is on: illegal reflective access fails unless you add `--add-opens`.
+G: Old Lombok, Spring 4, Hibernate 5.x versions often hit this.
+L: S
+V: Java 17
+R: jep
+
+Q: What's a safe order for a Java 8 → 21 upgrade?
+A: Upgrade build tools and libraries first, run on the new JDK, then compile for it, then adopt new features.
+S: Run the tests on the new JDK while still targeting 8, fix warnings, then raise `--release`.
+L: S
+R: jep
+
+Q: What are LTS releases?
+A: Long-term support versions: 8, 11, 17, 21, 25. Most enterprises only run LTS versions.
+L: M
+R: jep
+
+@ 12
+Q: What are the SOLID principles?
+A: Single responsibility, Open/closed, Liskov substitution, Interface segregation, Dependency inversion.
+L: M
+R: ej3
+
+Q: What does Liskov substitution mean in practice?
+A: A subclass must be usable anywhere its parent is, without surprising the caller.
+W: Classic violation: Square extends Rectangle — setting width changes height.
+L: S
+R: ej3
+
+Q: When do you use the Builder pattern?
+A: When an object has many optional parameters. It replaces telescoping constructors and keeps the object immutable.
+L: M
+R: ej3
+
+Q: What does the Strategy pattern solve?
+A: It swaps an algorithm at runtime behind an interface, replacing `if/switch` on type.
+S: In modern Java a strategy is often just a lambda, e.g. a `Comparator`.
+L: M
+R: ej3
+
+Q: Why is the Singleton pattern often discouraged?
+A: It's global state: hard to test and it hides dependencies.
+S: I let the DI container manage a single instance instead. If I must, I use an enum singleton.
+L: S
+R: ej3
+
+Q: Decorator vs Proxy?
+A: Both wrap an object with the same interface. Decorator adds behaviour; Proxy controls access (lazy load, security, transactions).
+W: Spring's `@Transactional` works through a proxy.
+L: S
+R: ej3
+
+@ 13
+Q: Why use `BigDecimal` for money?
+A: `double` can't represent most decimals exactly (0.1 + 0.2 ≠ 0.3).
+G: `new BigDecimal(0.1)` copies the double's error. Use `BigDecimal.valueOf(0.1)` or `new BigDecimal("0.1")`.
+L: M
+R: api
+
+Q: What does this print?
+QC:
+```
+System.out.println(new BigDecimal("2.0").equals(new BigDecimal("2.00")));
+```
+A: `false`. `equals` compares scale too; use `compareTo(...) == 0` to compare value.
+Z: out :: false || true || Compile error || 0
+L: M
+R: api
+
+Q: Why must you pass a RoundingMode to `divide`?
+A: A non-terminating result (e.g. 1/3) throws `ArithmeticException` without a scale and RoundingMode.
+AC:
+```
+a.divide(b, 2, RoundingMode.HALF_UP)
+```
+L: M
+R: api
+
+Q: `LocalDateTime` vs `Instant` vs `ZonedDateTime`?
+A: `Instant` is a point on the UTC timeline (store this). `ZonedDateTime` adds a zone. `LocalDateTime` has no zone at all.
+G: Storing `LocalDateTime` for events breaks across time zones (Asia/Manila vs UTC servers).
+L: M
+V: Java 8
+R: api

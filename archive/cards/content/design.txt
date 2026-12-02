@@ -1,0 +1,224 @@
+// System Design deck. One idea per card.
+
+@ 0
+Q: Monolith vs microservices — when do you pick each?
+A: Monolith: small team, unclear domain, fast iteration. Microservices: independent teams and scaling needs with clear service boundaries.
+S: Start with a modular monolith and split a module out when a real need appears.
+L: S
+R: msio
+
+Q: What is a modular monolith?
+A: One deployable app split into strict modules with their own APIs and data, so it can be split later.
+L: S
+R: msio
+
+Q: What is hexagonal architecture (ports and adapters)?
+A: The domain sits in the centre and talks to the outside only through interfaces (ports); DB, HTTP and queues are adapters.
+W: You can test the domain without a DB and swap adapters without touching it.
+L: S
+R: msio
+
+Q: What is the real cost of microservices?
+A: Network failures, distributed transactions, harder debugging, versioned APIs and more ops work.
+S: You trade code complexity for operational complexity.
+L: S
+R: msio, ddia
+
+Q: What does an API gateway do?
+A: A single entry point: routing, auth, rate limiting, TLS and request aggregation in front of services.
+L: M
+R: msio
+
+@ 1
+Q: What is a bounded context?
+A: A boundary inside which a model and its terms have one meaning — e.g. "Account" in Billing vs in Login.
+L: S
+R: msio
+
+Q: What is an aggregate?
+A: A cluster of objects changed together through one root, which guards its invariants. One transaction = one aggregate.
+L: S
+R: msio
+
+Q: Entity vs value object?
+A: An entity has identity that lasts (a Customer). A value object is defined only by its values and is immutable (Money, Address).
+L: M
+R: msio
+
+Q: What is a domain event?
+A: A record that something happened in the domain, named in past tense, e.g. `OrderPlaced`.
+L: S
+R: msio
+
+@ 2
+Q: What does the CAP theorem say?
+A: During a network partition you choose consistency or availability; you can't have both.
+L: S
+R: ddia
+
+Q: What is eventual consistency?
+A: Replicas may disagree for a while but converge if no new writes arrive.
+G: Users can read stale data — e.g. a balance that doesn't show a transfer yet.
+L: S
+R: ddia
+
+Q: What is replication lag and how does it bite?
+A: Read replicas apply writes late, so a user may not see their own update right after saving.
+S: Read your own writes from the primary for a short window after an update.
+L: S
+R: ddia
+
+Q: What is sharding?
+A: Splitting data across databases by a key (e.g. customer id) so each node holds part of it.
+G: Cross-shard queries and joins become expensive; pick the key by your main access pattern.
+L: S
+R: ddia
+
+Q: What is the saga pattern?
+A: A long business transaction split into local steps, each with a compensating action if a later step fails.
+L: S
+R: msio
+
+Q: Choreography vs orchestration in sagas?
+A: Choreography: services react to each other's events. Orchestration: a coordinator tells each service what to do.
+S: Choreography for 2–3 steps; an orchestrator once the flow gets complex.
+L: S
+R: msio
+
+Q: What problem does the outbox pattern solve?
+A: Saving to the DB and publishing an event atomically. Write the event to an outbox table in the same transaction; a relay publishes it.
+L: S
+R: msio
+
+@ 3
+Q: What is idempotency and why does it matter?
+A: Doing an operation twice has the same effect as once. Retries and duplicate messages are then safe.
+L: S
+R: msio, ddia
+
+Q: How do you make a payment API idempotent?
+A: The client sends an idempotency key; the server stores the key with the result and returns that result on repeats.
+L: S
+R: msio
+
+Q: Why add jitter to retries?
+A: Exponential backoff alone makes clients retry in sync; random jitter spreads them out so the service can recover.
+L: S
+R: ddia
+
+Q: What are the circuit breaker states?
+A: Closed (calls pass), open (fail fast after too many errors), half-open (let a few test calls through).
+L: S
+R: msio
+
+Q: What is a bulkhead?
+A: Separate pools per dependency so one slow dependency can't use up all threads.
+L: S
+R: msio
+
+Q: Why set a timeout on every remote call?
+A: Without it, one slow dependency holds threads forever and the failure spreads to your callers.
+L: M
+R: msio
+
+@ 4
+Q: What is cache-aside?
+A: Read: check the cache, on a miss load from the DB and store it. Write: update the DB, then evict the cache entry.
+L: S
+R: ddia
+
+Q: What is a cache stampede?
+A: A hot key expires and many requests hit the DB at once.
+S: Fix with a lock or single-flight per key, early refresh, or a little random TTL.
+L: S
+R: ddia
+
+Q: What makes caching hard?
+A: Invalidation: deciding when cached data is stale, especially across several app instances.
+L: S
+R: ddia
+
+Q: How does the token bucket rate limiter work?
+A: Tokens refill at a fixed rate up to a max; each request takes one; no token means reject (HTTP 429).
+W: It allows short bursts up to the bucket size.
+L: S
+R: msio
+
+@ 5
+Q: How does Kafka keep message order?
+A: Only within a partition. Messages with the same key go to the same partition.
+S: Key by the entity id, e.g. account id, to keep its events in order.
+L: S
+R: kafka
+
+Q: What is a consumer group?
+A: Consumers sharing a group id split the partitions between them; each partition goes to one consumer in the group.
+G: More consumers than partitions leaves the extras idle.
+L: S
+R: kafka
+
+Q: What delivery guarantee should a Kafka consumer be built for?
+A: At-least-once: commit offsets after processing, so a crash can replay some messages.
+S: Make consumers idempotent, so a replay is harmless.
+L: S
+R: kafka
+
+Q: What is a dead-letter queue?
+A: A separate topic or queue for messages that keep failing, so they don't block the rest.
+L: M
+R: kafka
+
+Q: Queue (point-to-point) vs log (Kafka)?
+A: A queue deletes a message once consumed. A log keeps messages for a retention period, so consumers can replay.
+L: S
+R: kafka, ddia
+
+@ 6
+Q: Which HTTP methods are idempotent?
+A: GET, PUT, DELETE (and HEAD, OPTIONS). POST is not. PATCH isn't guaranteed.
+L: M
+R: msio
+
+Q: 401 vs 403?
+A: 401: not authenticated (no or bad credentials). 403: authenticated but not allowed.
+L: M
+R: msio
+
+Q: How do you version a REST API?
+A: URL (`/v2/orders`), header, or media type. URL versioning is the most common and easiest to route.
+S: Add fields without a new version; bump the version only for breaking changes.
+L: S
+R: msio
+
+Q: Offset vs cursor pagination for an API?
+A: Offset is simple but slow on deep pages and skips rows when data changes. Cursor (next-page token) is stable and fast.
+L: S
+R: msio
+
+Q: REST vs gRPC between internal services?
+A: gRPC: binary, typed contracts, streaming, faster. REST/JSON: simpler, readable, works everywhere.
+L: S
+R: msio
+
+@ 7
+Q: Design a URL shortener — what's the core?
+A: Generate a short unique code (base62 of an id), store code → URL, redirect with 301/302, and cache hot codes.
+L: S
+R: ddia
+
+Q: Design a wallet transfer — what must you get right?
+A: Atomic debit and credit in one DB transaction, idempotency key per request, and an append-only ledger.
+S: Never update balances without a ledger entry; the ledger is the source of truth.
+L: X
+R: ddia, msio
+
+Q: Design a notification service — what are the parts?
+A: An API that enqueues, workers per channel (SMS, email, push), retries with backoff, a DLQ, and user preferences.
+L: S
+R: msio
+
+Q: What do you ask first in any design interview?
+A: Scope and numbers: key features, users, requests per second, data size, read/write ratio, latency and consistency needs.
+S: Clarify requirements, estimate scale, sketch the high level, then dive into the bottleneck.
+L: S
+R: ddia

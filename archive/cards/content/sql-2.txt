@@ -1,0 +1,383 @@
+// SQL deck, part 2. Append-only.
+
+@ 0
+Q: What does a FULL OUTER JOIN return?
+A: All rows from both sides, matched where possible, NULLs where not.
+G: MySQL has no FULL OUTER JOIN; emulate it with LEFT JOIN UNION RIGHT JOIN.
+L: M
+R: ora, my
+
+Q: What does a CROSS JOIN produce?
+A: Every combination of rows: rows(A) × rows(B).
+G: A missing join condition in old comma syntax does this by accident.
+L: M
+R: ora
+
+Q: What is a self-join?
+A: Joining a table to itself with two aliases, e.g. employee to manager.
+L: M
+R: ora
+
+Q: UNION vs UNION ALL?
+A: UNION removes duplicates (a sort or hash). UNION ALL keeps all rows and is faster.
+L: M
+R: ora
+
+Q: How does NULL behave in `COUNT`, `SUM` and `AVG`?
+A: They skip NULLs. `AVG` divides by the number of non-NULL values, not all rows.
+L: S
+R: ora
+
+Q: How do you sort NULLs last?
+A: `ORDER BY col NULLS LAST` (Oracle, Postgres). MySQL / SQL Server: `ORDER BY col IS NULL, col` or a CASE.
+L: S
+R: ora, pg
+
+Q: What is a semi-join?
+A: Return left rows that have at least one match, without duplicating them — `EXISTS` or `IN`.
+L: S
+R: util
+
+Q: Why can a join multiply rows unexpectedly?
+A: Joining two one-to-many children to the same parent gives children1 × children2 rows, so sums double.
+S: Aggregate each child in a subquery first, then join.
+L: S
+R: util
+
+@ 1
+Q: How do you count by condition in one query?
+A: `SUM(CASE WHEN ... THEN 1 ELSE 0 END)` per condition, or `COUNT(CASE WHEN ... THEN 1 END)`.
+AC:
+```
+SELECT dept,
+       SUM(CASE WHEN status = 'ACTIVE' THEN 1 ELSE 0 END) active,
+       SUM(CASE WHEN status = 'LEFT' THEN 1 ELSE 0 END) leavers
+FROM emp GROUP BY dept;
+```
+L: S
+R: ora
+
+Q: What does `COUNT(DISTINCT col)` do?
+A: Counts unique non-NULL values.
+L: M
+R: ora
+
+Q: How do you concatenate values in a group?
+A: Oracle `LISTAGG`, SQL Server `STRING_AGG`, MySQL `GROUP_CONCAT`, Postgres `STRING_AGG`.
+L: S
+R: ora, ms, my, pg
+
+Q: What does GROUP BY ROLLUP add?
+A: Subtotal rows for each level plus a grand total.
+L: S
+R: ora
+
+Q: Can you use a column alias in GROUP BY?
+A: Not in Oracle or SQL Server (GROUP BY runs before SELECT). MySQL and Postgres allow it.
+L: S
+R: ora, my
+
+@ 2
+Q: What does `PARTITION BY` do in a window?
+A: Restarts the calculation for each group, without collapsing rows.
+L: S
+R: ora
+
+Q: What is the default window frame with ORDER BY?
+A: `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, so ties with the same ORDER BY value share a running total.
+S: Use `ROWS` instead of `RANGE` for a strict row-by-row running total.
+L: X
+R: ora, pg
+
+Q: Compute a 7-day moving average.
+A: An `AVG` over a ROWS frame of the 6 preceding rows plus the current one.
+AC:
+```
+SELECT day, amount,
+       AVG(amount) OVER (ORDER BY day ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) ma7
+FROM sales;
+```
+L: S
+R: ora
+
+Q: Show each salary as a percent of its department total.
+A: Divide by a windowed SUM.
+AC:
+```
+SELECT name, salary,
+       100 * salary / SUM(salary) OVER (PARTITION BY dept) pct
+FROM emp;
+```
+L: S
+R: ora
+
+Q: What does NTILE(4) do?
+A: Splits ordered rows into 4 nearly equal buckets (quartiles).
+L: S
+R: ora
+
+Q: What do FIRST_VALUE and LAST_VALUE return?
+A: The first or last value in the window frame.
+G: LAST_VALUE with the default frame returns the current row; widen the frame to UNBOUNDED FOLLOWING.
+L: X
+R: ora
+
+Q: Can you filter on a window function in WHERE?
+A: No. Window functions run after WHERE; wrap the query and filter outside (or use QUALIFY where supported).
+L: S
+R: ora
+
+@ 3
+Q: Subquery in SELECT, FROM and WHERE — names?
+A: Scalar subquery (one value), inline view / derived table, and a filter subquery.
+L: M
+R: ora
+
+Q: How do you update rows from another table?
+A: Oracle: `MERGE` or a correlated UPDATE. SQL Server / MySQL: `UPDATE ... JOIN`.
+AC:
+```
+MERGE INTO price p
+USING staging s ON (p.sku = s.sku)
+WHEN MATCHED THEN UPDATE SET p.amount = s.amount
+WHEN NOT MATCHED THEN INSERT (sku, amount) VALUES (s.sku, s.amount);
+```
+L: S
+R: ora, ms
+
+Q: What is an upsert in each DB?
+A: Oracle / SQL Server: `MERGE`. MySQL: `INSERT ... ON DUPLICATE KEY UPDATE`. Postgres: `INSERT ... ON CONFLICT DO UPDATE`.
+L: S
+R: ora, ms, my, pg
+
+Q: What is a view?
+A: A saved query you select from like a table. A materialized view stores the result and must be refreshed.
+L: M
+R: ora
+
+@ 4
+Q: When does the optimizer ignore a perfectly good index?
+A: When it expects many rows: a full scan reads blocks sequentially and can be cheaper than many index lookups.
+L: S
+R: util
+
+Q: Why does column order matter in a composite index?
+A: Put equality-filter columns first and the range column last, so the index can narrow before the range.
+L: X
+R: util
+
+Q: Why can `OR` across columns stop index use?
+A: One index can't satisfy `a = 1 OR b = 2`; the DB may full-scan. Rewrite as UNION ALL or ensure both columns are indexed.
+L: S
+R: util
+
+Q: What are table statistics for?
+A: The optimizer uses row counts and value distribution to pick plans. Stale stats lead to bad plans.
+LG: Oracle: `DBMS_STATS.GATHER_TABLE_STATS`. Postgres: `ANALYZE`.
+L: S
+R: ora, pg
+
+Q: What is a bind variable and why does it matter on Oracle?
+A: A placeholder (`:id`, JDBC `?`) instead of a literal. Oracle reuses the parsed plan, cutting hard parses and blocking SQL injection.
+L: S
+R: ora
+
+Q: Clustered vs non-clustered index?
+A: Clustered: the table is stored in index order (SQL Server PK, MySQL InnoDB PK). Non-clustered: a separate structure pointing to rows.
+L: S
+R: ms, my
+
+Q: When is a bitmap index a fit?
+A: Low-cardinality columns in read-mostly data warehouses (Oracle). Bad for busy OLTP tables because of locking.
+L: X
+R: ora
+
+Q: How do you find slow queries in production?
+A: Oracle AWR / `V$SQL`, SQL Server Query Store, MySQL slow query log, Postgres `pg_stat_statements`.
+L: S
+R: ora, ms, my, pg
+
+@ 5
+Q: What does SERIALIZABLE guarantee?
+A: The result is as if transactions ran one at a time. Conflicting transactions fail and must retry.
+L: S
+R: pg
+
+Q: What is write skew?
+A: Two transactions read the same data, each writes different rows, and together they break a rule (e.g. both doctors go off call).
+L: X
+R: pg
+
+Q: What does `SELECT ... FOR UPDATE SKIP LOCKED` do?
+A: Locks rows you select but skips rows others hold — a simple way to build a job queue in a table.
+L: X
+R: ora, pg
+
+Q: Why keep transactions short?
+A: Long transactions hold locks and undo/MVCC history, blocking others and bloating the DB.
+L: S
+R: ora
+
+Q: What happens to locks on COMMIT or ROLLBACK?
+A: All row locks taken by the transaction are released.
+L: M
+R: ora
+
+Q: What does SQL Server's READ_COMMITTED_SNAPSHOT do?
+A: Makes READ COMMITTED use row versions, so readers don't block writers — like Oracle's default behaviour.
+L: X
+R: ms
+
+@ 6
+Q: How do you handle errors in PL/SQL?
+A: An `EXCEPTION` block with handlers like `WHEN NO_DATA_FOUND` and `WHEN OTHERS`.
+G: `WHEN OTHERS THEN NULL;` hides every error — always log and re-raise.
+L: S
+R: plsql
+
+Q: What is a cursor in PL/SQL?
+A: A pointer over a query's result set. Implicit for single statements, explicit when you loop rows yourself.
+L: M
+R: plsql
+
+Q: What does `%TYPE` / `%ROWTYPE` do?
+A: Declares a variable with a column's or a row's type, so it follows schema changes.
+L: S
+R: plsql
+
+Q: What is a trigger and why use it sparingly?
+A: Code that runs automatically on INSERT/UPDATE/DELETE. Hidden logic makes behaviour hard to follow and slows writes.
+L: S
+R: plsql
+
+Q: What is the mutating table error?
+A: ORA-04091: a row-level trigger reads or changes the table it fires on.
+L: X
+R: plsql
+
+Q: How do you return a result set from a procedure to Java?
+A: An OUT `SYS_REFCURSOR` parameter, read as a ResultSet.
+L: X
+R: plsql
+
+Q: What does `RAISE_APPLICATION_ERROR` do?
+A: Throws a custom error (-20000 to -20999) with a message the caller can catch.
+L: S
+R: plsql
+
+@ 7
+Q: What is 1NF?
+A: Each column holds one atomic value; no repeating groups like `phone1, phone2, phone3`.
+L: M
+R: pg
+
+Q: What is 2NF?
+A: 1NF, and no column depends on only part of a composite key.
+L: M
+R: pg
+
+Q: Why use a soft delete, and what's the catch?
+A: A `deleted_at` flag keeps history and allows undo, but every query must filter it and unique constraints get tricky.
+L: S
+R: pg
+
+Q: Why use DECIMAL / NUMBER for money?
+A: Exact decimal storage. FLOAT columns have rounding errors.
+L: M
+R: ora
+
+Q: CHAR vs VARCHAR?
+A: CHAR is fixed length and space-padded. VARCHAR stores only what you put in.
+LG: Oracle uses `VARCHAR2`.
+L: M
+R: ora
+
+Q: How should you store timestamps for a multi-region app?
+A: In UTC (`TIMESTAMP WITH TIME ZONE` / UTC instant) and convert to the user's zone for display.
+L: S
+R: pg
+
+Q: Why add constraints in the DB if the app validates?
+A: NOT NULL, UNIQUE, CHECK and FKs protect the data from every path — scripts, other apps, bugs.
+L: S
+R: pg
+
+@ 8
+Q: What is Oracle's `DUAL`?
+A: A one-row dummy table for selecting expressions: `SELECT SYSDATE FROM DUAL`.
+L: M
+R: ora
+
+Q: How do you get the current date and time in each DB?
+A: Oracle `SYSDATE` / `SYSTIMESTAMP`, SQL Server `GETDATE()`, MySQL `NOW()`, Postgres `now()`.
+L: M
+R: ora, ms, my, pg
+
+Q: How do you limit to the top 5 rows in each DB?
+A: Oracle 12c+/Postgres: `FETCH FIRST 5 ROWS ONLY`. SQL Server: `TOP 5`. MySQL: `LIMIT 5`.
+L: M
+R: ora, ms, my, pg
+
+Q: Are identifiers case-sensitive?
+A: Oracle upper-cases unquoted names; Postgres lower-cases them. Quoted names keep case. MySQL table names depend on the OS.
+L: S
+R: ora, pg, my
+
+Q: What is `DECODE` in Oracle?
+A: An old inline if/else: `DECODE(status, 'A', 'Active', 'Other')`. Prefer the standard CASE.
+L: M
+R: ora
+
+@ 9
+Q: Find the latest order per customer.
+A: ROW_NUMBER partitioned by customer, newest first, keep row 1.
+AC:
+```
+SELECT * FROM (
+  SELECT o.*, ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY created_at DESC) rn
+  FROM orders o
+) WHERE rn = 1;
+```
+L: S
+R: ora
+
+Q: Find consecutive login streaks (gaps and islands).
+A: Subtract ROW_NUMBER from the date; rows in the same streak share the same difference.
+AC:
+```
+SELECT user_id, MIN(d) start_d, MAX(d) end_d
+FROM (
+  SELECT user_id, d, d - ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY d) grp
+  FROM logins
+) GROUP BY user_id, grp;
+```
+L: X
+R: ora
+
+Q: Find months with no sales.
+A: Generate all months (calendar table or recursive CTE), LEFT JOIN sales, keep NULLs.
+L: S
+R: ora
+
+Q: Pivot rows into columns.
+A: Conditional aggregation works everywhere; Oracle and SQL Server also have `PIVOT`.
+AC:
+```
+SELECT product,
+       SUM(CASE WHEN qtr = 1 THEN amount END) q1,
+       SUM(CASE WHEN qtr = 2 THEN amount END) q2
+FROM sales GROUP BY product;
+```
+L: S
+R: ora, ms
+
+Q: Find customers who bought every product.
+A: Relational division: count distinct products per customer and compare with the total.
+AC:
+```
+SELECT customer_id FROM orders
+GROUP BY customer_id
+HAVING COUNT(DISTINCT product_id) = (SELECT COUNT(*) FROM product);
+```
+L: X
+R: ora

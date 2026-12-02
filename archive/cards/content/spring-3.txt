@@ -1,0 +1,316 @@
+// Spring deck, part 3 (topics 6–10). Append-only.
+
+@ 6
+Q: What does REQUIRES_NEW do in Spring?
+A: Suspends the current transaction and runs in a new one that commits or rolls back on its own.
+G: It takes a second DB connection, which can exhaust a small pool.
+L: S
+R: sf
+
+Q: What does NESTED propagation do?
+A: Runs in a savepoint inside the current transaction; it can roll back to the savepoint without losing the outer work.
+L: X
+R: sf
+
+Q: Why is "Transaction silently rolled back because it has been marked as rollback-only" thrown?
+A: An inner `@Transactional` method threw, marking the shared transaction rollback-only; the outer caught it and tried to commit.
+L: X
+R: sf
+
+Q: Where should `@Transactional` go?
+A: On service methods (or the service class). Not on controllers, and not on repositories you call several times per use case.
+L: S
+R: sf
+
+Q: How do you set isolation or a timeout on a Spring transaction?
+A: `@Transactional(isolation = Isolation.SERIALIZABLE, timeout = 5)`.
+L: S
+R: sf
+
+Q: What does `TransactionTemplate` do?
+A: Programmatic transactions: run a lambda inside a transaction without annotations.
+AC:
+```
+txTemplate.executeWithoutResult(status -> {
+  repo.save(a);
+  repo.save(b);
+});
+```
+L: S
+R: sf
+
+Q: How do you write a custom query in Spring Data?
+A: `@Query` with JPQL (or `nativeQuery = true`).
+AC:
+```
+@Query("select o from Order o join fetch o.items where o.id = :id")
+Optional<Order> findWithItems(@Param("id") long id);
+```
+L: M
+R: sdj
+
+Q: What does `@Modifying` do?
+A: Marks a `@Query` as an UPDATE/DELETE. Add `clearAutomatically = true` so stale entities don't remain in the context.
+L: S
+R: sdj
+
+Q: What are Spring Data projections?
+A: Return interfaces or records with just the fields you need instead of whole entities.
+AC:
+```
+record OrderRow(long id, BigDecimal total) {}
+List<OrderRow> findByStatus(Status s);
+```
+L: S
+R: sdj
+
+Q: `save()` on an entity with an id — what happens?
+A: Spring Data calls `merge`, which may first SELECT the row. For new entities with assigned ids, implement `Persistable` to avoid that.
+L: X
+R: sdj
+
+Q: How do you build dynamic filters in Spring Data?
+A: `Specification` with `JpaSpecificationExecutor`, or Querydsl.
+L: S
+R: sdj
+
+Q: What does JPA auditing give you?
+A: `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy` filled automatically with `@EnableJpaAuditing`.
+L: M
+R: sdj
+
+Q: JdbcTemplate vs JPA?
+A: JdbcTemplate: plain SQL, full control, no entity tracking. JPA: object mapping, dirty checking, caching.
+S: I use JdbcTemplate for reports, batch and complex SQL; JPA for domain CRUD.
+L: S
+R: sf
+
+Q: How do you run Flyway migrations with Boot?
+A: Add `flyway-core` and put `V1__init.sql`-style files in `db/migration`; Boot runs them at startup.
+L: M
+R: sb
+
+@ 7
+Q: What does `SecurityContextHolder` hold?
+A: The current `Authentication` for the thread (ThreadLocal by default).
+G: `@Async` threads don't inherit it unless you use a delegating executor.
+L: S
+R: ss
+
+Q: What does `UserDetailsService` do?
+A: Loads a user by username for authentication — the hook for your user table.
+L: M
+R: ss
+
+Q: How do you permit public URLs and protect the rest?
+A: Order matters: specific matchers first, `anyRequest()` last.
+AC:
+```
+http.authorizeHttpRequests(a -> a
+    .requestMatchers("/actuator/health", "/public/**").permitAll()
+    .requestMatchers("/admin/**").hasRole("ADMIN")
+    .anyRequest().authenticated());
+```
+L: S
+R: ss
+
+Q: `hasRole("ADMIN")` vs `hasAuthority("ADMIN")`?
+A: `hasRole` adds the `ROLE_` prefix, so it checks `ROLE_ADMIN`.
+L: S
+R: ss
+
+Q: What is OAuth2 vs OpenID Connect?
+A: OAuth2 grants access tokens for APIs. OIDC adds login on top: an ID token that says who the user is.
+L: S
+R: ss
+
+Q: Session-based vs token-based auth?
+A: Session: server stores state, browser sends a cookie. Token (JWT): stateless, client sends a bearer token each call.
+L: S
+R: ss
+
+Q: What should a JWT never contain?
+A: Secrets or sensitive data — it's only base64-encoded, not encrypted.
+L: M
+R: ss
+
+Q: How do you make an API stateless in Spring Security?
+A: `sessionManagement(s -> s.sessionCreationPolicy(STATELESS))`.
+L: S
+R: ss
+
+Q: How do you add a custom auth filter?
+A: Create a `OncePerRequestFilter` and register it with `http.addFilterBefore(..., UsernamePasswordAuthenticationFilter.class)`.
+L: S
+R: ss
+
+Q: How do you get the current user in a controller?
+A: `@AuthenticationPrincipal UserDetails user` as a method parameter.
+L: M
+R: ss
+
+Q: How do you test secured endpoints?
+A: `@WithMockUser(roles = "ADMIN")` on the test, or `.with(jwt())` in MockMvc.
+L: S
+R: ss
+
+@ 8
+Q: What does `@ExtendWith(MockitoExtension.class)` do?
+A: Initializes `@Mock` and `@InjectMocks` fields and enables strict stubs in JUnit 5.
+L: M
+R: mock
+
+Q: Stub a method and verify a call.
+A: `when(...).thenReturn(...)` to stub, `verify(...)` to check.
+AC:
+```
+when(repo.findById(1L)).thenReturn(Optional.of(user));
+service.deactivate(1L);
+verify(repo).save(argThat(u -> !u.active()));
+```
+L: M
+R: mock
+
+Q: How do you stub a void method to throw?
+A: `doThrow(new X()).when(mock).method(args);`
+L: S
+R: mock
+
+Q: Why does `when(spy.method())` call the real method?
+A: `when` invokes it while stubbing. Use `doReturn(x).when(spy).method()` on spies.
+L: S
+R: mock
+
+Q: Can you mix argument matchers and raw values?
+A: No. If one argument uses a matcher, all must: `eq("a")`, `any()`.
+L: S
+R: mock
+
+Q: What does `@InjectMocks` do?
+A: Creates the class under test and injects the `@Mock` fields into it.
+L: M
+R: mock
+
+Q: What is `@Nested` in JUnit 5 for?
+A: Grouping related tests in inner classes with their own setup.
+L: M
+R: junit
+
+Q: How do you test time-dependent code?
+A: Inject a `Clock` and pass `Clock.fixed(...)` in the test.
+L: S
+R: junit
+
+Q: What should a good unit test look like?
+A: Arrange–Act–Assert, one behaviour per test, a name that states the expectation, no shared mutable state.
+L: M
+R: junit
+
+Q: What does AssertJ add over JUnit asserts?
+A: Fluent, readable assertions: `assertThat(list).hasSize(2).contains(a)`.
+L: M
+R: junit
+
+Q: How do you mock a static method?
+A: `Mockito.mockStatic(Util.class)` in try-with-resources — but prefer wrapping the static call in an injectable class.
+L: S
+R: mock
+
+@ 9
+Q: How do you test a controller with MockMvc?
+A: `@WebMvcTest(OrderController.class)`, mock the services, perform a request and assert status and JSON.
+AC:
+```
+mvc.perform(get("/orders/1"))
+   .andExpect(status().isOk())
+   .andExpect(jsonPath("$.id").value(1));
+```
+L: S
+R: sb
+
+Q: What does `@DataJpaTest` set up?
+A: JPA, repositories and an embedded DB (or Testcontainers), with each test rolled back.
+L: S
+R: sb
+
+Q: Why are many `@SpringBootTest` classes slow?
+A: Each different config (mocks, properties) builds a new context. Keep test configs consistent so the cache is reused.
+L: X
+R: sb
+
+Q: What does `@JsonTest` test?
+A: Only Jackson serialization of your DTOs.
+L: S
+R: sb
+
+Q: How do you test an outbound HTTP client?
+A: `@RestClientTest` with `MockRestServiceServer`, or WireMock for a real HTTP stub.
+L: S
+R: sb
+
+Q: What does `@DynamicPropertySource` do?
+A: Adds properties at runtime, e.g. a Testcontainers JDBC URL.
+L: S
+R: sb, tc
+
+Q: How do you speed up Testcontainers tests?
+A: Share one container across test classes (static/singleton) and enable reuse locally.
+L: S
+R: tc
+
+Q: What should integration tests cover that unit tests can't?
+A: Real SQL, transactions, serialization, security config, and wiring between beans.
+L: S
+R: sb
+
+@ 10
+Q: What does `@Scheduled` need?
+A: `@EnableScheduling` and a method with `fixedRate`, `fixedDelay` or `cron`.
+G: In a cluster every instance runs it; use ShedLock or a DB lock to run once.
+L: S
+R: sf
+
+Q: Which cache providers does Spring Cache support?
+A: Caffeine (local), Redis (distributed), Ehcache, and others, behind the same `@Cacheable` API.
+L: M
+R: sf
+
+Q: How do you evict a cache entry?
+A: `@CacheEvict(cacheNames = "users", key = "#id")` on the update or delete method.
+L: M
+R: sf
+
+Q: How do you add retries in Spring?
+A: Spring Retry's `@Retryable` with `@EnableRetry`, or Resilience4j's `@Retry`.
+L: S
+R: sf
+
+Q: What does Resilience4j provide?
+A: Circuit breaker, retry, rate limiter, bulkhead and time limiter, with Boot annotations and metrics.
+L: S
+R: sb
+
+Q: What does Spring Kafka's `@KafkaListener` do?
+A: Subscribes a method to a topic within a consumer group and handles offsets.
+L: S
+R: sf
+
+Q: What is backpressure in Reactor?
+A: The subscriber tells the publisher how much it can take, so a fast producer doesn't flood it.
+L: X
+R: sf
+
+Q: What's the cardinal rule of WebFlux code?
+A: Never block (no JDBC, no `.block()`) on event-loop threads.
+L: S
+R: sf
+
+Q: How do you log a request id across services?
+A: Micrometer Tracing propagates trace ids in headers and puts them in the MDC for log lines.
+L: S
+R: sb
+
+Q: What is Spring Cloud Gateway / Config / Eureka for?
+A: Gateway: API routing. Config: central config server. Eureka: service discovery (often replaced by Kubernetes).
+L: S
+R: sb

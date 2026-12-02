@@ -1,0 +1,387 @@
+// Spring deck — Boot 2.x (javax) and 3.x/4 (jakarta). One idea per card.
+
+@ 0
+Q: What is Inversion of Control?
+A: The container creates objects and wires their dependencies, instead of your code calling `new`.
+L: M
+R: sf
+
+Q: Why prefer constructor injection?
+A: Dependencies can be `final`, the object is never half-built, and tests can pass mocks without Spring.
+G: Field injection (`@Autowired` on a field) hides dependencies and needs reflection in tests.
+L: M
+R: sf
+
+Q: What is the default bean scope?
+A: Singleton: one instance per container. Others: prototype, request, session, application.
+G: Singletons are shared across threads, so keep them stateless.
+L: M
+R: sf
+
+Q: What happens when two beans match one injection point?
+A: `NoUniqueBeanDefinitionException`. Fix with `@Primary` or `@Qualifier("name")`.
+L: M
+R: sf
+
+Q: Why does Boot fail on circular dependencies?
+A: Since Boot 2.6 circular references are not allowed by default. It means two beans depend on each other — redesign instead.
+L: S
+V: Boot 2.6
+R: sb
+
+Q: What does a BeanPostProcessor do?
+A: It hooks into each bean after creation and can wrap it — this is how Spring creates proxies for `@Transactional` and `@Async`.
+L: X
+R: sf
+
+Q: Full vs lite `@Bean` methods?
+A: In a `@Configuration` class, `@Bean` methods are proxied, so calling one returns the same singleton. In a plain `@Component` they aren't.
+L: X
+R: sf
+
+@ 1
+Q: What does `<context:component-scan>` do in XML config?
+A: It registers `@Component`, `@Service`, `@Repository` and `@Controller` classes in a package as beans.
+L: M
+R: sf
+
+Q: How does a classic Spring MVC WAR start?
+A: `web.xml` declares the `DispatcherServlet` and `ContextLoaderListener`; the app server deploys the WAR.
+LG: Boot replaces this with an embedded Tomcat and `main()`.
+L: M
+R: sf
+
+Q: Root context vs servlet context in classic Spring MVC?
+A: Root (ContextLoaderListener): services, repositories. Servlet (DispatcherServlet): controllers, view config. Controllers can see the root, not the reverse.
+L: S
+R: sf
+
+Q: How do you run a Boot app as a WAR on an external server?
+A: Package as `war`, mark the embedded Tomcat as `provided`, and extend `SpringBootServletInitializer`.
+L: S
+R: sb
+
+@ 2
+Q: Why does `@Transactional` not work here?
+QC:
+```
+@Service
+class OrderService {
+  public void placeAll(List<Order> os) { os.forEach(this::place); }
+  @Transactional public void place(Order o) { ... }
+}
+```
+A: Self-invocation: `this.place()` skips the Spring proxy, so no transaction starts.
+Z: bug :: The call goes through `this`, not the proxy, so no transaction starts || @Transactional must be on the class || forEach can't call methods || Nothing, each place() gets a transaction
+S: Move the method to another bean, or call through the injected proxy.
+L: S
+R: sf
+
+Q: JDK dynamic proxy vs CGLIB?
+A: JDK proxies implement interfaces only. CGLIB subclasses the class. Boot uses CGLIB by default.
+G: CGLIB can't proxy `final` classes or `final`/`private` methods.
+L: S
+R: sf
+
+Q: Which Spring features rely on proxies?
+A: `@Transactional`, `@Async`, `@Cacheable`, `@Retryable`, method security (`@PreAuthorize`).
+S: So they share the same traps: self-invocation and non-public methods.
+L: S
+R: sf
+
+Q: Name AOP terms in one line each.
+A: Aspect: the module. Advice: what runs. Pointcut: where it runs. Join point: a method execution.
+L: M
+R: sf
+
+@ 3
+Q: What does `@SpringBootApplication` combine?
+A: `@SpringBootConfiguration`, `@EnableAutoConfiguration` and `@ComponentScan`.
+L: M
+R: sb
+
+Q: How does auto-configuration decide what to create?
+A: Auto-config classes are listed in `META-INF/spring/…AutoConfiguration.imports` and guarded by `@ConditionalOnClass`, `@ConditionalOnMissingBean`, etc.
+LG: Boot 2.x before 2.7: listed in `META-INF/spring.factories`.
+L: S
+R: sb
+
+Q: How do you see why an auto-config did or didn't apply?
+A: Run with `--debug` for the conditions report, or check the Actuator `conditions` endpoint.
+L: S
+R: sb
+
+Q: Which config source wins: properties file, env var or command line?
+A: Command-line args > environment variables > profile-specific `application-{profile}.yml` > `application.yml`.
+L: S
+R: sb
+
+Q: Why use `@ConfigurationProperties` over `@Value`?
+A: Type-safe binding of a whole prefix into one class, with validation and relaxed names (`app.max-size` → `maxSize`).
+L: M
+R: sb
+
+Q: What does Actuator give you?
+A: Production endpoints: health, metrics, info, env, loggers, thread dump. Expose only what you need.
+G: Exposing `env` or `heapdump` publicly leaks secrets.
+L: M
+R: sb
+
+@ 4
+Q: What are the big changes in Spring Boot 3?
+A: Java 17 minimum, `javax.*` → `jakarta.*`, Spring Framework 6, Hibernate 6, and native image support.
+L: S
+V: Boot 3
+R: sb3m
+
+Q: How do you find what breaks before upgrading to Boot 3?
+A: First move to the latest 2.7 and fix deprecations, then upgrade; the properties migrator flags renamed properties.
+AC:
+```
+<artifactId>spring-boot-properties-migrator</artifactId>
+<scope>runtime</scope>
+```
+L: S
+R: sb3m
+
+Q: What replaced `WebSecurityConfigurerAdapter`?
+A: A `SecurityFilterChain` `@Bean`. The adapter was deprecated in Security 5.7 and removed in 6.
+AC:
+```
+@Bean SecurityFilterChain api(HttpSecurity http) throws Exception {
+  return http.authorizeHttpRequests(a -> a.anyRequest().authenticated())
+             .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))
+             .build();
+}
+```
+L: S
+V: Boot 3
+R: ss, sb3m
+
+Q: What changed about trailing slashes in Spring 6?
+A: `/users/` no longer matches `/users` by default.
+L: S
+V: Boot 3
+R: sb3m
+
+@ 5
+Q: Walk through a request in Spring MVC.
+A: DispatcherServlet → HandlerMapping finds the controller → HandlerAdapter calls it → message converters write JSON.
+L: S
+R: sf
+
+Q: `@Controller` vs `@RestController`?
+A: `@RestController` = `@Controller` + `@ResponseBody`: return values are written to the response body (JSON).
+L: M
+R: sf
+
+Q: How do you handle exceptions for all controllers?
+A: A `@RestControllerAdvice` class with `@ExceptionHandler` methods.
+AC:
+```
+@RestControllerAdvice
+class ApiErrors {
+  @ExceptionHandler(NotFoundException.class)
+  ProblemDetail notFound(NotFoundException e) {
+    return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+  }
+}
+```
+L: M
+R: sf
+
+Q: RestTemplate vs WebClient vs RestClient?
+A: RestTemplate: old blocking client, in maintenance. WebClient: reactive. RestClient (6.1): modern fluent blocking client.
+S: On Boot 3.2+ I use RestClient; on Boot 2 I keep RestTemplate and set timeouts.
+L: S
+V: Boot 3.2
+R: sf
+
+Q: What's the risk with a default HTTP client call?
+A: No timeouts, so a slow partner API ties up your threads until the pool is exhausted.
+S: Always set connect and read timeouts on outbound calls.
+L: S
+R: sf
+
+@ 6
+Q: Default propagation of `@Transactional`?
+A: REQUIRED: join the current transaction, or start one if none exists.
+L: M
+R: sf
+
+Q: Does a checked exception roll back a Spring transaction?
+A: No. By default only RuntimeException and Error roll back. Use `rollbackFor = Exception.class` to change it.
+L: S
+R: sf
+
+Q: What does `@Transactional(readOnly = true)` do?
+A: A hint: Hibernate skips dirty checking and flushing, and a routing DataSource can send the query to a read replica.
+L: S
+R: sf, sdj
+
+Q: Does `@Transactional` work on a private method?
+A: No. Proxies only intercept public methods (in Spring 6, also protected/package methods with CGLIB).
+L: S
+R: sf
+
+Q: What is a derived query in Spring Data?
+A: A query generated from the method name, e.g. `findByEmailAndStatus(String email, Status s)`.
+L: M
+R: sdj
+
+Q: What does `spring.jpa.open-in-view` do, and why turn it off?
+A: It keeps the persistence context open for the whole web request (on by default). It hides N+1 queries and holds DB connections longer.
+L: S
+R: sb, sdj
+
+Q: How do you page in Spring Data?
+A: Pass a `Pageable` and return `Page<T>` (runs a count query) or `Slice<T>` (no count).
+AC:
+```
+Page<Order> findByStatus(Status s, Pageable p);
+repo.findByStatus(NEW, PageRequest.of(0, 20, Sort.by("createdAt").descending()));
+```
+L: M
+R: sdj
+
+@ 7
+Q: How does Spring Security process a request?
+A: A chain of servlet filters (via `DelegatingFilterProxy` → `FilterChainProxy`) authenticates, then authorizes.
+L: S
+R: ss
+
+Q: Authentication vs authorization?
+A: Authentication: who are you. Authorization: what are you allowed to do.
+L: M
+R: ss
+
+Q: When can you disable CSRF protection?
+A: For stateless APIs using bearer tokens (no cookies). Keep it for cookie/session-based browser apps.
+L: S
+R: ss
+
+Q: How does a JWT resource server validate a token?
+A: It checks the signature with the issuer's public keys (JWKS), then expiry, issuer and audience — no DB call.
+L: S
+R: ss
+
+Q: How do you secure a single method?
+A: `@PreAuthorize("hasRole('ADMIN')")` with method security enabled (`@EnableMethodSecurity`).
+LG: Boot 2: `@EnableGlobalMethodSecurity(prePostEnabled = true)`.
+L: M
+R: ss
+
+Q: How should passwords be stored?
+A: Hashed with a slow adaptive hash via `PasswordEncoder` (BCrypt / Argon2). Never encrypted or plain.
+L: M
+R: ss
+
+@ 8
+Q: JUnit 4 vs JUnit 5 annotations?
+A: `@Before` → `@BeforeEach`, `@BeforeClass` → `@BeforeAll`, `@Ignore` → `@Disabled`, `@RunWith` → `@ExtendWith`.
+L: M
+R: junit
+
+Q: Write a parameterized JUnit 5 test.
+A: `@ParameterizedTest` with a source.
+AC:
+```
+@ParameterizedTest
+@CsvSource({"1,1", "2,4", "3,9"})
+void squares(int in, int out) {
+  assertEquals(out, in * in);
+}
+```
+Z: write
+L: M
+R: junit
+
+Q: How do you assert an exception in JUnit 5?
+A: `assertThrows`, which returns the exception for more checks.
+QC:
+```
+var e = ___(IllegalArgumentException.class, () -> svc.pay(-1));
+```
+Z: fill :: assertThrows
+L: M
+R: junit
+
+Q: Mock vs spy?
+A: A mock fakes every method (returns defaults). A spy wraps a real object and calls real methods unless stubbed.
+L: M
+R: mock
+
+Q: How do you check what was passed to a mock?
+A: An `ArgumentCaptor`.
+AC:
+```
+ArgumentCaptor<Email> cap = ArgumentCaptor.forClass(Email.class);
+verify(mailer).send(cap.capture());
+assertEquals("Welcome", cap.getValue().subject());
+```
+L: S
+R: mock
+
+Q: Why does Mockito throw `UnnecessaryStubbingException`?
+A: Strict stubs: you stubbed something the test never used — usually a leftover or a wrong argument.
+L: S
+R: mock
+
+@ 9
+Q: `@SpringBootTest` vs `@WebMvcTest` vs `@DataJpaTest`?
+A: SpringBootTest: the whole app. WebMvcTest: only the web layer. DataJpaTest: only JPA repositories (rolls back each test).
+S: I use slices for fast focused tests and keep a few full SpringBootTests.
+L: S
+R: sb
+
+Q: What replaced `@MockBean`?
+A: `@MockitoBean` (Spring Framework 6.2). `@MockBean` is deprecated since Boot 3.4.
+L: S
+V: Boot 3.4
+R: sb
+
+Q: Why use Testcontainers instead of H2 for repository tests?
+A: You test against the real database (Oracle, MySQL, Postgres), so dialect and SQL behaviour match production.
+L: S
+R: tc
+
+Q: What does `@ServiceConnection` do?
+A: It wires a Testcontainers container's URL and credentials into Boot automatically, no `@DynamicPropertySource` needed.
+AC:
+```
+@Container @ServiceConnection
+static PostgreSQLContainer<?> db = new PostgreSQLContainer<>("postgres:16");
+```
+L: S
+V: Boot 3.1
+R: tc, sb
+
+@ 10
+Q: When does WebFlux make sense?
+A: Many concurrent slow I/O calls, streaming, or an all-reactive stack. Not worth it for ordinary CRUD.
+S: With Java 21, virtual threads give most of the benefit while keeping blocking code.
+L: S
+R: sf
+
+Q: Mono vs Flux?
+A: `Mono` is 0 or 1 async value. `Flux` is 0 to N values.
+L: M
+R: sf
+
+Q: What does `@Async` need to work?
+A: `@EnableAsync`, a public method called from another bean, and ideally a custom executor.
+G: The default executor in older versions creates a new thread per task.
+L: S
+R: sf
+
+Q: What does `@Cacheable` do?
+A: It stores the method result by key and returns it next time without running the method.
+G: Same proxy rules: self-invocation skips the cache.
+L: M
+R: sf
+
+Q: How do you enable virtual threads in Boot?
+A: `spring.threads.virtual.enabled=true` on Java 21+.
+L: S
+V: Boot 3.2
+R: sb

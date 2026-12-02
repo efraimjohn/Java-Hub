@@ -1,0 +1,553 @@
+// Java deck, part 2 (topics 0–6). Append-only.
+
+@ 0
+Q: Overloading vs overriding?
+A: Overloading: same name, different parameters, picked at compile time. Overriding: same signature in a subclass, picked at runtime.
+L: M
+R: jls
+
+Q: Can you override a static method?
+A: No. A static method with the same signature in a subclass hides the parent's; the call is resolved by the reference type.
+L: M
+R: jls
+
+Q: What is a covariant return type?
+A: An overriding method may return a subtype of the parent's return type, e.g. `Animal create()` → `Dog create()`.
+L: S
+R: jls
+
+Q: What access does no modifier give?
+A: Package-private: visible only inside the same package, not to subclasses in other packages.
+L: M
+R: jls
+
+Q: What does `final` mean on a variable, a method and a class?
+A: Variable: assigned once. Method: can't be overridden. Class: can't be extended.
+L: M
+R: jls
+
+Q: Why are Strings immutable?
+A: Safe sharing in the string pool, safe as map keys, thread-safe, and secure for things like class names and file paths.
+L: M
+R: jls
+
+Q: What's slow about this loop?
+QC:
+```
+String s = "";
+for (String part : parts) s += part;
+```
+A: Each `+=` creates a new String and copies everything so far — O(n²). Use a `StringBuilder`.
+Z: bug :: Each += copies the whole string, O(n²) || += isn't allowed on String || parts must be an array || Nothing, the compiler makes it a StringBuilder for the loop
+L: M
+R: jls
+
+Q: What does this print?
+QC:
+```
+Integer a = 127, b = 127;
+Integer c = 128, d = 128;
+System.out.println(a == b);
+System.out.println(c == d);
+```
+A: `true`, then `false`. `Integer` caches -128 to 127, so only small values share an instance. Compare with `equals`.
+Z: out :: true / false || true / true || false / false || false / true
+L: M
+R: jls
+
+Q: Where can autoboxing throw a NullPointerException?
+A: Unboxing a null wrapper, e.g. `int n = map.get(key);` when the key is missing.
+L: M
+R: jls
+
+Q: `instanceof` or `getClass()` in equals?
+A: `getClass()` keeps equals symmetric across subclasses. `instanceof` lets subclasses be equal to the parent but can break symmetry if they add fields.
+S: Use `getClass()` unless the class is final or designed for it; records and final classes avoid the problem.
+L: S
+R: ej3
+
+Q: Why avoid `clone()`?
+A: It's a broken design: shallow by default, ignores constructors, and needs a cast. Use a copy constructor or a static factory.
+L: S
+R: ej3
+
+Q: What can an enum have?
+A: Fields, constructors, methods, and per-constant bodies. It's a full class with a fixed set of instances.
+AC:
+```
+enum Status {
+  NEW("N"), PAID("P");
+  final String code;
+  Status(String code) { this.code = code; }
+}
+```
+L: M
+R: jls
+
+Q: Two interfaces give the same default method. What happens?
+A: The class won't compile until it overrides the method; it can call one with `A.super.method()`.
+L: S
+V: Java 8
+R: jls
+
+Q: What does `5 / 2` give, and `5 / 2.0`?
+A: `2` (integer division truncates) and `2.5`.
+L: M
+R: jls
+
+Q: `&&` vs `&` on booleans?
+A: `&&` short-circuits: it skips the right side if the left is false. `&` always evaluates both.
+L: M
+R: jls
+
+Q: What happens without `break` in a classic switch?
+A: Fall-through: execution continues into the next case.
+LG: The arrow form `case X ->` (Java 14) never falls through.
+L: M
+R: jls
+
+@ 1
+Q: Why were default methods added to interfaces?
+A: To add methods to existing interfaces (like `Collection.stream()`) without breaking every implementation.
+L: M
+V: Java 8
+R: jls
+
+Q: `Optional.of` vs `Optional.ofNullable`?
+A: `of(null)` throws NPE. `ofNullable(null)` returns an empty Optional.
+L: M
+V: Java 8
+R: api
+
+Q: How do you chain Optionals without `isPresent` checks?
+A: `map` to transform, `flatMap` when the function already returns Optional, then `orElse`.
+AC:
+```
+String city = findUser(id)
+    .flatMap(User::address)
+    .map(Address::city)
+    .orElse("Unknown");
+```
+L: M
+V: Java 8
+R: api
+
+Q: What does `Map.computeIfAbsent` do?
+A: Returns the value for a key, creating and storing it with the function only if absent.
+AC:
+```
+Map<String, List<Order>> byCustomer = new HashMap<>();
+byCustomer.computeIfAbsent(o.customer(), k -> new ArrayList<>()).add(o);
+```
+L: M
+V: Java 8
+R: api
+
+Q: Count words with `Map.merge`.
+A: `merge` inserts the value or combines it with the existing one.
+QC:
+```
+for (String w : words) counts.___(w, 1, Integer::sum);
+```
+Z: fill :: merge
+L: M
+V: Java 8
+R: api
+
+Q: What does `getOrDefault` avoid?
+A: A null check after `get`: `map.getOrDefault(key, 0)`.
+L: M
+V: Java 8
+R: api
+
+Q: How does `this` differ in a lambda vs an anonymous class?
+A: In a lambda `this` is the enclosing instance. In an anonymous class it's the anonymous object itself.
+L: S
+V: Java 8
+R: jls
+
+Q: `Duration` vs `Period`?
+A: `Duration`: time-based (seconds, nanos). `Period`: date-based (years, months, days).
+L: M
+V: Java 8
+R: api
+
+Q: How do you parse and format a date in Java 8?
+A: `DateTimeFormatter` with `LocalDate.parse` and `format`. The formatter is immutable and thread-safe.
+AC:
+```
+DateTimeFormatter f = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+LocalDate d = LocalDate.parse("05/11/2026", f);
+String s = d.format(f);
+```
+L: M
+V: Java 8
+R: api
+
+Q: How do you join strings with a separator?
+A: `String.join(", ", list)` or `Collectors.joining(", ")` in a stream.
+L: M
+V: Java 8
+R: api
+
+@ 2
+Q: What's new in a switch expression?
+A: It returns a value, uses `case X ->` with no fall-through, and `yield` returns from a block case.
+AC:
+```
+int days = switch (month) {
+  case FEB -> 28;
+  case APR, JUN, SEP, NOV -> 30;
+  default -> { log(month); yield 31; }
+};
+```
+L: M
+V: Java 14
+R: jep
+
+Q: `Stream.toList()` vs `collect(Collectors.toList())`?
+A: `toList()` returns an unmodifiable list. `Collectors.toList()` makes no guarantee and is mutable in practice.
+G: Code that later calls `add` on the result breaks after switching to `toList()`.
+L: M
+V: Java 16
+R: api
+
+Q: What does a guard do in a switch pattern?
+A: `when` adds a condition to a case.
+AC:
+```
+String label = switch (o) {
+  case Integer i when i > 100 -> "big";
+  case Integer i -> "small";
+  default -> "other";
+};
+```
+L: S
+V: Java 21
+R: jep
+
+Q: What is the unnamed variable `_`?
+A: A placeholder for a variable or pattern you don't use, e.g. `catch (Exception _)` or `case Point(var x, _)`.
+L: M
+V: Java 22
+R: jep
+
+Q: What are stream gatherers?
+A: Custom intermediate operations via `Stream.gather`, e.g. `Gatherers.windowFixed(3)` for batches.
+L: S
+V: Java 24
+R: jep
+
+Q: What are scoped values?
+A: An immutable per-thread value bound for a call's scope — a safer, cheaper replacement for ThreadLocal, made for virtual threads.
+L: X
+V: Java 25
+R: jep
+
+Q: What do flexible constructor bodies allow?
+A: Statements before `super(...)` or `this(...)`, e.g. validating arguments, as long as they don't use `this`.
+L: S
+V: Java 25
+R: jep
+
+Q: What do compact source files allow?
+A: A source file with just `void main() { ... }` — no class declaration, no `static`, no `String[] args`.
+L: M
+V: Java 25
+R: jep
+
+Q: What does `module-info.java` declare?
+A: The module name, which modules it `requires`, and which packages it `exports`.
+G: Only exported packages are visible to other modules; reflection needs `opens`.
+L: S
+V: Java 9
+R: jep
+
+Q: What is JShell?
+A: The Java REPL (`jshell`) for trying code without a class or build.
+L: M
+V: Java 9
+R: jep
+
+Q: What is generational ZGC?
+A: ZGC with young and old generations, for sub-millisecond pauses with better throughput. It's the only ZGC mode since Java 24.
+L: X
+V: Java 21
+R: jep
+
+Q: What does `Collectors.teeing` do?
+A: Sends each element to two collectors and merges their results, e.g. min and max in one pass.
+L: S
+V: Java 12
+R: api
+
+@ 3
+Q: What is a HashSet built on?
+A: A HashMap: elements are the keys, with a dummy value.
+L: M
+R: api
+
+Q: What does TreeSet use to detect duplicates?
+A: `compareTo` / the comparator, not `equals`. If compare returns 0, the element is treated as a duplicate.
+G: A comparator that isn't consistent with equals silently drops elements.
+L: S
+R: api
+
+Q: Does ConcurrentHashMap allow null keys or values?
+A: No. A null `get` result must mean "absent", which can't be told apart from a stored null under concurrency.
+L: S
+R: api
+
+Q: ConcurrentHashMap vs `Collections.synchronizedMap` vs Hashtable?
+A: ConcurrentHashMap: fine-grained locking, non-blocking reads. The other two lock the whole map on every call.
+L: S
+R: api
+
+Q: When is CopyOnWriteArrayList a good fit?
+A: Many reads, rare writes — e.g. a listener list. Every write copies the whole array.
+L: S
+R: api
+
+Q: Why use ArrayDeque instead of Stack?
+A: `Stack` extends synchronized `Vector`. `ArrayDeque` is faster and is the recommended stack and queue.
+L: M
+R: api
+
+Q: Return the k largest numbers.
+A: A min-heap of size k: keep the k largest seen so far.
+AC:
+```
+PriorityQueue<Integer> pq = new PriorityQueue<>();
+for (int n : nums) {
+  pq.offer(n);
+  if (pq.size() > k) pq.poll();
+}
+```
+Z: write
+L: S
+R: api
+
+Q: `Collections.unmodifiableList(list)` vs `List.copyOf(list)`?
+A: `unmodifiableList` is a read-only view; changes to the original show through. `copyOf` is an independent immutable copy.
+L: S
+R: api
+
+Q: What does this print?
+QC:
+```
+List<Integer> list = new ArrayList<>(List.of(10, 20, 30));
+list.remove(1);
+System.out.println(list);
+```
+A: `[10, 30]`. `remove(int)` removes by index; use `remove(Integer.valueOf(1))` to remove a value.
+Z: out :: [10, 30] || [20, 30] || [10, 20, 30] || [10, 20]
+L: M
+R: api
+
+Q: When do you use EnumMap or EnumSet?
+A: Whenever the keys are enum constants. They're array-backed, compact and fast.
+L: M
+R: api
+
+Q: What is a WeakHashMap for?
+A: Keys are weakly held, so an entry disappears once nothing else references the key — e.g. metadata caches.
+L: S
+R: api
+
+Q: Which algorithm does `Arrays.sort` use?
+A: Dual-pivot quicksort for primitives. TimSort for objects, which is stable.
+L: S
+R: api
+
+Q: What do `floorKey` and `ceilingKey` return on a TreeMap?
+A: The greatest key ≤ x, and the smallest key ≥ x (or null).
+L: S
+R: api
+
+Q: Why iterate `entrySet()` instead of `keySet()` + `get()`?
+A: `entrySet` gives key and value in one pass; `keySet` + `get` does a lookup per key.
+L: M
+R: api
+
+@ 4
+Q: What does `<T extends Comparable<T>>` mean?
+A: A bounded type parameter: T must be comparable to itself, so you can call `compareTo` on it.
+AC:
+```
+static <T extends Comparable<T>> T max(List<T> xs) {
+  T best = xs.get(0);
+  for (T x : xs) if (x.compareTo(best) > 0) best = x;
+  return best;
+}
+```
+L: S
+R: jls
+
+Q: Why avoid raw types?
+A: `List` without a type parameter turns off type checking; errors show up as ClassCastException at runtime.
+L: M
+R: ej3
+
+Q: `List<?>` vs `List<Object>`?
+A: `List<?>` accepts a list of anything but you can't add to it. `List<Object>` accepts only `List<Object>`.
+L: S
+R: jls
+
+Q: What is heap pollution?
+A: A variable of a parameterized type refers to an object of a different type — typically via generic varargs. `@SafeVarargs` marks methods proven safe.
+L: X
+R: jls
+
+Q: How do you get a type at runtime despite erasure?
+A: Pass a `Class<T>` token, e.g. `parse(json, User.class)`.
+L: S
+R: ej3
+
+Q: Can a static field use the class's type parameter?
+A: No. Static members belong to the class, which has one copy shared by all type arguments.
+L: S
+R: jls
+
+@ 5
+Q: How do you sum ints without boxing?
+A: Use a primitive stream: `mapToInt(...).sum()`.
+AC:
+```
+int total = orders.stream().mapToInt(Order::qty).sum();
+```
+L: M
+V: Java 8
+R: api
+
+Q: What does `reduce` do?
+A: Combines elements into one value with an identity and an associative function.
+AC:
+```
+int product = nums.stream().reduce(1, (a, b) -> a * b);
+```
+L: M
+V: Java 8
+R: api
+
+Q: `findFirst` vs `findAny`?
+A: `findFirst` respects encounter order. `findAny` may return any element and is faster in parallel.
+L: M
+V: Java 8
+R: api
+
+Q: Which stream operations short-circuit?
+A: `anyMatch`, `allMatch`, `noneMatch`, `findFirst`, `findAny`, `limit`. They can finish without reading everything.
+L: M
+V: Java 8
+R: api
+
+Q: Group orders by customer, keeping only the totals.
+A: `groupingBy` with a `mapping` or summing downstream.
+AC:
+```
+Map<String, Integer> totals = orders.stream()
+    .collect(Collectors.groupingBy(Order::customer,
+             Collectors.summingInt(Order::total)));
+```
+L: M
+V: Java 8
+R: api
+
+Q: How do you get a sorted map from `toMap`?
+A: Pass a map supplier as the fourth argument.
+AC:
+```
+Collectors.toMap(User::id, u -> u, (a, b) -> a, TreeMap::new)
+```
+L: S
+V: Java 8
+R: api
+
+Q: What is `peek` for?
+A: Debugging: look at elements as they pass. Don't rely on it for logic; it may not run at all.
+L: M
+V: Java 8
+R: api
+
+Q: How do you make an infinite stream safe?
+A: Bound it with `limit` or `takeWhile`.
+AC:
+```
+Stream.iterate(1, n -> n * 2).limit(10).toList();
+```
+L: M
+V: Java 9
+R: api
+
+Q: Why avoid side effects inside stream operations?
+A: Order and timing aren't guaranteed, especially in parallel. Collect into a result instead of mutating outside state.
+QC:
+```
+List<String> out = new ArrayList<>();
+names.parallelStream().map(String::trim).forEach(out::add);
+```
+Z: bug :: ArrayList isn't thread-safe, so parallel adds lose items or crash || trim can't be a method reference || parallelStream needs a terminal collect || Nothing, it's fine
+L: S
+V: Java 8
+R: api
+
+Q: What does `distinct()` use to compare?
+A: `equals` and `hashCode`. It's stateful and keeps every seen element.
+L: M
+V: Java 8
+R: api
+
+Q: What does `Collectors.collectingAndThen` do?
+A: Applies a finishing function to a collector's result, e.g. wrap in an unmodifiable list.
+L: S
+V: Java 8
+R: api
+
+@ 6
+Q: Error vs Exception?
+A: `Error` is a serious JVM problem you usually can't recover from (OutOfMemoryError). `Exception` is for conditions an app can handle.
+L: M
+R: jls
+
+Q: Why keep the cause when wrapping an exception?
+A: `new ServiceException("Payment failed", e)` keeps the original stack trace for debugging.
+G: Throwing a new exception without the cause loses where it really failed.
+L: M
+R: ej3
+
+Q: What's wrong with logging and rethrowing?
+A: The same error is logged at every layer. Log once, where it's handled.
+L: S
+R: ej3
+
+Q: How should you handle `InterruptedException`?
+A: Restore the flag with `Thread.currentThread().interrupt()` and stop, or rethrow. Never swallow it.
+L: S
+R: jcip
+
+Q: When doesn't `finally` run?
+A: When the JVM stops first: `System.exit`, a crash, or the thread being killed.
+L: M
+R: jls
+
+Q: What is multi-catch?
+A: One catch for several unrelated types: `catch (IOException | SQLException e)`.
+L: M
+V: Java 7
+R: jls
+
+Q: Why not use exceptions for control flow?
+A: Creating an exception captures a stack trace, which is slow, and it hides the normal path.
+L: M
+R: ej3
+
+Q: How do you fail fast on a null argument?
+A: `Objects.requireNonNull(arg, "arg")` at the start of the method or constructor.
+L: M
+R: api
+
+Q: How do you deal with a checked exception inside a lambda?
+A: Catch it inside and wrap it in an unchecked exception, or extract a method that does.
+L: S
+V: Java 8
+R: ej3

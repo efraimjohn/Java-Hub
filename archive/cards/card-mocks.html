@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teaching Card Mocks</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#faf8f4;--card:#fff;--ink:#2b2620;--muted:#6b6259;--border:#e7dfd3;--track:#efe9df;--code-bg:#f5f1ea;--right:#2f7a4f;--wrong:#b8432f;--warn:#c98a1b;
+  --sans:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+body{font-family:"Nunito",system-ui,sans-serif;background:#e9e6df;color:#24272d;padding:24px 16px 60px}
+.page-h{max-width:1180px;margin:0 auto 22px}.page-h h1{font-size:26px;font-weight:800}.page-h p{color:#6f6a61;margin-top:4px;font-weight:600;max-width:780px;line-height:1.45}
+.row{max-width:1180px;margin:0 auto 38px;display:grid;grid-template-columns:250px 1fr;gap:22px;align-items:start}
+@media(max-width:760px){.row{grid-template-columns:1fr}}
+.meta h2{font-size:19px;font-weight:800;display:flex;gap:8px;align-items:center}
+.no{font:700 12px var(--mono);background:#24272d;color:#fff;border-radius:6px;padding:2px 7px}
+.meta p{font-size:13.5px;color:#4d4a45;font-weight:600;line-height:1.5;margin-top:6px}
+.meta ul{font-size:13px;line-height:1.5;padding-left:18px;margin-top:8px;font-weight:600;color:#4d4a45}
+.phones{display:flex;gap:18px;flex-wrap:wrap}
+.ph{width:320px;height:660px;border-radius:30px;border:8px solid #1c1c1e;overflow:hidden;position:relative;box-shadow:0 10px 30px rgba(0,0,0,.18);flex:none;background:var(--bg)}
+.scr{position:absolute;inset:0;overflow:auto;font-family:var(--sans);color:var(--ink);font-weight:600;font-size:14px;--accent:var(--c);
+  --accent-2:color-mix(in srgb,var(--c) 78%,#000);--line:color-mix(in srgb,var(--c) 22%,#fff);--box:color-mix(in srgb,var(--c) 7%,#fff);--soft:color-mix(in srgb,var(--c) 35%,#fff)}
+.scr::-webkit-scrollbar{display:none}
+.tb{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:26px 10px 9px;background:var(--accent);color:#fff;border-bottom:3px solid var(--accent-2)}
+.tb h3{flex:1;text-align:center;font-size:15px;font-weight:800}
+.tb svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.sp{width:19px}
+.body{padding:12px 14px 22px}
+.counter{font:700 11px var(--mono);color:var(--muted);margin:0 2px 8px}
+.cd{background:var(--card);border:2.5px solid var(--accent);border-radius:16px;padding:14px;box-shadow:0 2px 8px rgba(44,36,27,.05)}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}
+.chip{font:700 10px var(--mono);padding:2px 7px;border-radius:6px;background:var(--box);color:var(--accent);border:1px solid var(--line)}
+.chip.lv{background:var(--card);color:var(--muted);border-color:var(--border)}
+.chip.nw{background:var(--warn);color:#fff;border-color:var(--warn)}
+.ttl{font-size:18px;font-weight:800;line-height:1.25}
+.key{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--box);border-left:4px solid var(--accent);font-size:14px;line-height:1.45;font-weight:700}
+.p{font-size:13.5px;line-height:1.5;margin-top:10px;font-weight:600}
+.h{font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:var(--accent);margin:14px 0 5px}
+.h.gt{color:var(--wrong)}.h.mu{color:var(--muted)}
+ul.pts{padding-left:17px;font-size:13.5px;line-height:1.5;display:flex;flex-direction:column;gap:3px}
+code{font:500 .86em var(--mono);background:var(--code-bg);border:1px solid var(--border);border-radius:4px;padding:0 3px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:9px 10px;font:500 11px/1.55 var(--mono);white-space:pre;overflow-x:auto;margin-top:6px}
+pre .k{color:var(--accent);font-weight:700}pre .c{color:var(--muted)}pre .s{color:var(--accent-2)}pre .a{color:var(--muted);font-weight:700}
+.gtbox{margin-top:12px;padding:10px 12px;border-radius:10px;border:1.5px solid color-mix(in srgb,var(--wrong) 45%,#fff);background:color-mix(in srgb,var(--wrong) 6%,#fff);font-size:13px;line-height:1.45}
+.gtbox b{color:var(--wrong)}
+.say{margin-top:12px;padding:10px 12px;border-radius:10px;border:1.5px dashed var(--line);font-size:13px;line-height:1.45;font-style:italic}
+.say b{font-style:normal;color:var(--accent);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;display:block;margin-bottom:2px}
+.lg{margin-top:12px;border-left:3px solid var(--border);padding-left:9px;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.lg b{color:var(--ink)}
+.rel{display:flex;flex-wrap:wrap;gap:5px;margin-top:12px}
+.rel span{font-size:11px;font-weight:800;padding:4px 9px;border-radius:999px;border:1.5px solid var(--line);color:var(--accent)}
+.foot{display:flex;align-items:center;justify-content:space-between;margin-top:14px}
+.tag{display:flex;align-items:center;gap:5px;padding:7px 11px;border-radius:999px;border:1.5px solid var(--warn);font-size:12px;font-weight:800;color:var(--warn)}
+.tag svg{width:15px;height:15px}
+.nav{display:flex;gap:9px;margin-top:12px}.nav span{flex:1;text-align:center;padding:11px;border-radius:12px;border:2px solid var(--line);background:var(--card);font-weight:800}
+/* option B: wrong vs right */
+.vs{display:grid;gap:8px;margin-top:10px}
+.vs .lab{font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;display:flex;align-items:center;gap:5px}
+.vs .bad .lab{color:var(--wrong)}.vs .good .lab{color:var(--right)}
+.vs .bad pre{border-color:color-mix(in srgb,var(--wrong) 40%,#fff);background:color-mix(in srgb,var(--wrong) 5%,#fff)}
+.vs .good pre{border-color:color-mix(in srgb,var(--right) 40%,#fff);background:color-mix(in srgb,var(--right) 5%,#fff)}
+/* option C: sheet rows */
+.sheet{margin-top:10px;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.sheet div{display:grid;grid-template-columns:64px 1fr;gap:8px;padding:8px 10px;font-size:13px;line-height:1.45;border-top:1px solid var(--border)}
+.sheet div:first-child{border-top:0}
+.sheet dt{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);padding-top:2px}
+.sheet div.w dt{color:var(--wrong)}
+/* review */
+.cue{margin-top:12px;font-size:13px;color:var(--muted);line-height:1.5}
+.cue ul{padding-left:17px;margin-top:4px}
+.reveal{display:block;margin-top:14px;padding:12px;border:2px dashed var(--line);border-radius:12px;font-weight:800;color:var(--accent);text-align:center}
+.grade{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:12px}
+.grade span{display:flex;flex-direction:column;align-items:center;padding:10px 4px;border-radius:12px;font-weight:800;border:2px solid;font-size:13px}
+.grade small{font:500 10px var(--mono);opacity:.8}
+.g1{border-color:var(--wrong);color:var(--wrong);background:#fff}.g2{background:var(--accent);border-color:var(--accent);color:#fff}.g3{border-color:var(--accent);color:var(--accent);background:#fff}
+/* home */
+.lbl{font-size:14px;font-weight:800;margin:12px 2px 7px}.lbl:first-child{margin-top:0}
+.dbox{background:var(--card);border:2.5px solid var(--accent);border-radius:14px;padding:11px 13px;display:flex;align-items:center;gap:9px;margin-bottom:9px}
+.dg{flex:1}.dt{display:block;font-size:14.5px;font-weight:800}.ds{display:block;font-size:11.5px;color:var(--muted);margin-top:1px}
+.dn{font:700 11px var(--mono);color:var(--accent)}.chev{color:var(--muted);font-size:17px}
+.pill{padding:3px 8px;border-radius:7px;font-size:11px;font-weight:800;background:var(--accent);color:#fff}
+.dots{display:flex;flex-wrap:wrap;gap:3px;margin-top:6px}.dots i{width:9px;height:9px;border:1.5px solid var(--accent);border-radius:2px}.dots i.on{background:var(--accent)}
+.bar{display:block;height:5px;border-radius:9px;background:var(--track);margin-top:7px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--soft),var(--accent))}
+.ring{display:flex;align-items:center;gap:9px}.ring svg{width:36px;height:36px;transform:rotate(-90deg)}.ring circle{fill:none;stroke-width:4.5}
+.gone{margin:4px 0 9px;padding:10px 12px;border:2px dashed var(--border);border-radius:14px;color:var(--muted);font-size:12px;text-align:center;text-decoration:line-through}
+.fl{text-align:center;font-size:11.5px;margin-top:10px}.fl a{color:var(--muted);text-decoration:underline}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Teaching cards · mocks</h1>
+  <p>Each card teaches one concept: a title, the key idea, how it works, an example and the trap. Daily Review tests recall from the title alone. Quiz and "Quiz this card" are removed. Pick one card style (A, B or C) — or a mix: the style could follow the card's kind.</p>
+</div>
+<div id="out"></div>
+
+<script>
+const BACK = '<svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>';
+const STAR = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>';
+const frame = (c, title, body) => `<div class="ph"><div class="scr" style="--c:${c}"><div class="tb">${BACK}<h3>${title}</h3><span class="sp"></span></div><div class="body">${body}</div></div></div>`;
+const foot = `<div class="foot"><span class="tag">${STAR}Learning</span></div>`;
+const nav = `<div class="nav"><span>‹ Prev</span><span>Next ›</span></div>`;
+
+/* ── A · Lesson card ── */
+const A = frame("#a84a26", "Collections", `
+  <div class="counter">4 / 29</div>
+  <div class="cd">
+    <div class="chips"><span class="chip">Collections</span><span class="chip lv">Mid</span></div>
+    <div class="ttl">equals & hashCode contract</div>
+    <div class="key">Equal objects must have equal hash codes. Equal hash codes don't mean equal objects.</div>
+    <div class="h">How it works</div>
+    <ul class="pts">
+      <li><code>HashMap</code> picks a bucket by <code>hashCode</code>.</li>
+      <li>Inside the bucket it compares keys with <code>equals</code>.</li>
+    </ul>
+    <div class="h">Example</div>
+<pre><span class="k">record</span> Money(BigDecimal amount, String ccy) {}
+<span class="c">// records generate both, consistently</span></pre>
+    <div class="gtbox"><b>Trap ·</b> Override <code>equals</code> without <code>hashCode</code> and HashMap / HashSet can't find your objects.</div>
+    <div class="say"><b>Say it</b>Equal objects must share a hash code, because hash collections look up by hash first.</div>
+    <div class="rel"><span>HashMap lookup</span><span>Mutable keys</span><span>Records</span></div>
+    ${foot}
+  </div>${nav}`);
+
+/* ── B · Wrong vs right ── */
+const B = frame("#2f7a3e", "AOP & proxies", `
+  <div class="counter">2 / 11</div>
+  <div class="cd">
+    <div class="chips"><span class="chip">AOP & proxies</span><span class="chip lv">Senior</span></div>
+    <div class="ttl">Self-invocation skips the proxy</div>
+    <div class="key">Calling a <code>@Transactional</code> method on <code>this</code> bypasses Spring's proxy, so no transaction starts.</div>
+    <div class="vs">
+      <div class="bad"><div class="lab">✕ No transaction</div>
+<pre><span class="k">public void</span> placeAll(List&lt;Order&gt; os) {
+  os.forEach(<span class="k">this</span>::place);
+}
+<span class="a">@Transactional</span>
+<span class="k">public void</span> place(Order o) { ... }</pre></div>
+      <div class="good"><div class="lab">✓ Through the proxy</div>
+<pre><span class="c">// place() lives in OrderWriter</span>
+os.forEach(writer::place);</pre></div>
+    </div>
+    <div class="p">Same trap for <code>@Async</code>, <code>@Cacheable</code> and <code>@PreAuthorize</code>.</div>
+    <div class="say"><b>Say it</b>Spring's annotations work through a proxy, so a call from inside the same class never reaches it.</div>
+    ${foot}
+  </div>${nav}`);
+
+/* ── C · Cheat-sheet rows ── */
+const C = frame("#1d7474", "Joins & NULLs", `
+  <div class="counter">3 / 15</div>
+  <div class="cd">
+    <div class="chips"><span class="chip">Joins & NULLs</span><span class="chip lv">Senior</span></div>
+    <div class="ttl">NOT IN with a NULL returns nothing</div>
+    <div class="sheet">
+      <div><dt>Rule</dt><span><code>x NOT IN (…, NULL)</code> is never true.</span></div>
+      <div><dt>Why</dt><span><code>x &lt;&gt; NULL</code> is unknown, and unknown fails WHERE.</span></div>
+      <div><dt>Use</dt><span><code>NOT EXISTS</code> — it ignores NULLs.</span></div>
+      <div class="w"><dt>Trap</dt><span>Works in testing, breaks the day a NULL appears in prod.</span></div>
+    </div>
+<pre><span class="k">SELECT</span> * <span class="k">FROM</span> users u
+<span class="k">WHERE NOT EXISTS</span> (
+  <span class="k">SELECT</span> 1 <span class="k">FROM</span> blocked b
+  <span class="k">WHERE</span> b.user_id = u.id);</pre>
+    <div class="lg"><b>Oracle · SQL Server · MySQL · Postgres</b> — same behaviour in all four.</div>
+    ${foot}
+  </div>${nav}`);
+
+/* ── Review: front ── */
+const R1 = frame("#a84a26", "Daily Review", `
+  <div class="counter">12 left</div>
+  <div class="cd">
+    <div class="chips"><span class="chip">Collections</span><span class="chip lv">Mid</span></div>
+    <div class="ttl">equals & hashCode contract</div>
+    <div class="cue">Recall before you look:<ul><li>What's the rule?</li><li>Why does HashMap need it?</li><li>What breaks if you get it wrong?</li></ul></div>
+    <span class="reveal">Show card</span>
+  </div>`);
+
+/* ── Review: back ── */
+const R2 = frame("#a84a26", "Daily Review", `
+  <div class="counter">12 left</div>
+  <div class="cd">
+    <div class="chips"><span class="chip">Collections</span><span class="chip lv">Mid</span></div>
+    <div class="ttl">equals & hashCode contract</div>
+    <div class="key">Equal objects must have equal hash codes. Equal hash codes don't mean equal objects.</div>
+    <div class="h">How it works</div>
+    <ul class="pts"><li><code>HashMap</code> picks a bucket by <code>hashCode</code>.</li><li>Inside the bucket it compares keys with <code>equals</code>.</li></ul>
+    <div class="gtbox"><b>Trap ·</b> Override <code>equals</code> without <code>hashCode</code> and HashMap can't find your objects.</div>
+  </div>
+  <div class="grade"><span class="g1">Again<small>1 day</small></span><span class="g2">Good<small>3 days</small></span><span class="g3">Easy<small>7 days</small></span></div>`);
+
+/* ── Deck home without Quiz ── */
+const H = `<div class="ph"><div class="scr" style="--c:#a84a26"><div class="tb">${BACK}<h3>Java</h3><span class="sp"></span></div><div class="body">
+  <div class="lbl">Today</div>
+  <div class="dbox"><div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="14" stroke="#efe9df"/><circle cx="18" cy="18" r="14" stroke="#a84a26" stroke-dasharray="88" stroke-dashoffset="35" stroke-linecap="round"/></svg><div><b style="font:700 15px var(--mono)">6/10</b><div class="ds">Studied</div></div></div></div>
+  <div class="lbl">Review</div>
+  <div class="dbox"><span class="dg"><span class="dt">Daily Review</span><span class="ds">12 left today</span></span><span class="pill">12 due</span><span class="chev">›</span></div>
+  <div class="lbl">Study</div>
+  <div class="dbox"><span class="dg"><span class="dt">Study by topic</span><span class="ds">14 topics · 2 complete</span><span class="dots">${Array.from({length:14},(_, i)=>`<i class="${i<2?"on":""}"></i>`).join("")}</span></span><span class="dn">2/14</span><span class="chev">›</span></div>
+  <div class="dbox"><span class="dg"><span class="dt">All Cards</span><span class="ds">New 210 · Learning 34 · Known 28</span><span class="bar"><i style="width:10%"></i></span></span><span class="dn">10%</span><span class="chev">›</span></div>
+  <div class="gone">Quiz — removed</div>
+  <div class="fl"><a>References</a></div>
+</div></div></div>`;
+
+const ROWS = [
+  { n:"A", t:"Lesson card", p:"Reads like a textbook margin note. Default for concept cards.",
+    pts:["Title = the concept, not a question","Key idea in a tinted box","How it works: 1–3 short bullets","Example code, Trap box, Say it","Related concepts as chips"], ph:[A] },
+  { n:"B", t:"Wrong vs right", p:"For traps and bugs: the broken code and the fix side by side.",
+    pts:["Title names the trap","Red block = broken, green = fixed","One line on where else it bites"], ph:[B] },
+  { n:"C", t:"Cheat-sheet rows", p:"Compact label rows. Good for rules, comparisons and dialect notes.",
+    pts:["Rule · Why · Use · Trap rows","One example query","Version / dialect line at the bottom"], ph:[C] },
+  { n:"R", t:"Daily Review", p:"Review shows only the title plus recall cues. Tap to see the card, then grade yourself.",
+    pts:["Front: title + 2–3 recall cues","Back: key idea, how, trap (no extras)","Again / Good / Easy, same ladder as now"], ph:[R1, R2] },
+  { n:"H", t:"Deck home", p:"Quiz row removed. The ? button on cards (Quiz this card) is gone too.",
+    pts:["Today · Review · Study · References","Known now comes only from Daily Review or the star"], ph:[H] }
+];
+document.getElementById("out").innerHTML = ROWS.map(r => `
+  <section class="row"><div class="meta"><h2><span class="no">${r.n}</span>${r.t}</h2><p>${r.p}</p><ul>${r.pts.map(x=>`<li>${x}</li>`).join("")}</ul></div>
+  <div class="phones">${r.ph.join("")}</div></section>`).join("");
+</script>
+</body>
+</html>
