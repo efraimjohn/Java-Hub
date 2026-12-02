@@ -1,0 +1,898 @@
+// Supplements fundamentals, part 2 (2026-11-19): HTML, CSS, TypeScript (and the JavaScript under it), Angular, Node.js.
+// New points use O: weights so they show before the workflow points without changing any id. Never put a pipe character in a T row.
+// JavaScript and TypeScript outputs were run with node 22 and tsc; HTML and CSS outputs in Chromium. Angular code was not run.
+
+@ 6
+## HTML: the structure of a page
+O: 1.1
+TAG: core
+L: M
+K: Every HTML page has the same skeleton: a doctype, an `html` element with a `head` (information about the page) and a `body` (what is shown).
+EX:
+```
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orders · Shop admin</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <h1>Orders</h1>
+  <p>Hello <strong>Ana</strong>.</p>
+</body>
+</html>
+```
+T: Part | Why it matters
+T: `<!DOCTYPE html>` | Standards mode; without it browsers use old "quirks" rules
+T: `lang="en"` | Screen readers and translation pick the right language
+T: `<meta charset="UTF-8">` | Characters like ñ and ₱ display correctly
+T: `<meta name="viewport" …>` | Phones use the real screen width instead of zooming out
+T: `<title>` | Tab title, bookmarks, search results
+H: Elements and attributes: `<a href="/orders">Orders</a>` is an element with a start tag, an attribute, content and an end tag. Some elements are empty: `<img>`, `<br>`, `<input>`.
+H: Nesting: Close tags in reverse order: `<p><strong>…</strong></p>`.
+W: Without the viewport meta tag, a responsive page looks tiny on a phone: the browser pretends the screen is about 980px wide.
+CK: What does the viewport meta tag do? || Tells mobile browsers to use the device width, so responsive CSS works instead of a zoomed-out desktop page.
+X: doctype, `html lang`, head (`meta charset`, `viewport`, `title`, CSS, `script defer`), body. Elements nest; some are empty (`img`, `input`).
+R: mdn
+
+## HTML: semantic elements and accessibility
+O: 1.2
+TAG: often
+L: M
+K: Choose elements for what the content **is**, not for how it looks. Semantic HTML gives keyboard support, screen reader support and better search results for free.
+T: Use | Instead of
+T: `<header>`, `<nav>`, `<main>`, `<footer>` | `<div class="header">` and friends
+T: `<button>` for actions | A clickable `<div>` (no keyboard, no focus)
+T: `<a href>` for going somewhere | A button that changes `location`
+T: `<h1>`…`<h6>` in order | Big bold text
+T: `<ul>`/`<ol>` for lists, `<table>` for tabular data | Tables for layout
+T: `<label for="email">` with each input | Placeholder text as the only label
+EX:
+```
+<main>
+  <h1>Checkout</h1>
+  <label for="email">Email</label>
+  <input id="email" type="email" required autocomplete="email">
+  <img src="card.png" alt="Visa card ending 4242">
+  <button type="submit">Pay ₱1,499</button>
+</main>
+```
+H: `alt` text: describe the image's meaning; use `alt=""` for decoration so screen readers skip it.
+H: Keyboard: Everything must work with Tab and Enter. Native elements do; custom widgets need extra work (ARIA).
+W: A `<div onclick>` cannot be reached with the keyboard and is not announced as a button. Use `<button>`.
+CK: Why use `<button>` instead of a `<div>` with a click handler? || A button is focusable, works with Enter and Space, and is announced as a button by screen readers.
+X: Semantic tags (`header nav main footer`, `button`, `a href`, headings in order, lists, `label for`). `alt` on images. Everything works by keyboard.
+R: mdn
+
+## HTML: links, images and paths
+O: 1.3
+TAG: core
+L: M
+K: `href` and `src` take URLs. A URL can be absolute, relative to the site root, or relative to the current page, and the choice decides whether it still works after you move the page.
+T: Written as | Resolves from `https://shop.ph/admin/orders/list.html` to
+T: `https://cdn.shop.ph/a.png` | Exactly that (absolute)
+T: `/img/a.png` | `https://shop.ph/img/a.png` (from the site root)
+T: `img/a.png` | `https://shop.ph/admin/orders/img/a.png` (from the current folder)
+T: `../img/a.png` | `https://shop.ph/admin/img/a.png` (one folder up)
+T: `#totals` | The element with `id="totals"` on this page
+EX:
+```
+<a href="/orders/42">Order 42</a>
+<a href="https://docs.spring.io" target="_blank" rel="noopener">Spring docs</a>
+<a href="mailto:support@shop.ph">Email support</a>
+<img src="/img/logo.svg" alt="Shop" width="120" height="40">
+```
+H: `target="_blank"` opens a new tab; add `rel="noopener"` so the new page cannot control yours.
+H: Image size: Set `width` and `height` so the page does not jump while images load.
+H: Angular: Set `<base href="/">` in `index.html`; with a sub-path deploy it must match (`ng build --base-href /shop/`).
+CK: On `/admin/orders/list.html`, where does `../img/a.png` point? || `/admin/img/a.png`: one folder up from `/admin/orders/`.
+X: Absolute URL, root-relative `/x`, page-relative `x` and `../x`, fragment `#id`. `target="_blank" rel="noopener"`. Size images. Angular `base href`.
+R: mdn
+
+## HTML: how the browser loads a page
+O: 3.5
+TAG: often
+L: M
+K: The browser parses HTML from top to bottom into the **DOM** (a tree of objects), applies CSS, runs scripts, and paints. A plain `<script>` stops parsing until it has downloaded and run.
+T: Tag | Downloads | Runs
+T: `<script src>` | Immediately, blocking parsing | As soon as it arrives
+T: `<script src defer>` | In parallel | After the HTML is parsed, in order
+T: `<script src async>` | In parallel | As soon as it arrives, any order
+T: `<script type="module">` | In parallel | Like `defer`
+H: DOM: JavaScript reads and changes the page through it (`document.querySelector("#total").textContent = "₱1,499"`).
+H: CSS blocks rendering: The page is not painted until its stylesheets have loaded.
+H: DevTools (F12): Elements shows the live DOM, Network shows every request with status and timing, Console shows script errors.
+PC:
+```
+<p id="a">one</p>
+<script>document.getElementById("a").textContent += " two";</script>
+<p id="b">three</p>
+<script>document.body.dataset.n = document.querySelectorAll("p").length;</script>
+<!-- what is document.body.dataset.n after loading? -->
+```
+PO: 2 || 1 || 0 || 3
+PF: Scripts run when the parser reaches them. By the second script both paragraphs exist, so the count is 2. (The first script could not have found `#b`.)
+W: A script in the `head` without `defer` that looks up elements finds nothing: the body has not been parsed yet.
+CK: What does `defer` change about a script? || It downloads in parallel and runs after the whole HTML is parsed, in order, so it does not block the page and can see every element.
+X: HTML → DOM, CSS → paint. Plain script blocks parsing; `defer` runs after parse in order; `async` runs when ready. DevTools: Elements, Network, Console.
+R: mdn
+
+QZ: pick : often : A clickable `<div>` opens a dialog. Keyboard users cannot reach it. What is the fix?
+QO: Use a `<button>` element || Add `cursor: pointer` || Add a `title` attribute || Wrap it in a `<span>`
+QF: `<button>` is focusable and works with Enter and Space out of the box.
+QP: 5
+QZ: pick : often : A responsive page looks tiny on phones. What is missing?
+QO: `<meta name="viewport" content="width=device-width, initial-scale=1">` || `<meta charset="UTF-8">` || `<!DOCTYPE html>` || `lang="en"`
+QF: Without it mobile browsers lay the page out at about 980px and zoom out.
+QP: 4
+QZ: pick : follow : A script in `<head>` throws "Cannot read properties of null" when it calls `getElementById`. What fixes it?
+QO: Add `defer` to the script tag || Add `async` to the stylesheet || Move the CSS below the script || Use `getElementsByClassName`
+QF: The element did not exist yet. `defer` runs the script after the HTML is parsed.
+QP: 7
+QZ: pick : code : On page `/admin/orders/list.html`, what does `href="/img/a.png"` resolve to?
+QO: `/img/a.png` from the site root || `/admin/orders/img/a.png` || `/admin/img/a.png` || It depends on the browser
+QF: A leading `/` starts at the root of the site.
+QP: 6
+
+@ 7
+## CSS: selectors
+O: 1.1
+TAG: often
+L: M
+K: A selector picks the elements a rule applies to. A handful of selector types cover almost everything.
+T: Selector | Selects
+T: `p` | Every `<p>` (type selector)
+T: `.price` | Elements with `class="price"` (an element can have many classes)
+T: `#total` | The element with `id="total"` (ids are unique)
+T: `[type="email"]` | Elements with that attribute value
+T: `.card p` | `<p>` anywhere inside `.card` (descendant)
+T: `.card > p` | `<p>` that is a direct child of `.card`
+T: `h2 + p` | The `<p>` right after an `<h2>`
+T: `a:hover`, `input:focus`, `li:first-child` | Pseudo-classes: a state or a position
+T: `p::first-line`, `.req::after` | Pseudo-elements: part of an element, or generated content
+T: `h1, h2` | Either one (a group)
+EX:
+```
+.order-list > li:nth-child(odd) {
+    background: #f6f3ec;
+}
+button:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+input:invalid:not(:placeholder-shown) {
+    border-color: #b3261e;
+}
+.required::after {
+    content: " *";
+    color: #b3261e;
+}
+```
+H: Prefer classes: They are reusable and keep specificity low. Keep `#id` selectors for JavaScript and anchors.
+CK: What is the difference between `.card p` and `.card > p`? || `.card p` matches any `p` inside `.card` at any depth; `.card > p` only direct children.
+X: type `p`, class `.x`, id `#x`, attribute `[a=b]`, descendant `A B`, child `A > B`, `:hover :focus :first-child`, `::after`. Prefer classes.
+R: mdn
+
+## CSS: the cascade, specificity and inheritance
+O: 1.2
+TAG: often
+L: M
+K: When several rules set the same property, the browser picks one: `!important` first, then the most **specific** selector, then the **last** rule in the source. Some properties (font, colour) are **inherited** by children.
+T: Selector | Specificity (ids, classes, types)
+T: `p` | 0,0,1
+T: `.price` | 0,1,0
+T: `p.price` | 0,1,1
+T: `.cart .price` | 0,2,0
+T: `#total` | 1,0,0
+T: `style="…"` attribute | Beats every selector
+PC:
+```
+<style>
+  p.price {
+    color: green;
+  }
+  .price {
+    color: red;
+  }
+  .cart .price {
+    color: blue;
+  }
+</style>
+<div class="cart"><p class="price">₱99</p></div>
+<!-- which colour is the price? -->
+```
+PO: blue || red || green || black
+PF: `.cart .price` has two classes (0,2,0), more than `p.price` (0,1,1) and `.price` (0,1,0). Specificity wins before source order.
+H: Inherited: `color`, `font-*`, `line-height`, `text-align`. Not inherited: `margin`, `padding`, `border`, `background`, `width`.
+H: Debug: DevTools › Elements › Styles shows every matching rule, with overridden ones crossed out.
+W: `!important` ends the argument by force and starts a war. Raise specificity a little or reorder instead.
+CK: Two rules have the same specificity and set different colours. Which wins? || The one that comes later in the CSS.
+X: Order: `!important` → specificity (ids, classes, types) → later rule wins. Inline style beats selectors. Text properties inherit; box properties do not.
+R: mdn
+
+## CSS: display and normal flow
+O: 1.3
+TAG: core
+L: M
+K: Without any layout CSS, elements follow **normal flow**: block elements stack top to bottom and take the full width; inline elements sit in a line of text. The `display` property changes this.
+T: `display` | Behaviour | Default for
+T: `block` | New line, full width, width and height apply | `div`, `p`, `h1`, `ul`, `section`
+T: `inline` | Flows in text; width and height are ignored | `span`, `a`, `strong`, `em`
+T: `inline-block` | Flows in text but accepts width, height, padding | `button`, `input`, `img` (behave similarly)
+T: `none` | Removed from layout entirely | `head`, `[hidden]`
+T: `flex`, `grid` | Lays out its children (see flexbox and grid) | none
+PC:
+```
+<span style="width:200px;display:inline">A</span>
+<!-- what is the rendered width of the span: 200px or the width of "A"? -->
+```
+PO: The width of "A" || 200px || 0 || The full line width
+PF: `width` does not apply to inline boxes. Use `inline-block` or `block` to size it.
+H: `display: none` vs `visibility: hidden`: none removes the space; hidden keeps the space but shows nothing.
+CK: Why does `width: 200px` on a `<span>` do nothing? || A span is inline by default, and inline boxes ignore width and height.
+X: Normal flow: block stacks full-width; inline flows in text and ignores width/height; inline-block = inline + size. `none` removes; `visibility:hidden` keeps space.
+R: mdn
+
+## CSS: custom properties and dark mode
+O: 4.5
+TAG: core
+L: M
+K: **Custom properties** (CSS variables) hold values you reuse: `--brand: #2f7a3e` then `color: var(--brand)`. Change the variable in one place, such as a dark-mode media query, and every rule that uses it follows.
+EX:
+```
+:root {
+  --bg: #ffffff;
+  --text: #1f2328;
+  --brand: #2f7a3e;
+  --gap: 16px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16181d;
+    --text: #e6e6e6;
+  }
+}
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+.card {
+  padding: var(--gap);
+  border: 1px solid var(--brand);
+}
+.card.compact {   /* variables inherit and can be overridden per element */
+  --gap: 8px;
+}
+.badge {   /* fallback when --accent is not set */
+  color: var(--accent, var(--brand));
+}
+```
+H: Colours: Hex `#2f7a3e`, `rgb(47 122 62 / 50%)`, `hsl(…)`. Contrast between text and background must stay readable (WCAG asks 4.5:1 for body text).
+H: Fonts: `font-family: "Inter", system-ui, sans-serif;` lists fallbacks; `rem` sizes follow the user's browser setting.
+H: From JavaScript: `element.style.setProperty("--brand", "#a84a26")`, as this hub does for each deck's colour.
+CK: How does a dark theme work with custom properties? || The rules use `var(--bg)` etc.; a `prefers-color-scheme: dark` query (or a class) redefines the variables, and every rule updates.
+X: `--name: value` on `:root`, use with `var(--name, fallback)`. Override per element or in `@media (prefers-color-scheme: dark)`. Readable contrast. `rem` fonts.
+R: mdn
+
+QZ: pick : often : `<div class="cart"><p class="price">` with rules `p.price {color: green}`, `.price {color: red}`, `.cart .price {color: blue}`. Which colour wins?
+QO: blue || green || red || The last rule in the file, whatever it is
+QF: `.cart .price` has two classes and the highest specificity.
+QP: 6
+QZ: pick : often : Which selector matches only direct children `<li>` of `.menu`?
+QO: `.menu > li` || `.menu li` || `.menu + li` || `.menu ~ li`
+QF: `>` is the child combinator; a space matches at any depth.
+QP: 5
+QZ: pick : follow : `width: 120px` has no effect on an `<a>` tag. Why?
+QO: `<a>` is inline by default, and inline boxes ignore width || Links cannot be styled || The width needs `!important` || `px` is not allowed on links
+QF: Set `display: inline-block` (or `block`, or make the parent a flex container).
+QP: 7
+QZ: pick : follow : A dark theme must change 40 rules. What keeps it to a few lines?
+QO: Custom properties redefined inside a dark-mode media query || Duplicating every rule with `!important` || Inline styles set by JavaScript || A second HTML page
+QF: The rules use `var(--…)`; only the variables change.
+QP: 8
+
+@ 8
+## JavaScript basics: values, let/const and equality
+O: 1.1
+TAG: often
+L: M
+K: TypeScript is JavaScript plus types, so the JavaScript rules still apply at run time. Three of them trip up Java developers first: `let`/`const`, `===`, and truthy/falsy values.
+T: Java habit | JavaScript and TypeScript
+T: `int`, `double`, `long` | One `number` type (64-bit float); `bigint` for huge integers
+T: `null` | `null` and `undefined` (missing, never set)
+T: `final var x = …` | `const x = …` (the binding is fixed; an object's contents can still change)
+T: A local variable | `let` (block-scoped). Avoid `var` (function-scoped, hoisted)
+T: `a.equals(b)` / `==` | `===` (no type conversion). Avoid `==`
+T: `if (list.isEmpty())` | Falsy values: `false 0 "" null undefined NaN`
+PC:
+```
+console.log(0 == "", 0 === "", [] ? "yes" : "no", "" ? "yes" : "no", typeof null)
+```
+PO: true false yes no object || false false yes no null || true false no no object || true true yes no object
+PF: `==` converts `""` to the number 0, so `0 == ""` is true; `===` does not convert. An empty array is an object and therefore truthy; an empty string is falsy. `typeof null` is `"object"`, a historic quirk.
+H: Numbers: `0.1 + 0.2` is `0.30000000000000004`, just like `double` in Java. Money goes in minor units or a decimal library.
+H: Template strings: `` `Total: ${total}` `` (backticks).
+W: `if (qty)` is false for `0`. When 0 is a valid value, test `qty != null` or use `??`.
+CK: Why use `===` instead of `==`? || `==` converts types before comparing (`0 == ""` is true); `===` compares without conversion.
+X: `const` by default, `let` when it changes, never `var`. `===` always. Falsy: false 0 "" null undefined NaN. One `number` type. Template strings.
+R: mdn
+
+## JavaScript basics: functions, arrow functions and `this`
+O: 1.2
+TAG: core
+L: M
+K: Functions are values: you pass them around like Java lambdas. Arrow functions are the short form and do not have their own `this`, which is why Angular code uses them for callbacks.
+EX:
+```
+function add(a, b) {   // declaration
+  return a + b;
+}
+const add2 = (a, b) => a + b;                   // arrow function, implicit return
+const greet = (name = "guest") => `Hi ${name}`; // default parameter
+const sum = (...nums) => nums.reduce((s, n) => s + n, 0);   // rest parameter
+
+class Timer {
+  count = 0;
+  start() {
+    setInterval(() => this.count++, 1000);      // arrow keeps this = the Timer
+    // setInterval(function () { this.count++ }, 1000);   // here this is NOT the Timer
+  }
+}
+```
+H: Closures: An inner function keeps access to the variables of the function that created it, even after that function returned.
+H: Callbacks: `items.forEach(i => …)`, `button.addEventListener("click", () => …)`, `subscribe(v => …)`.
+PC:
+```
+function counter() {
+    let n = 0;
+    return () => ++n;
+}
+const next = counter();
+next();
+next();
+console.log(next(), counter()())
+```
+PO: 3 1 || 1 1 || 3 3 || 2 1
+PF: `next` keeps its own `n` (a closure), so the third call returns 3. `counter()()` creates a fresh counter whose first call returns 1.
+W: Passing `this.save` as a callback loses `this`. Pass `() => this.save()` instead.
+CK: Why do Angular callbacks usually use arrow functions? || Arrow functions take `this` from the surrounding code, so `this` stays the component.
+X: Functions are values. Arrow `(a) => a + 1` has no own `this`. Default and rest parameters. Closures keep outer variables. Pass `() => this.m()` not `this.m`.
+R: mdn
+
+## JavaScript basics: arrays, objects, destructuring and spread
+O: 1.3
+TAG: often
+L: M
+K: Arrays have the stream-like methods you know from Java, and objects are written as literals. Destructuring and spread copy and unpack them in one line.
+EX:
+```
+const orders = [
+  { id: 1, total: 500, status: "PAID" },
+  { id: 2, total: 1200, status: "NEW" },
+  { id: 3, total: 300, status: "PAID" },
+];
+const paid  = orders.filter(o => o.status === "PAID");          // Java: stream().filter
+const ids   = orders.map(o => o.id);                              // map
+const sum   = orders.reduce((s, o) => s + o.total, 0);            // reduce
+const big   = orders.find(o => o.total > 1000);                   // findFirst (or undefined)
+const any   = orders.some(o => o.status === "NEW");               // anyMatch
+
+const { id, status } = orders[0];                 // destructuring
+const [first, ...rest] = ids;                      // first = 1, rest = [2, 3]
+const updated = { ...orders[1], status: "PAID" };  // copy with one change
+const all = [...paid, big];                        // copy and join arrays
+```
+PC:
+```
+const a = [3, 1, 10, 2];
+const b = [...a].sort();
+const c = [...a].sort((x, y) => x - y);
+console.log(b.join(","), c.join(","), a.join(","))
+```
+PO: 1,10,2,3 1,2,3,10 3,1,10,2 || 1,2,3,10 1,2,3,10 3,1,10,2 || 1,10,2,3 1,2,3,10 1,10,2,3 || 10,3,2,1 1,2,3,10 3,1,10,2
+PF: `sort()` without a comparator compares as strings, so "10" comes before "2". A comparator sorts numbers. Spreading first keeps `a` unchanged.
+H: Immutable updates: Angular change detection with `OnPush` and signals works best when you create new objects (`{...o}`) instead of changing them in place.
+W: `sort()` and `reverse()` change the array itself. Copy first (`[...a]`) or use `toSorted()`.
+CK: How do you copy an object and change one field? || `const next = { ...old, status: "PAID" }` (a shallow copy).
+X: `filter map reduce find some`. Destructuring `{a, b} = obj`, `[x, ...rest] = arr`. Spread `{...o, k: v}`, `[...a, ...b]`. `sort()` is by string and in place.
+R: mdn
+
+## TypeScript: interfaces, types and classes
+O: 2.5
+TAG: core
+L: M
+K: TypeScript checks the **shape** of values (structural typing): any object with the right properties fits an interface, without `implements`. Interfaces and type aliases describe data; classes are for services and components.
+EX:
+```
+interface Order {
+  id: number;
+  status: "NEW" | "PAID" | "SHIPPED";     // union of string literals: like a small enum
+  note?: string;                           // optional
+  readonly createdAt: string;
+}
+type Money = {
+  amount: string;
+  currency: "PHP" | "USD";
+};
+type OrderWithTotal = Order & { total: Money };   // intersection
+
+const o: Order = { id: 1, status: "NEW", createdAt: "2026-11-19" };   // no class needed
+
+class OrderService {
+  constructor(private readonly http: HttpClient) {}   // parameter property: declares and assigns
+  find(id: number): Observable<Order> {
+    return this.http.get<Order>(`/api/orders/${id}`);
+  }
+}
+
+function first<T>(items: T[]): T | undefined {   // generics, as in Java
+  return items[0];
+}
+```
+T: | `interface` | `type`
+T: Objects | Yes | Yes
+T: Unions, tuples, primitives | No | Yes, for example a union of two strings
+T: Extend | `extends`, and declarations merge | `&` intersection
+T: Common use | Data shapes, contracts | Unions and composed types
+H: Access modifiers: `private`, `protected`, `public` (default) and `readonly` exist only at compile time; at run time the property is still there. `#field` is truly private.
+W: Types vanish after compilation. `http.get<Order>()` does not check the JSON; validate data you do not control.
+CK: Does a TypeScript object need `implements Order` to be used as an `Order`? || No. Any object with the required properties fits (structural typing).
+X: Structural typing. `interface` for shapes; `type` for unions `"A" | "B"` and `&`. `?` optional, `readonly`. Constructor parameter properties. Generics `<T>`. Types are erased.
+R: ts
+
+## JavaScript and TypeScript modules
+O: 4.5
+TAG: core
+L: M
+K: Each file is a module. Names are private to the file unless you `export` them, and other files `import` what they need, much like Java packages and imports.
+EX:
+```
+// money.ts
+export interface Money {
+    amount: string;
+    currency: string;
+}
+export function format(m: Money): string {
+    return `${m.currency} ${m.amount}`;
+}
+export default class Cart { /* … */ }
+
+// checkout.ts
+import Cart, { format, type Money } from "./money";      // default + named imports
+import * as rx from "rxjs";                             // everything as a namespace
+import { HttpClient } from "@angular/common/http";      // from a package in node_modules
+```
+H: Named exports are the usual choice: Editors can auto-import and rename them safely.
+H: Paths: `./x` and `../x` are your files; a bare name like `rxjs` comes from `node_modules`.
+H: Bundling: Angular's build follows the imports to produce a few optimised files, and drops code no one imports (tree shaking).
+W: Two modules that import each other (a cycle) can see `undefined` for a value at start-up. Move shared code into a third file.
+CK: What is the difference between `import { format } from "./money"` and `import format from "./money"`? || The first takes the named export `format`; the second takes the module's default export, whatever its name.
+X: `export` names, `import { a } from "./file"`, default export `import X from`, `import * as ns`. `./` = your file, bare name = package. Avoid import cycles.
+R: ts
+
+QZ: out : code : What does this print?
+QC:
+```
+console.log([10, 9, 1].sort().join(","));
+```
+QO: 1,10,9 || 1,9,10 || 10,9,1 || 9,10,1
+QF: Without a comparator, `sort()` compares strings: "1" < "10" < "9".
+QP: 7
+QZ: pick : often : Which comparison should you use in JavaScript and TypeScript?
+QO: `===` || `==` || `equals()` || `compareTo()`
+QF: `===` compares without converting types.
+QP: 5
+QZ: out : code : What does this print?
+QC:
+```
+const qty = 0;
+console.log(qty || 5, qty ?? 5);
+```
+QO: 5 0 || 0 0 || 5 5 || 0 5
+QF: `||` replaces any falsy value, including 0. `??` replaces only `null` and `undefined`.
+QP: 5
+QZ: pick : follow : Why does `setInterval(function () { this.count++ }, 1000)` inside a class method not update the object?
+QO: A regular function gets its own `this`; use an arrow function || `setInterval` cannot call functions || `count` must be `static` || `this` is always `window` in classes
+QF: Arrow functions keep the surrounding `this`.
+QP: 6
+QZ: pick : often : An object `{id: 1, status: "NEW", createdAt: "x"}` is passed where an `Order` interface is expected, with no `implements`. Does it compile?
+QO: Yes, if it has every required property with the right types || No, it needs `implements Order` || No, only classes can be an `Order` || Only with a cast
+QF: TypeScript uses structural typing: the shape decides.
+QP: 8
+
+@ 9
+## Angular: how an app is put together
+O: 1.1
+TAG: core
+L: M
+V: Angular 19
+K: An Angular app is a tree of **components**, started from one root component. Since Angular 19, components are standalone by default: each one lists what it uses in its own `imports`.
+EX:
+```
+// main.ts: start the app
+bootstrapApplication(App, appConfig);
+
+// app.config.ts: app-wide providers
+export const appConfig: ApplicationConfig = {
+  providers: [provideRouter(routes), provideHttpClient(withInterceptors([authInterceptor]))]
+};
+
+// app.ts: the root component
+@Component({
+  selector: "app-root",
+  imports: [RouterOutlet, RouterLink],
+  template: `<nav><a routerLink="/orders">Orders</a></nav><router-outlet />`
+})
+export class App {}
+```
+T: File | Holds
+T: `main.ts` | Starts the app
+T: `app.config.ts` | Providers: router, HttpClient, interceptors
+T: `app.routes.ts` | URL to component mapping
+T: `*.ts`, `*.html`, `*.css` per component | Class, template, styles
+T: `angular.json`, `package.json` | Build settings, dependencies
+H: Older code: Before standalone components, apps used `NgModule` classes with `declarations` and `imports`. You still meet them in existing projects.
+H: File names: Angular 20 and later generate `app.ts` instead of `app.component.ts`; both styles work.
+W: A component that uses another component, directive or pipe in its template must list it in `imports`, or the template fails to compile.
+CK: Where does a standalone component declare the other components it uses? || In the `imports` array of its own `@Component` decorator.
+X: Tree of components from one root. `bootstrapApplication(App, appConfig)`; providers in `app.config.ts`; routes in `app.routes.ts`. Standalone + `imports` per component. NgModules in older code.
+R: ng
+
+## Angular: templates and data binding
+O: 1.2
+TAG: often
+L: M
+K: A template is HTML with four kinds of binding. Data flows from the class into the page with `{{ }}` and `[ ]`, and events flow back with `( )`.
+T: Syntax | Direction | Example
+T: `{{ expr }}` | Class → text | `<h1>{{ title }}</h1>`
+T: `[prop]="expr"` | Class → element property or child input | `<button [disabled]="saving">`
+T: `(event)="handler()"` | Element → class | `<button (click)="save()">`
+T: `[(ngModel)]="field"` | Both ways (forms) | `<input [(ngModel)]="query">`
+EX:
+```
+@Component({
+  selector: "app-order-card",
+  template: `
+    <h3>{{ order().id }} · {{ order().status }}</h3>
+    <button [disabled]="order().status === 'SHIPPED'" (click)="ship.emit(order().id)">Ship</button>`
+})
+export class OrderCard {
+  order = input.required<Order>();        // value from the parent: <app-order-card [order]="o" />
+  ship = output<number>();                 // event to the parent:   (ship)="onShip($event)"
+}
+```
+H: Inputs and outputs: `input()` and `output()` (or the older `@Input()` and `@Output()` decorators) are how parent and child talk.
+H: Template variables: `<input #q>` then `(click)="search(q.value)"`.
+W: Do not call heavy methods in a template binding: Angular may evaluate it on every change detection pass. Compute it once or use a signal or pipe.
+CK: Which binding sends a click to the component class? || Event binding: `(click)="handler()"`.
+X: `{{ }}` text, `[prop]` property/input, `(event)` events, `[(ngModel)]` two-way. Parent ↔ child with `input()` / `output()` (or `@Input` / `@Output`).
+R: ng
+
+## Angular: control flow and pipes
+O: 1.3
+TAG: often
+L: M
+V: Angular 17
+K: Templates show, hide and repeat content with built-in blocks (`@if`, `@for`, `@switch`) and format values with **pipes** (`| date`, `| currency`).
+EX:
+```
+@if (orders().length) {
+  <ul>
+    @for (o of orders(); track o.id) {
+      <li>{{ o.createdAt | date: "MMM d, y" }} · {{ o.total | currency: "PHP" }}</li>
+    } @empty {
+      <li>No orders</li>
+    }
+  </ul>
+} @else {
+  <p>Loading…</p>
+}
+
+@switch (status) {
+  @case ("PAID") { <span class="ok">Paid</span> }
+  @default { <span>{{ status | titlecase }}</span> }
+}
+```
+T: Pipe | Output
+T: `date: "yyyy-MM-dd"` | 2026-11-19
+T: `currency: "PHP"` | ₱1,499.50
+T: `number: "1.0-2"` | 1,499.5
+T: `uppercase`, `titlecase` | PAID, Paid
+T: `async` | The latest value of an Observable, subscribed and cleaned up for you
+T: `json` | The value as JSON (debugging)
+H: Older syntax: `*ngIf`, `*ngFor` and `[ngSwitch]` do the same jobs; you still see them in code written before Angular 17.
+H: `track`: tells Angular which item is which, so it updates only the rows that changed. Use a unique id.
+CK: What does `track o.id` do in `@for`? || It identifies each item so Angular can reuse and move existing DOM rows instead of recreating the whole list.
+X: `@if/@else`, `@for (x of xs; track x.id)` + `@empty`, `@switch/@case`. Pipes: `date currency number uppercase async json`. `*ngIf`/`*ngFor` in older code.
+R: ng
+
+## Angular: routing
+O: 3.5
+TAG: core
+L: M
+K: The router maps URLs to components and shows the matching one inside `<router-outlet>`. Links use `routerLink`, and parameters such as an order id come from the URL.
+EX:
+```
+// app.routes.ts
+export const routes: Routes = [
+  { path: "", redirectTo: "orders", pathMatch: "full" },
+  { path: "orders", component: OrderList },
+  { path: "orders/:id", component: OrderDetail },
+  { path: "admin", loadComponent: () => import("./admin/admin").then(m => m.Admin),   // lazy loaded
+    canActivate: [authGuard] },
+  { path: "**", component: NotFound },
+];
+
+// a link and code navigation
+<a [routerLink]="['/orders', o.id]">Open</a>
+this.router.navigate(["/orders", 42]);
+
+// reading the :id parameter
+export class OrderDetail {
+  private route = inject(ActivatedRoute);
+  id = this.route.snapshot.paramMap.get("id");
+}
+
+// a functional guard
+export const authGuard: CanActivateFn = () => inject(AuthService).isLoggedIn() || inject(Router).parseUrl("/login");
+```
+H: Order: Routes are matched in order; put `**` (not found) last.
+H: Lazy loading: `loadComponent` or `loadChildren` downloads that part of the app only when the user opens it.
+W: A guard only protects the screen. The API must still check permissions on the server.
+CK: Where does Angular display the component for the current URL? || Inside the `<router-outlet>` element.
+X: `Routes` array (`path`, `component`, `:id`, `redirectTo`, `**` last). `<router-outlet>`, `routerLink`, `router.navigate`. `ActivatedRoute` params. Guards. `loadComponent` for lazy loading.
+R: ng
+
+## Angular: forms
+O: 3.6
+TAG: often
+L: M
+K: Angular has two form styles. **Reactive forms** define the form model in the class, which suits validation-heavy business forms. **Template-driven forms** use `ngModel` in the template for simple cases.
+EX:
+```
+@Component({
+  selector: "app-address-form",
+  imports: [ReactiveFormsModule],
+  template: `
+    <form [formGroup]="form" (ngSubmit)="save()">
+      <label>Email <input formControlName="email" type="email"></label>
+      @if (form.controls.email.touched && form.controls.email.hasError("email")) {
+        <small>Enter a valid email</small>
+      }
+      <label>Qty <input formControlName="qty" type="number"></label>
+      <button [disabled]="form.invalid">Save</button>
+    </form>`
+})
+export class AddressForm {
+  private fb = inject(FormBuilder);
+  form = this.fb.nonNullable.group({
+    email: ["", [Validators.required, Validators.email]],
+    qty: [1, [Validators.min(1), Validators.max(99)]],
+  });
+  save() {
+    if (this.form.valid) console.log(this.form.getRawValue());
+  }
+}
+```
+T: | Reactive | Template-driven
+T: Model lives in | The component class | The template (`ngModel`)
+T: Validation | Functions (`Validators.required`), easy to test | Attributes (`required`, `email`)
+T: Good for | Complex, dynamic, tested forms | Small, simple forms
+H: State flags: `valid`/`invalid`, `touched` (left the field), `dirty` (changed). Show errors only after `touched` so users are not shouted at.
+W: Client-side validation is for the user's convenience. The Spring API must validate again (`@Valid`).
+CK: Which form style keeps the form model and validators in the TypeScript class? || Reactive forms (`FormGroup`, `FormControl`, `Validators`).
+X: Reactive: `FormBuilder.group`, `formControlName`, `Validators`, `[formGroup]` + `(ngSubmit)`. Template-driven: `[(ngModel)]`. Flags valid/touched/dirty. Server validates again.
+R: ng
+
+## Angular: signals
+O: 3.7
+TAG: core
+L: M
+V: Angular 17
+K: A **signal** is a value that tells Angular when it changes. Templates that read a signal update automatically, and `computed` signals recalculate only when what they read changes.
+EX:
+```
+export class Cart {
+  items = signal<Item[]>([]);                                         // writable
+  total = computed(() => this.items().reduce((s, i) => s + i.price * i.qty, 0));   // derived, cached
+  count = computed(() => this.items().length);
+
+  add(item: Item) {   // new array, not push()
+    this.items.update(list => [...list, item]);
+  }
+  clear() {
+    this.items.set([]);
+  }
+
+  constructor() {
+    effect(() => localStorage.setItem("cart", JSON.stringify(this.items())));   // side effect on change
+  }
+}
+// template: {{ count() }} items · {{ total() | currency: "PHP" }}
+```
+T: API | Use
+T: `signal(v)` | State you change with `set` or `update`
+T: `computed(() => …)` | Derived values; read-only
+T: `effect(() => …)` | Side effects such as saving or logging (not for setting other state)
+T: `toSignal(obs$)` | Use an RxJS Observable as a signal
+H: Signals and RxJS: Signals hold current state; RxJS is still the tool for streams of events over time (search boxes, retries, websockets).
+W: `this.items().push(x)` changes the array without telling Angular. Use `update` with a new array.
+CK: How do you read a signal's value in a template? || Call it like a function: `{{ count() }}`.
+X: `signal(v)` + `set`/`update` (new objects), `computed()` derived, `effect()` side effects, read by calling `x()`. `toSignal` bridges RxJS.
+R: ng
+
+QZ: pick : often : Which binding sends data from the component class to an element property?
+QO: `[disabled]="saving"` || `(click)="save()"` || `#ref` || `{{ save() }}`
+QF: Square brackets bind a property; parentheses listen to an event.
+QP: 6
+QZ: pick : often : In `@for (o of orders(); track o.id)`, what is `track` for?
+QO: Identifying items so Angular updates only changed rows || Sorting by id || Filtering duplicates || Logging each item
+QF: With a stable key Angular reuses DOM rows instead of rebuilding the list.
+QP: 7
+QZ: pick : follow : `this.items().push(item)` does not update the total shown on screen. Why?
+QO: The signal was not told about the change; use `items.update(list => [...list, item])` || `push` is not allowed in TypeScript || `computed` only runs once || Signals cannot hold arrays
+QF: Signals notify on `set` and `update`. Changing the array in place is invisible to them.
+QP: 10
+QZ: pick : follow : A route guard hides the admin screen from normal users. Is the admin API now safe?
+QO: No, the server must check permissions itself || Yes, the guard blocks the requests || Yes, if the route is lazy loaded || Only in production builds
+QF: Guards are client-side and easy to bypass. Security belongs on the server.
+QP: 8
+QZ: pick : often : A standalone component uses `<app-order-card>` in its template and the build fails. What is missing?
+QO: `OrderCard` in the component's `imports` array || A `declarations` array in `main.ts` || A `@NgModule` for the card || `standalone: false` on the card
+QF: Standalone components list everything their template uses in `imports`.
+QP: 5
+
+@ 10
+## Node.js: CommonJS and ES modules
+O: 1.1
+TAG: core
+L: M
+K: Node has two module systems. **CommonJS** (`require`, `module.exports`) is the original; **ES modules** (`import`, `export`) are the JavaScript standard and the direction of travel.
+T: | CommonJS | ES modules
+T: Import | `const fs = require("fs")` | `import fs from "node:fs"`
+T: Export | `module.exports = { f }` | `export function f() {}`
+T: Chosen by | `.cjs`, or no `"type"` in package.json | `.mjs`, or `"type": "module"` in package.json
+T: Top-level `await` | No | Yes
+T: `__dirname` | Available | Use `import.meta.dirname` (Node 20.11+)
+EX:
+```
+// package.json
+{ "name": "orders-api", "type": "module" }
+
+// server.js (ES module)
+import { readFile } from "node:fs/promises";
+const config = JSON.parse(await readFile("./config.json", "utf8"));   // top-level await
+export default config;
+```
+H: `node:` prefix: `node:fs`, `node:http` make it clear that a module is built into Node.
+H: TypeScript and Angular code is written as ES modules; the build tool takes care of the rest.
+W: "Cannot use import statement outside a module" means Node is treating the file as CommonJS. Add `"type": "module"` or rename the file to `.mjs`.
+CK: How does Node decide whether `app.js` is CommonJS or an ES module? || The nearest `package.json`: `"type": "module"` means ES modules; otherwise CommonJS (unless the file is `.mjs` or `.cjs`).
+X: CommonJS `require`/`module.exports`; ESM `import`/`export`. Chosen by `"type": "module"` or `.mjs`/`.cjs`. Use `node:` built-ins. ESM allows top-level await.
+R: node
+
+## Node.js: package.json and version ranges
+O: 2.5
+TAG: often
+L: M
+K: `package.json` is the project file, like a `pom.xml`: name, scripts and dependencies with **version ranges**. `package-lock.json` records the exact versions that were installed.
+EX:
+```
+{
+  "name": "shop-web",
+  "version": "1.4.2",
+  "scripts": {
+    "start": "ng serve",
+    "build": "ng build",
+    "test": "ng test --watch=false"
+  },
+  "dependencies":    { "@angular/core": "^20.1.0", "rxjs": "~7.8.1" },
+  "devDependencies": { "typescript": "~5.8.2" }
+}
+```
+T: Range | Accepts | Example for `1.4.2`
+T: `^1.4.2` | Same major version | 1.4.2 up to below 2.0.0
+T: `~1.4.2` | Same minor version | 1.4.2 up to below 1.5.0
+T: `1.4.2` | Exactly this | 1.4.2 only
+T: `*` or `latest` | Anything | Avoid
+H: Semantic versioning: MAJOR.MINOR.PATCH. Major may break, minor adds features, patch fixes bugs.
+H: Scripts: `npm run build`, `npm test`, `npm start`. `npx tool` runs a tool from `node_modules/.bin` (or downloads it).
+H: devDependencies: Needed to build and test, not at run time (compilers, test runners, linters).
+W: For a `0.x` version, `^0.4.2` only accepts `0.4.x`: before 1.0 the minor number is treated as breaking.
+CK: Which versions does `"rxjs": "~7.8.1"` accept? || 7.8.1 and later patch versions, below 7.9.0.
+X: package.json = pom (scripts, dependencies, devDependencies). `^` same major, `~` same minor, exact pins. Lock file = exact installed tree. `npm run x`, `npx`.
+R: node
+
+## Node.js: process, environment and files
+O: 3.5
+TAG: core
+L: M
+K: The `process` object is the running program: its arguments, environment variables and exit code. `node:fs/promises` reads and writes files without blocking the event loop.
+EX:
+```
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import path from "node:path";
+
+const port = Number(process.env.PORT ?? 3000);         // environment variable with a default
+const [, , inputFile] = process.argv;                    // node report.js orders.json
+if (!inputFile) {
+    console.error("usage: node report.js <file>");
+    process.exit(1);
+}
+
+const orders = JSON.parse(await readFile(inputFile, "utf8"));
+const total = orders.reduce((s, o) => s + o.total, 0);
+await mkdir("out", { recursive: true });
+await writeFile(path.join("out", "total.txt"), `total=${total}\n`);
+console.log(`port ${port}, ${orders.length} orders, total ${total}`);
+```
+H: `process.argv`: `[node path, script path, …your arguments]`, so your first argument is index 2.
+H: `.env` files: Node 20.6+ can load one with `node --env-file=.env app.js`.
+H: Exit codes: `process.exit(1)` (or an uncaught error) tells a shell or CI that the run failed.
+W: `readFileSync` and other `…Sync` functions block every request in a server. Use the promise versions there.
+PC:
+```
+// run as:  node args.mjs a b
+console.log(process.argv.slice(2).length, process.argv.slice(2)[0])
+```
+PO: 2 a || 4 node || 2 b || 3 args.mjs
+PF: The first two entries are the Node binary and the script; your arguments start at index 2.
+CK: Where are command-line arguments in a Node script? || `process.argv`, from index 2 (0 is node, 1 is the script).
+X: `process.env.X ?? default`, `process.argv.slice(2)`, `process.exit(1)`. `node:fs/promises` (`readFile`, `writeFile`), `node:path`. No `…Sync` in servers. `--env-file`.
+R: node
+
+QZ: pick : often : `package.json` has `"type": "module"`. Which syntax do `.js` files use?
+QO: `import` / `export` || `require` / `module.exports` || Both, chosen per line || Neither: TypeScript only
+QF: `"type": "module"` makes `.js` files ES modules.
+QP: 5
+QZ: pick : often : Which versions does `"@angular/core": "^20.1.0"` accept?
+QO: 20.1.0 up to below 21.0.0 || 20.1.x only || Exactly 20.1.0 || Any version from 20.1.0 up
+QF: The caret allows minor and patch updates within the same major version.
+QP: 6
+QZ: pick : follow : A Node API slows down for every user while one request reads a large file with `readFileSync`. Why?
+QO: The synchronous call blocks the single event-loop thread || Node can open only one file at a time || The file is cached per user || `readFileSync` uses too much memory
+QF: Use `await readFile(...)` from `node:fs/promises` in servers.
+QP: 7
+
+LA: `==` || `===`
+LD: Compares after converting types: `0 == ""` is true. || Compares without conversion: `0 === ""` is false.
+LH: Always three.
+LQ: The comparison to use in JavaScript and TypeScript || `===` || `==`
+
+LA: `null` || `undefined`
+LD: Set on purpose to mean "no value". || Never set: a missing property, a missing argument, a variable without a value.
+LH: undefined = missing, null = deliberately empty. `??` handles both.
+LQ: Reading a property that the object does not have gives || `undefined` || `null`
+
+LA: `interface` || `type`
+LD: Describes an object shape; can be extended and merged. || Names any type, including unions like `"NEW" | "PAID"` and intersections.
+LH: Unions need `type`.
+LQ: Allowed status values `"NEW" | "PAID"` || `type` || `interface`
+
+LA: `^1.4.2` || `~1.4.2`
+LD: Any 1.x.y from 1.4.2: same major version. || Any 1.4.y from 1.4.2: same minor version.
+LH: Caret moves further.
+LQ: Accepts 1.9.0 || `^1.4.2` || `~1.4.2`
+
+LA: `defer` || `async`
+LD: Downloads in parallel, runs after the HTML is parsed, in document order. || Downloads in parallel, runs as soon as it arrives, in any order.
+LH: defer keeps order.
+LQ: Your app script needs the DOM and a library loaded first || `defer` || `async`
+
+LA: `display: none` || `visibility: hidden`
+LD: Removes the element from the layout; no space is kept. || Hides the element but keeps its space.
+LH: none removes, hidden keeps space.
+LQ: Hide a column so the others widen to fill it || `display: none` || `visibility: hidden`
+
+LA: Reactive forms || Template-driven forms
+LD: Form model and validators in the class (`FormGroup`, `Validators`). || Model in the template with `ngModel` and attributes like `required`.
+LH: Business forms → reactive.
+LQ: A large checkout form with custom validation and unit tests || Reactive forms || Template-driven forms
+
+LA: `signal()` || `computed()`
+LD: Writable state you change with `set` or `update`. || A read-only value derived from other signals, recalculated when they change.
+LH: computed derives, never set.
+LQ: The cart total, always equal to the sum of the items || `computed()` || `signal()`

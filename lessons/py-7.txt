@@ -1,0 +1,42 @@
+// AI with Python deck, part 7 (2026-12-02): DSPy point, prompted by Stanford CS 329Z lecture 9 (optimisation) and
+// lecture 5 (frameworks). DSPy code follows dspy.ai (DSPy 3.5, read 2026-12-02); DSPy is not installed here: read, not run.
+
+@ 15
+## Programming, not prompting: DSPy
+Q: How do you improve a prompt systematically instead of by trial and error?
+TAG: core
+L: S
+V: DSPy 3
+K: **DSPy** treats an LLM pipeline as a program: you declare **signatures** (inputs → outputs), compose **modules** (Predict, ChainOfThought, ReAct), give a metric and a few examples, and an **optimiser** (MIPROv2, GEPA) writes the instructions and picks few-shot examples for you. Concepts: AI with Java chapter 17, "Optimise prompts or weights?".
+EX:
+```
+import dspy
+
+dspy.configure(lm=dspy.LM("openai/gpt-4o-mini"))       # any provider/model id
+
+class Triage(dspy.Signature):
+    """Classify a support ticket."""
+    ticket: str = dspy.InputField()
+    category: str = dspy.OutputField(desc="refund, technical or sales")
+
+classify = dspy.ChainOfThought(Triage)
+print(classify(ticket="My laptop arrived broken").category)
+
+def exact(example, prediction, trace=None):
+    return example.category == prediction.category
+
+trainset = [dspy.Example(ticket=t, category=c).with_inputs("ticket") for t, c in labelled_tickets]
+optimizer = dspy.MIPROv2(metric=exact, auto="light")
+tuned = optimizer.compile(classify, trainset=trainset)
+tuned.save("triage-v2.json")                             # versioned, like any artifact
+```
+H: Signatures can be strings too: `dspy.Predict("question -> answer")`.
+H: GEPA (`dspy.GEPA(metric=..., auto="medium")`) reflects on failures with a model and evolves the prompt; its metric can return feedback text, and it needs a reflection model (see the GEPA docs for the exact arguments).
+H: Data: tens to a few hundred labelled examples are often enough; keep a held-out set to confirm the gain (AI with Java chapter 16).
+H: To Java: read the optimised instruction and examples from the saved JSON and put them in your versioned Spring AI prompt template.
+I: Colab: install dspy, set an API key, optimise a 20-example classifier and compare the held-out accuracy before and after.
+W: The optimiser maximises your metric; if the metric is weak (for example it only checks the format) the result will game it.
+S: With DSPy I declare signatures and modules, give a metric and examples, and let MIPROv2 or GEPA tune instructions and examples, then check the gain on held-out data and ship the saved program or its prompt.
+CK: What three things does a DSPy optimiser need from you? || A program (signatures and modules), a metric, and a training set of examples (plus a held-out set to check the result).
+X: dspy.configure(lm=dspy.LM(...)); Signature (InputField/OutputField or "a -> b"); Predict / ChainOfThought / ReAct; metric(example, pred, trace); MIPROv2(metric, auto).compile(prog, trainset=…); GEPA; save().
+R: dspy, cs329z09

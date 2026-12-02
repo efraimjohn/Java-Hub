@@ -1,0 +1,570 @@
+// Java deck — chapters 6–10.
+
+@ 5
+## Streams are lazy
+TAG: often
+L: M
+V: Java 8
+K: Intermediate operations (`filter`, `map`) only describe work; nothing runs until a terminal operation (`collect`, `count`, `forEach`).
+H: Source: a collection, array or generator.
+H: Pipeline: zero or more intermediate ops, fused and run element by element.
+H: Terminal: one op that starts the work and closes the stream.
+W: A stream can be used once; reusing it throws `IllegalStateException`.
+S: Streams are lazy pipelines: nothing executes until the terminal op, and short-circuit ops like findFirst can stop early.
+CK: Does `list.stream().map(f)` call f? || No. Without a terminal operation nothing runs.
+X: Lazy until terminal; single use; short-circuit ops stop early.
+R: api
+
+## Collectors: groupingBy, partitioningBy, toMap
+TAG: often
+L: M
+V: Java 8
+K: `groupingBy` builds a map of lists (or of any downstream result); `partitioningBy` splits into true/false; `toMap` needs a merge function when keys can repeat.
+EX:
+```
+Map<String, Long> perDept = emps.stream()
+    .collect(groupingBy(Emp::dept, counting()));
+Map<Boolean, List<Emp>> seniors = emps.stream()
+    .collect(partitioningBy(e -> e.years() >= 5));
+Map<String, Emp> byEmail = emps.stream()
+    .collect(toMap(Emp::email, e -> e, (a, b) -> a));
+```
+W: `toMap` without a merge function throws `IllegalStateException` on a duplicate key.
+S: groupingBy with a downstream collector covers most reporting needs in one pass.
+F: How do you get a sorted map from groupingBy?
+CK: What does toMap do on a duplicate key with no merge function? || It throws IllegalStateException.
+X: groupingBy(+downstream) · partitioningBy(true/false) · toMap needs a merge fn.
+R: api
+
+## map, flatMap, reduce
+TAG: core
+L: M
+V: Java 8
+K: `map` turns each element into one value; `flatMap` turns each into a stream and flattens; `reduce` folds everything into one value.
+EX:
+```
+List<String> items = orders.stream().flatMap(o -> o.items().stream()).toList();
+int total = orders.stream().mapToInt(Order::qty).sum();
+int product = nums.stream().reduce(1, (a, b) -> a * b);
+```
+W: Use `mapToInt(...).sum()` instead of `map(...).reduce(0, Integer::sum)` to avoid boxing.
+CK: Orders each have a list of items. How do you get one list of all items? || flatMap(o -> o.items().stream()).
+X: map 1→1 · flatMap 1→many flattened · reduce many→1 · mapToInt avoids boxing.
+R: api
+
+## Parallel streams and side effects
+TAG: often
+L: S
+V: Java 8
+K: Parallel streams split work on the shared common ForkJoinPool. They only pay off for large, CPU-bound, stateless work.
+PC:
+```
+List<String> out = new ArrayList<>();
+names.parallelStream().map(String::trim).forEach(out::add);
+```
+PO: May lose items or throw — ArrayList isn't thread-safe || Always correct || Always in order || Compile error
+PF: Collect instead: `.map(String::trim).toList()`.
+W: Blocking I/O inside a parallel stream starves every other user of the common pool.
+S: I use parallel streams only for big CPU-bound work, never for I/O, and I measure first.
+CK: Why are parallel streams risky in a web server? || They share the common ForkJoinPool with the whole app; blocking work starves it.
+X: Parallel = CPU-bound, big, stateless; no shared mutable state; no I/O.
+R: api
+
+## Short-circuit and ordering ops
+TAG: core
+L: M
+V: Java 8
+K: `anyMatch`, `allMatch`, `findFirst`, `limit`, `takeWhile` can stop early. `sorted` and `distinct` are stateful and buffer elements.
+T: Op | Stops early | Notes
+T: `anyMatch` / `noneMatch` | yes | boolean
+T: `findFirst` / `findAny` | yes | findAny faster in parallel
+T: `limit` / `takeWhile` | yes | safe on infinite streams
+T: `sorted` / `distinct` | no | stateful, holds elements
+CK: Which op makes `Stream.iterate(1, n -> n * 2)` safe? || limit (or takeWhile).
+X: Short-circuit ops bound infinite streams; sorted/distinct buffer.
+R: api
+
+QZ: out : code : What prints?
+QC:
+```
+Stream.of("a", "bb", "ccc")
+    .filter(s -> {
+        System.out.print(s);
+        return s.length() > 1;
+    })
+    .findFirst();
+```
+QO: abb || abbccc || bb || nothing
+QF: Lazy and short-circuit: it stops at the first match, "bb".
+QP: 1
+QZ: pick : often : `Collectors.toMap` hits a duplicate key with no merge function. Result?
+QO: IllegalStateException || The later value wins || The earlier value wins || A list of both
+QF: Pass `(a, b) -> a` or similar to choose.
+QP: 2
+QZ: pick : code : Get all item names from a list of orders.
+QO: orders.stream().flatMap(o -> o.items().stream()).map(Item::name).toList() || orders.stream().map(Order::items).toList() || orders.stream().reduce(Order::items) || orders.forEach(Order::items)
+QF: flatMap flattens each order's items into one stream.
+QP: 3
+QZ: bug : code : What's wrong?
+QC:
+```
+List<Order> result = new ArrayList<>();
+orders.parallelStream().filter(Order::paid).forEach(result::add);
+```
+QO: Concurrent adds to ArrayList lose items or throw || filter can't take a method reference || parallelStream needs a pool || Nothing
+QF: Collect with `.toList()` instead of mutating shared state.
+QP: 4
+QZ: explain : follow : When would you use a parallel stream?
+QK: Large data set || CPU-bound, no blocking I/O || Stateless operations, measured to be faster
+QP: 4
+
+@ 6
+## Checked vs unchecked
+TAG: often
+L: M
+K: Checked exceptions (`Exception` but not `RuntimeException`) must be caught or declared. Unchecked ones (`RuntimeException`, `Error`) need not.
+T: Kind | Examples | Use for
+T: Checked | `IOException`, `SQLException` | recoverable, caller must decide
+T: Unchecked | `IllegalArgumentException`, NPE | programming errors, most business errors
+T: Error | `OutOfMemoryError` | JVM problems — don't catch
+S: Most modern code uses unchecked exceptions; checked ones are for conditions the caller can really recover from.
+F: Why does Spring wrap SQLException in DataAccessException?
+CK: Does a checked exception roll back a Spring transaction by default? || No — only unchecked exceptions do.
+X: Checked = must handle; unchecked = programming/business errors; Error = don't catch.
+R: jls, ej3
+
+## try-with-resources
+TAG: core
+L: M
+V: Java 7
+K: Every `AutoCloseable` declared in the try is closed in reverse order, even on exception. Close failures are attached as suppressed exceptions.
+EX:
+```
+try (Connection c = ds.getConnection();
+     PreparedStatement ps = c.prepareStatement(sql)) {
+  ...
+}   // ps closed, then c
+```
+LG: Java 6: close in `finally` with null checks, and a close exception could hide the real one.
+CK: Where does an exception thrown by `close()` go if the body also threw? || It's added to the body's exception as a suppressed exception.
+X: Auto-closes in reverse order; close errors become suppressed.
+R: jls
+
+## finally surprises
+TAG: core
+L: M
+K: `finally` runs after try/catch, even after `return`. A `return` inside finally overrides the result and swallows exceptions.
+PC:
+```
+int f() {
+  try {
+    return 1;
+  }
+  finally {
+    return 2;
+  }
+}
+```
+PO: 2 || 1 || compile error || throws
+PF: The finally return wins — and would also hide any exception.
+W: finally doesn't run if the JVM stops (`System.exit`, crash).
+CK: Why never return from finally? || It overrides the try's result and swallows exceptions.
+X: Never return from finally.
+R: jls
+
+## Handling exceptions well
+TAG: often
+L: S
+K: Catch only what you can handle, keep the cause when wrapping, and log once where it's handled.
+H: Narrow: catch the specific type, not `Exception`.
+H: Wrap: `new PaymentException("Payment failed", e)` keeps the stack trace.
+H: Log once: logging and rethrowing at every layer duplicates noise.
+W: `catch (InterruptedException e) {}` loses the interrupt — call `Thread.currentThread().interrupt()`.
+S: Catch narrow, wrap with the cause, add context like ids, and log once at the boundary.
+F: Where should exceptions be logged in a layered app?
+F: Exceptions for control flow — why not?
+CK: What's lost when you wrap without the cause? || The original stack trace and root error.
+X: Catch narrow · wrap with cause · log once · restore interrupts.
+R: ej3
+
+QZ: out : code : What does `f()` return?
+QC:
+```
+int f() {
+  int x = 1;
+  try {
+    return x;
+  }
+  finally {
+    x = 5;
+  }
+}
+```
+QO: 1 || 5 || compile error || 0
+QF: The return value is captured before finally runs; changing x afterwards doesn't matter (no return in finally).
+QP: 3
+QZ: pick : often : Which is an unchecked exception?
+QO: IllegalStateException || IOException || SQLException || ClassNotFoundException
+QF: It extends RuntimeException.
+QP: 1
+QZ: bug : code : What's wrong?
+QC:
+```
+try {
+  worker.join();
+} catch (InterruptedException e) {
+  // ignore
+}
+```
+QO: The interrupt flag is lost || join can't throw InterruptedException || It should catch Exception || Nothing
+QF: Restore it with `Thread.currentThread().interrupt()` or rethrow.
+QP: 4
+QZ: explain : follow : How should a service layer handle a low-level exception?
+QK: Catch the specific type it can handle || Wrap it with the cause and context || Log once at the boundary, not at every layer
+QP: 4
+
+@ 7
+## volatile and visibility
+TAG: often
+L: S
+K: `volatile` makes a write visible to later reads in other threads and stops reordering around it. It does not make `count++` atomic.
+T: | volatile | synchronized / Lock | Atomic*
+T: Visibility | yes | yes | yes
+T: Atomic `++` | no | yes | yes
+T: Blocks | no | yes | no (CAS)
+W: A plain `boolean running` flag may never be seen as false by a loop in another thread — mark it volatile.
+S: volatile gives visibility and ordering but not atomicity; for compound updates I use a lock or an atomic.
+F: What is happens-before?
+CK: Is `volatile int count; count++` thread-safe? || No. ++ is read-modify-write; use AtomicInteger or a lock.
+X: volatile = visibility, not atomicity.
+R: jls17, jcip
+
+## Happens-before
+TAG: often
+L: S
+K: The Java Memory Model rule: if A happens-before B, B sees A's effects. Without such an edge another thread may see stale or reordered values.
+H: Locks: unlocking a monitor happens-before the next lock of it.
+H: volatile: a write happens-before later reads.
+H: Threads: `start()` and `join()` create edges; final fields are visible after construction.
+S: Every cross-thread handoff needs a happens-before edge — a lock, volatile, a concurrent collection or a thread start/join.
+CK: Name three ways to create a happens-before edge. || Lock/unlock, volatile write/read, Thread.start/join (also concurrent collections, final fields).
+X: No happens-before edge = no visibility guarantee.
+R: jls17, jcip
+
+## Double-checked locking
+TAG: often
+L: S
+K: Lazy init with a double null check only works if the field is `volatile`; otherwise another thread can see a half-built object. The holder idiom is simpler.
+PC:
+```
+private static Service instance;
+static Service get() {
+  if (instance == null)
+    synchronized (Service.class) {
+      if (instance == null) instance = new Service();
+    }
+  return instance;
+}
+```
+PO: Missing volatile — a half-built object can leak || Correct as written || The inner check is redundant || synchronized on a class is illegal
+PF: Without volatile the write of the reference can be reordered before the constructor finishes.
+EX:
+```
+static Service get() {
+    return Holder.I;
+}
+private static class Holder {
+    static final Service I = new Service();
+}
+```
+S: I use the holder idiom or an enum singleton, or just let Spring manage the single instance.
+CK: What does the holder idiom rely on? || Class initialization is lazy and thread-safe in the JVM.
+X: DCL needs volatile; prefer holder idiom / enum / DI.
+R: jcip, ej3
+
+## synchronized vs ReentrantLock
+TAG: often
+L: S
+K: Both are reentrant mutexes. `ReentrantLock` adds `tryLock`, timeouts, interruptible waits, fairness and multiple conditions.
+T: | synchronized | ReentrantLock
+T: Release | automatic | `unlock()` in finally
+T: tryLock / timeout | no | yes
+T: Fairness | no | optional
+T: Conditions | one (wait/notify) | many
+EX:
+```
+lock.lock();
+try {
+    balance -= amount;
+}
+finally {
+    lock.unlock();
+}
+```
+W: A static synchronized method locks the Class; an instance one locks `this` — they don't block each other.
+CK: When do you need ReentrantLock over synchronized? || tryLock/timeouts, interruptible locking, fairness, or several conditions.
+X: synchronized by default; ReentrantLock for tryLock/timeout/fairness.
+R: api, jcip
+
+## Atomics and CAS
+TAG: core
+L: S
+K: `AtomicInteger` and friends update with compare-and-swap in a retry loop — no lock. Under heavy contention `LongAdder` is faster for counters.
+EX:
+```
+AtomicInteger hits = new AtomicInteger();
+hits.incrementAndGet();
+LongAdder requests = new LongAdder();
+requests.increment();
+```
+CK: How does incrementAndGet work without a lock? || A CPU compare-and-swap in a loop until it succeeds.
+X: Atomic* = CAS; LongAdder for hot counters.
+R: api
+
+## Deadlock, livelock, starvation
+TAG: often
+L: S
+K: Deadlock needs mutual exclusion, hold-and-wait, no preemption and a circular wait. Break the circle with a fixed lock order or `tryLock` with a timeout.
+T: Problem | What happens
+T: Deadlock | threads wait on each other forever
+T: Livelock | threads keep reacting, no progress
+T: Starvation | one thread never gets the resource
+H: Detect: take a thread dump; the JVM reports "Found one Java-level deadlock".
+H: Prevent: always lock A before B; or tryLock and back off.
+S: I prevent deadlocks with a global lock order and confirm with jcmd Thread.print.
+CK: Two accounts transfer to each other at once. How do you avoid deadlock? || Always lock the account with the smaller id first.
+X: Lock in a fixed order; tryLock with timeout; thread dump to confirm.
+R: jcip
+
+## Thread safety patterns
+TAG: core
+L: S
+K: Make data immutable, confine it to one thread, or guard it with one lock. ThreadLocal confines per thread but leaks in pools unless removed.
+H: Immutable: share freely.
+H: Confined: local variables, or one owner thread.
+H: Guarded: every access under the same lock.
+W: ThreadLocal values survive into the next task on a pooled thread — always `remove()` in finally.
+CK: Name three ways to make shared state safe. || Immutability, thread confinement, guarding with a lock (or using concurrent classes).
+X: Immutable · confined · guarded. remove() your ThreadLocals.
+R: jcip
+
+QZ: pick : often : What does volatile NOT guarantee?
+QO: Atomic count++ || Visibility to other threads || No reordering around the write || That reads see the latest write
+QF: ++ is read-modify-write; use AtomicInteger.
+QP: 1
+QZ: bug : often : What's wrong with this singleton?
+QC:
+```
+private static Config cfg;
+static Config get() {
+  if (cfg == null) {
+    synchronized (Config.class) {
+      if (cfg == null) cfg = new Config();
+    }
+  }
+  return cfg;
+}
+```
+QO: cfg must be volatile || The inner check is redundant || It should lock on this || Nothing
+QF: Without volatile another thread may see a non-null but half-built object.
+QP: 3
+QZ: explain : often : How would you avoid a deadlock between two transfers A→B and B→A?
+QK: Lock both accounts in a fixed global order (e.g. by id) || Or use tryLock with a timeout and retry || Confirm with a thread dump
+QP: 6
+QZ: pick : code : Which counter scales best under heavy contention?
+QO: LongAdder || synchronized int || volatile int || AtomicInteger
+QF: LongAdder spreads updates across cells and sums on read.
+QP: 5
+QZ: pick : follow : When do you need ReentrantLock instead of synchronized?
+QO: You need tryLock with a timeout || You want shorter code || You lock a static method || Always — it's faster
+QF: tryLock, fairness, interruptible waits and multiple conditions are the reasons.
+QP: 4
+QZ: explain : follow : Explain happens-before.
+QK: A JMM rule: if A happens-before B, B sees A's writes || Created by locks, volatile, thread start/join || Without it, values can be stale or reordered
+QP: 2
+
+@ 8
+## ThreadPoolExecutor settings
+TAG: often
+L: S
+K: core size, max size, keep-alive, the work queue and the rejection policy decide how a pool behaves under load.
+H: Core: threads kept even when idle.
+H: Queue: tasks wait here once core threads are busy.
+H: Max: extra threads only start when the queue is full.
+H: Reject: when queue and max are full — Abort (default) or CallerRuns.
+W: With an unbounded queue, max size is never reached. `Executors.newFixedThreadPool` uses an unbounded queue; `newCachedThreadPool` creates unbounded threads.
+EX:
+```
+new ThreadPoolExecutor(8, 16, 60, SECONDS,
+    new ArrayBlockingQueue<>(500),
+    new ThreadPoolExecutor.CallerRunsPolicy());
+```
+S: In production I build the pool explicitly with a bounded queue and a rejection policy, so overload is visible instead of an OOM.
+F: How do you size it?
+F: What does CallerRunsPolicy do?
+CK: When does a ThreadPoolExecutor grow past core size? || Only when the queue is full.
+X: Bounded queue + explicit rejection; max only used when queue is full.
+R: api, jcip
+
+## Sizing a pool
+TAG: often
+L: S
+K:
+- CPU-bound: about the number of cores.
+- I/O-bound: cores × (1 + wait time / compute time).
+S: I start from the formula, then load-test and watch queue length and latency.
+CK: A task waits 90 ms on I/O and computes 10 ms on an 8-core box. Rough pool size? || 8 × (1 + 90/10) = 80.
+X: CPU ≈ cores; I/O ≈ cores × (1 + wait/compute).
+R: jcip
+
+## Futures and task errors
+TAG: core
+L: S
+K: `submit` returns a Future; an exception in the task is stored and only thrown (as ExecutionException) when you call `get()`.
+W: If nobody calls `get()`, the failure is silent. `execute()` instead sends it to the thread's uncaught handler.
+H: Stop: `shutdown()` lets queued tasks finish; `shutdownNow()` interrupts and returns them.
+H: Wait: `awaitTermination` or, since Java 19, try-with-resources on the executor.
+CK: Where does an exception from a submitted task go? || Into the Future; get() throws ExecutionException.
+X: submit hides errors until get(); shutdown vs shutdownNow.
+R: api
+
+## CompletableFuture composition
+TAG: often
+L: S
+V: Java 8
+K: Chain async steps without blocking: `thenApply` maps, `thenCompose` flattens, `thenCombine` joins two, `allOf` waits for many.
+EX:
+```
+var user = supplyAsync(() -> users.get(id), pool);
+var orders = supplyAsync(() -> orders.of(id), pool);
+Profile p = user.thenCombine(orders, Profile::new)
+                .orTimeout(2, SECONDS)
+                .join();
+```
+T: Method | When
+T: `thenApply` | transform the result
+T: `thenCompose` | next step returns a CompletableFuture
+T: `thenCombine` | merge two independent results
+T: `exceptionally` / `handle` | fallback on error
+W: Without an executor argument, async stages run on the common ForkJoinPool.
+S: I fan out independent calls with supplyAsync on my own pool, combine them, and always add a timeout.
+CK: thenApply or thenCompose when the function returns a CompletableFuture? || thenCompose.
+X: apply = map · compose = flatMap · combine = zip · always pass an executor + timeout.
+R: api
+
+## Synchronizers and queues
+TAG: core
+L: S
+K: CountDownLatch waits for N events once; CyclicBarrier makes N threads meet repeatedly; Semaphore limits concurrent access; BlockingQueue hands work between threads.
+T: Tool | Use
+T: `CountDownLatch` | wait until N tasks finish (one use)
+T: `CyclicBarrier` | N threads wait for each other (reusable)
+T: `Semaphore` | max N concurrent users of a resource
+T: `BlockingQueue` | producer–consumer handoff
+CK: Limit calls to a partner API to 10 at a time. Which tool? || Semaphore(10).
+X: Latch = wait for N · Barrier = meet · Semaphore = limit · BlockingQueue = handoff.
+R: api
+
+## Context in thread pools
+TAG: core
+L: S
+K: ThreadLocal-based context (MDC request id, security context, transactions) does not follow a task into a pool thread.
+S: I capture the context when submitting and restore it in the task, or use a decorating executor (Spring's TaskDecorator).
+CK: Why do logs lose the request id inside @Async code? || MDC is thread-local; the pool thread never got it.
+X: Thread-local context doesn't cross into pools — copy it in.
+R: jcip
+
+QZ: pick : often : A pool has core 4, max 10 and an unbounded queue. How many threads under heavy load?
+QO: 4 || 10 || Unlimited || 14
+QF: Extra threads only start when the queue is full, and an unbounded queue never fills.
+QP: 1
+QZ: pick : code : Which combines two independent futures?
+QO: thenCombine || thenCompose || thenApply || exceptionally
+QF: thenCompose is for a dependent step that returns a future.
+QP: 4
+QZ: bug : code : Why do failures vanish?
+QC:
+```
+executor.submit(() -> sendInvoice(id));
+// nothing else
+```
+QO: The exception is stored in the ignored Future || submit can't run lambdas || sendInvoice must be static || It doesn't vanish
+QF: Call get(), use execute(), or handle errors inside the task.
+QP: 3
+QZ: explain : often : How do you size a thread pool?
+QK: CPU-bound: about the number of cores || I/O-bound: cores × (1 + wait/compute) || Validate with load tests and queue metrics
+QP: 2
+QZ: pick : code : Wait until 5 workers have each finished once.
+QO: CountDownLatch(5) || CyclicBarrier(5) || Semaphore(5) || Exchanger
+QF: A latch counts down once per finished task.
+QP: 5
+QZ: explain : follow : Why avoid Executors.newFixedThreadPool in production?
+QK: It uses an unbounded queue || Overload grows memory until OOM instead of rejecting || Build a ThreadPoolExecutor with a bounded queue and rejection policy
+QP: 1
+
+@ 9
+## What a virtual thread is
+TAG: often
+L: S
+V: Java 21
+K: A lightweight thread scheduled by the JVM onto a few carrier threads. When it blocks on I/O it unmounts, freeing the carrier.
+EX:
+```
+try (var ex = Executors.newVirtualThreadPerTaskExecutor()) {
+  for (var id : ids) ex.submit(() -> fetch(id));
+}   // waits for all tasks
+```
+S: Virtual threads make thread-per-request cheap again for blocking I/O, so I keep simple blocking code instead of going reactive.
+F: How is this different from reactive programming?
+CK: What happens to the carrier thread when a virtual thread blocks on a socket? || The virtual thread unmounts and the carrier runs other work.
+X: Cheap threads for blocking I/O; one per task, never pooled.
+R: jep444
+
+## When virtual threads don't help
+TAG: often
+L: S
+V: Java 21
+K: They add concurrency, not speed: CPU-bound work gains nothing. Scarce resources still need limits.
+H: Don't pool them: create one per task.
+H: Limit resources: a Semaphore or the DB pool caps real concurrency.
+H: Mind ThreadLocals: millions of threads × big ThreadLocals = lots of memory.
+W: A million virtual threads still share, say, 20 DB connections — size the pool for the database.
+CK: Should you pool virtual threads? || No. Create one per task; limit resources with semaphores.
+X: Not for CPU work; don't pool; still limit DB/API access.
+R: jep444
+
+## Pinning
+TAG: core
+L: X
+V: Java 21
+K: A pinned virtual thread can't unmount while blocked. Blocking inside `synchronized` pinned it until Java 24; native calls still do.
+S: On Java 21–23 I replace hot synchronized blocks around I/O with ReentrantLock; from Java 24 that's no longer needed.
+CK: Which Java version stopped synchronized from pinning? || Java 24.
+X: Pinning = can't unmount; synchronized fixed in 24.
+R: jep444, jep
+
+## Structured concurrency and scoped values
+TAG: core
+L: X
+V: Java 21
+K: Structured concurrency runs subtasks as one unit that fails and cancels together (still preview in 25). Scoped values pass immutable context down a call tree (final in 25).
+S: They're the virtual-thread replacements for ad-hoc futures and ThreadLocal.
+CK: What replaces ThreadLocal for virtual threads? || ScopedValue.
+X: StructuredTaskScope (preview) · ScopedValue (final in 25).
+R: jep
+
+QZ: pick : often : What do virtual threads improve?
+QO: Throughput of blocking I/O work || Speed of CPU-heavy work || Memory of each object || GC pause times
+QF: They let many blocking tasks wait cheaply.
+QP: 1
+QZ: pick : code : You have 100k tasks that each call a REST API. Best executor on Java 21?
+QO: newVirtualThreadPerTaskExecutor() || newFixedThreadPool(100000) || newCachedThreadPool() || parallelStream
+QF: One virtual thread per task — and limit concurrent calls with a Semaphore.
+QP: 1
+QZ: explain : follow : What still needs a limit when you use virtual threads?
+QK: Database connections (pool size) || Calls to partner APIs (semaphore / rate limit) || Memory used by ThreadLocals
+QP: 2
+QZ: pick : follow : What is pinning?
+QO: A virtual thread that can't unmount while blocked || A thread bound to one CPU core || A thread stuck in GC || A deadlocked thread
+QF: Classic cause: blocking inside synchronized before Java 24.
+QP: 3

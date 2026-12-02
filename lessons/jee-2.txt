@@ -1,0 +1,151 @@
+// Jakarta EE deck — additions (appended to their chapters).
+
+@ 1
+## Session replication and clusters
+TAG: core
+L: S
+K: Clustered servers replicate HTTP sessions or rely on sticky sessions at the load balancer. Replicated attributes must be Serializable and small.
+W: Big session objects slow every request in a replicated cluster.
+CK: What must be true of objects stored in a replicated session? || Serializable (and small).
+X: Sticky or replicated sessions; keep them small and Serializable.
+R: jtut
+
+## Why containers replace big app servers
+TAG: core
+L: S
+K: Boot or Quarkus apps ship as one self-contained JAR that starts fast and scales per service; a shared app server couples many apps to one runtime and one upgrade cycle.
+CK: Name one advantage of a self-contained JAR over a shared app server. || Independent deploys and upgrades, fast startup, per-service scaling.
+X: Self-contained JARs decouple deploys and upgrades.
+R: jtut
+
+@ 2
+## Async servlets and listeners
+TAG: core
+L: S
+K: `startAsync()` frees the container thread while slow work runs; a `ServletContextListener` runs code at startup and shutdown.
+CK: What does startAsync() free up? || The container's request thread while the response is produced later.
+X: startAsync frees threads; ServletContextListener for start/stop.
+R: jspec
+
+@ 3
+## Bean discovery and lifecycle callbacks
+TAG: core
+L: S
+K: `beans.xml` with `bean-discovery-mode="annotated"` makes only classes with a scope annotation into beans. `@PostConstruct` runs after injection; `@PreDestroy` before destruction.
+CK: Why isn't my class injectable? || With annotated discovery it needs a bean-defining (scope) annotation.
+X: Annotated discovery needs a scope; @PostConstruct after injection.
+R: jspec
+
+@ 4
+## Validating REST input
+TAG: core
+L: M
+K: Put `@Valid` on a resource method parameter; violations return 400 automatically. Group query and header params with `@BeanParam`.
+CK: What status does a Bean Validation failure on a REST parameter give? || 400 Bad Request.
+X: @Valid on params → 400.
+R: jspec
+
+@ 5
+## Method validation
+TAG: core
+L: S
+K: CDI beans and REST resources validate method parameters and return values, so constraints can live on service methods too.
+EX:
+```
+public @NotNull Order place(@Valid NewOrder in, @Positive int qty) { ... }
+```
+CK: Can constraints check a method's return value? || Yes — method validation covers parameters and return values.
+X: Constraints on params and return values.
+R: jspec
+
+@ 6
+## Lifecycle callbacks on entities
+TAG: core
+L: M
+K: `@PrePersist`, `@PreUpdate`, `@PostLoad` and friends run at entity events — e.g. setting audit timestamps.
+EX:
+```
+@PrePersist void onCreate() {
+    createdAt = Instant.now();
+}
+@PreUpdate  void onUpdate() {
+    updatedAt = Instant.now();
+}
+```
+W: Entities need a no-arg constructor (can be protected) because the provider creates them by reflection.
+CK: Which callback sets createdAt automatically? || @PrePersist.
+X: @PrePersist/@PreUpdate for audit fields; no-arg constructor.
+R: jpaspec
+
+@ 7
+## Composite keys and join entities
+TAG: core
+L: S
+K: Map composite keys with `@EmbeddedId` (or `@IdClass`). A many-to-many with extra columns becomes its own entity with two `@ManyToOne`s.
+EX:
+```
+@Entity class Enrollment {
+  @EmbeddedId EnrollmentId id;
+  @ManyToOne @MapsId("studentId") Student student;
+  @ManyToOne @MapsId("courseId") Course course;
+  String grade;
+}
+```
+W: Prefer `Set` for `@ManyToMany`; removing from a List mapping deletes and re-inserts all join rows.
+CK: How do you map a many-to-many that needs a grade column? || A join entity with two @ManyToOne relationships.
+X: @EmbeddedId · join entity for extra columns · Set for ManyToMany.
+R: jpaspec, hpjp
+
+## Converters and element collections
+TAG: core
+L: S
+K: `AttributeConverter` maps a Java type to a column (Money → BigDecimal). `@ElementCollection` stores a collection of values in a side table without its own entity.
+CK: Map a `Set<String> tags` without a Tag entity. || @ElementCollection.
+X: AttributeConverter for custom types; @ElementCollection for value lists.
+R: jpaspec
+
+@ 8
+## Measuring queries and lazy one-to-one
+TAG: core
+L: X
+K: Count statements with Hibernate statistics or a datasource proxy in tests. A lazy `@OneToOne` on the inverse side usually loads eagerly anyway, because Hibernate must know if it's null.
+CK: How do you catch an N+1 regression automatically? || Assert the number of SQL statements in a test (statistics or datasource proxy).
+X: Assert query counts; inverse OneToOne is often eager.
+R: hib, hpjp
+
+@ 10
+## Application exceptions and setRollbackOnly
+TAG: core
+L: S
+K: In EJB, a checked exception (or one marked `@ApplicationException`) doesn't roll back by default; call `setRollbackOnly()` to roll back without throwing.
+CK: How do you roll back an EJB transaction without throwing? || ctx.setRollbackOnly().
+X: @ApplicationException(rollback = true) · setRollbackOnly().
+R: jspec
+
+@ 11
+## MicroProfile JWT, OpenAPI, Rest Client
+TAG: core
+L: S
+K: MP JWT validates bearer tokens and maps groups to roles for `@RolesAllowed`; MP OpenAPI generates `/openapi`; MP Rest Client turns an annotated interface into an HTTP client.
+EX:
+```
+@RegisterRestClient(configKey = "orders")
+@Path("/orders")
+public interface OrderClient {
+  @GET @Path("/{id}") Order get(@PathParam("id") long id);
+}
+```
+CK: Which MicroProfile spec gives you a typed REST client? || MicroProfile Rest Client.
+X: MP JWT roles · MP OpenAPI · MP Rest Client interfaces.
+R: mp
+
+@ 7
+QZ: pick : code : A many-to-many needs an extra "grade" column. How do you map it?
+QO: A join entity with two @ManyToOne || @ManyToMany with @Column || @ElementCollection || Two @OneToOne
+QF: Join tables with data become entities.
+QP: 7
+@ 6
+QZ: pick : code : Fill createdAt automatically on insert.
+QO: @PrePersist method || @PostLoad method || A database trigger only || @Version
+QF: Lifecycle callbacks run at entity events.
+QP: 5

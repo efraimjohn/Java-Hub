@@ -1,0 +1,740 @@
+// AI with Java deck, part 3 (2026-11-14): chapters 9-11 and the deck's look-alikes.
+// Python snippets were run on Python 3.13 (NumPy 2, pandas 3). ONNX Runtime, DJL and Tribuo code follows their docs and was not run.
+
+@ 8
+## Token cost and budgets
+Q: What does an AI feature cost to run?
+TAG: often
+L: M
+K: Hosted models charge per token, with separate prices for input and output. Output tokens usually cost several times more than input tokens. Cost per request is small; cost per month is what you must estimate.
+EX:
+```
+// prices are per one million tokens; take the real ones from your provider's price page
+static BigDecimal costOf(long inputTokens, long outputTokens, BigDecimal inPrice, BigDecimal outPrice) {
+    BigDecimal million = BigDecimal.valueOf(1_000_000);
+    return inPrice.multiply(BigDecimal.valueOf(inputTokens))
+        .add(outPrice.multiply(BigDecimal.valueOf(outputTokens)))
+        .divide(million, 6, RoundingMode.HALF_UP);
+}
+
+// 2,000 input + 500 output tokens at 3.00 and 15.00 per million
+costOf(2_000, 500, new BigDecimal("3.00"), new BigDecimal("15.00"));     // 0.013500
+```
+H: Estimate: tokens per request × requests per day × price. Do this before you build, with real prompt sizes.
+H: What grows the bill: long system prompts, full chat history, many RAG chunks, agent loops (every step re-sends the whole conversation).
+H: Controls: a max tokens limit per answer, a per-user daily quota, a spending cap at the provider, and an alert.
+H: Measure: record the `usage` numbers of every call with the feature and user, so you can see who and what spends.
+S: I estimate monthly cost from real token counts before building, log usage per feature, and enforce quotas and provider spending caps.
+CK: Name three things that increase the input tokens of each request. || A long system prompt, the re-sent chat history, retrieved RAG chunks (also tool definitions and tool results).
+X: Cost = input tokens × price + output tokens × price. Log usage; quotas and caps.
+R: oai
+DR: out : Monthly cost estimate.
+DC:
+```
+long requestsPerDay = 10_000, inputTokens = 1_500, outputTokens = 300;
+double inPrice = 1.0, outPrice = 5.0;                        // per million tokens
+double perRequest = (inputTokens * inPrice + outputTokens * outPrice) / 1_000_000;
+System.out.printf("%.4f %.0f%n", perRequest, perRequest * requestsPerDay * 30);
+```
+DO: 0.0030 900 || 0.0030 90 || 0.0018 540 || 0.3000 90000
+DF: Per request: (1,500 × 1 + 300 × 5) / 1,000,000 = 0.003. Per month: 0.003 × 10,000 × 30 = 900. A fraction of a cent per call becomes a real monthly bill.
+
+## Latency
+TAG: often
+L: M
+K: A model call takes seconds, not milliseconds, and the time grows with the length of the answer. Design the feature around that instead of hoping it will be fast.
+T: Technique | Effect
+T: Streaming | The user sees the first words quickly
+T: Shorter answers | Output length is the main driver of time
+T: Smaller model | Faster and cheaper, if it passes your tests
+T: Parallel calls | Independent calls run at the same time
+T: Background job | Long tasks return a job id; the user is notified when done
+EX:
+```
+// two independent model calls at the same time, on virtual threads (Java 21)
+try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+    Future<String> summary   = executor.submit(() -> summarise(text));
+    Future<String> sentiment = executor.submit(() -> classify(text));
+    return new Analysis(summary.get(), sentiment.get());
+}
+```
+H: Two numbers: **time to first token** (how soon text appears) and total time. Streaming improves the first.
+H: Threads: a blocked platform thread per slow call does not scale. Virtual threads or reactive calls fit this workload.
+W: Never hold a database transaction or a lock open across a model call.
+S: I treat model calls as slow I/O: stream to users, keep outputs short, run independent calls in parallel, and move long work to background jobs.
+CK: Which number does streaming improve: time to first token or total time? || Time to first token.
+X: Seconds, not ms. Stream, shorten output, smaller model, parallelise, background jobs.
+R: api
+
+## Caching
+TAG: core
+L: M
+K: The cheapest model call is the one you do not make. Cache complete answers for repeated questions, and use the provider's **prompt caching** for long prompt parts that repeat.
+T: Cache | Stores | Good for
+T: Exact answer cache | Answer keyed by a hash of model + prompt | Repeated identical requests: classification, FAQ
+T: Semantic cache | Answer keyed by the question's embedding | Questions asked in different words. Risk: a wrong match
+T: Provider prompt caching | The provider reuses a repeated prompt prefix at a lower price | Long system prompts and documents sent on every call
+EX:
+```
+private final Map<String, String> cache = new ConcurrentHashMap<>();
+
+String classify(String ticket) {
+    String key = MODEL + "|" + PROMPT_VERSION + "|" + ticket.strip().toLowerCase();
+    return cache.computeIfAbsent(key, k -> chatApi.ask(SYSTEM_PROMPT, ticket));
+}
+```
+H: Key: include the model name and the prompt version, or a prompt change keeps serving old answers.
+H: Do not cache: answers that depend on the user, on live data, or on the date.
+H: Prefix order: for provider caching, put the stable text first (instructions, documents) and the changing text last.
+W: A semantic cache can return an answer to a different question that only looks similar. Use a strict threshold and never for personal data.
+CK: Why include the prompt version in the cache key? || Otherwise answers produced by the old prompt keep being returned after the prompt changes.
+X: Cache answers (exact or semantic) and prompt prefixes. Key = model + prompt version + input.
+R: sai
+
+## Rate limits and fallbacks
+TAG: core
+L: S
+K: Providers limit requests and tokens per minute, and they have outages. Protect your service the same way as for any remote dependency: limit, retry, break the circuit, fall back.
+T: Pattern | Use
+T: Client-side rate limiter | Stay under the provider's limit instead of collecting 429 errors
+T: Retry with backoff | Short problems (chapter 2)
+T: Circuit breaker | Stop calling a failing provider for a while
+T: Fallback | A second model or provider, a cached answer, or a clear "try again later"
+T: Queue | Batch work that is not urgent runs at a controlled rate
+EX:
+```
+String ask(String question) {
+    try {
+        return primary.ask(SYSTEM, question);
+    } catch (RuntimeException e) {
+        log.warn("primary model failed, using fallback", e);
+        return fallback.ask(SYSTEM, question);          // a second model behind the same interface
+    }
+}
+```
+H: Resilience4j: the same library you use for REST clients works here (rate limiter, retry, circuit breaker, time limiter).
+H: Degrade: decide what the feature does with no model at all. A search page can show plain results without the summary.
+W: Test the fallback model against your evaluation set too. A different model can break your output format.
+S: I wrap model calls with a rate limiter, retries and a circuit breaker, and I define a fallback, so a provider outage degrades one feature and not the whole service.
+CK: The provider is down for ten minutes. What stops your service from making thousands of doomed calls? || A circuit breaker: after repeated failures it stops calling for a while and uses the fallback.
+X: Rate limiter + retry + circuit breaker + fallback. Plan the no-model behaviour.
+R: sai
+
+## Observability
+Q: What do you log and measure for an AI feature?
+TAG: often
+L: S
+K: You cannot fix what you cannot see. For every model call record what was sent, what came back, how long it took and what it cost.
+T: Record | Why
+T: Prompt version and model | To know which change caused a difference
+T: Input and output tokens | Cost and context size
+T: Latency and time to first token | User experience
+T: Finish reason and errors | Cut-off answers, refusals, 429s
+T: Retrieved chunks and tool calls | To debug RAG and agents
+T: User feedback (thumbs up or down) | A real quality signal
+H: Tracing: one trace per user request with a span for each model call, retrieval and tool call. Spring AI reports metrics and traces through Micrometer.
+H: Privacy: prompts contain user data. Mask personal data, limit who can read the logs, and set a retention period.
+S: I trace each request through retrieval, model and tool calls, with tokens, latency and prompt version on every span, and I treat prompt logs as sensitive data.
+CK: Why log the prompt version with every call? || To connect a change in quality, cost or errors to the prompt change that caused it.
+X: Per call: model, prompt version, tokens, latency, finish reason, chunks, tools, feedback. Mask personal data.
+R: sai
+
+## Testing and evals
+Q: How do you test something that answers differently each time?
+TAG: often
+L: S
+K: An **eval** is a test set for model behaviour: inputs, a way to score the output, and a pass rate you track over time. It replaces exact-match assertions.
+T: Check | How | Use for
+T: Code check | Parse JSON, match a regex, compare a label, look for a required fact | Anything with a definite right answer
+T: Model as judge | A second model scores the answer against written criteria | Tone, helpfulness, faithfulness
+T: Human review | People rate a sample | Calibrating the other two
+EX:
+```
+record EvalCase(String input, String expectedLabel) {}
+
+static double passRate(List<EvalCase> cases, Function<String, String> classifier) {
+    long passed = cases.stream()
+        .filter(c -> classifier.apply(c.input()).strip().equalsIgnoreCase(c.expectedLabel()))
+        .count();
+    return (double) passed / cases.size();
+}
+// in CI: fail the build when the rate falls below the agreed threshold
+```
+H: When to run: on every change to the prompt, model, retrieval settings or tools.
+H: Threshold, not perfection: require a pass rate such as 90%, and look at each newly failing case.
+H: Grow it: every production failure becomes a new case.
+S: I keep an eval set with code-based checks where possible and a judge model for the rest, track the pass rate per change, and add every production failure to it.
+CK: A model update is released. How do you know your feature still works? || Run the eval set against the new model and compare the pass rate with the old one before switching.
+X: Eval = cases + scoring + pass rate. Code checks first, judge model second, humans to calibrate.
+R: sai
+
+## Security checklist
+TAG: often
+L: S
+K: An LLM feature adds new ways to be attacked on top of the usual web risks. The OWASP Top 10 for LLM Applications is the standard list.
+T: Risk | Defence
+T: Prompt injection | Least privilege, validated tool arguments, human approval (chapter 3 and 8)
+T: Sensitive data disclosure | Filter retrieval by the user's permissions; do not put secrets in prompts; mask personal data
+T: Unsafe output handling | Treat model output as untrusted: escape HTML, never run it as SQL or shell
+T: Excessive agency | Narrow tools, read-only by default, step limits
+T: Unbounded consumption | Quotas, max tokens, rate limits, spending caps
+T: Supply chain | Review models, libraries and MCP servers like any dependency
+H: Data to the provider: know what leaves your network and whether the provider may keep it or train on it. Check the contract and local data-privacy law.
+H: System prompt: assume users can read it. Never put keys or private rules there.
+S: I apply the OWASP LLM Top 10: untrusted input and output, least privilege for tools, permission-aware retrieval, consumption limits, and a clear view of what data goes to the provider.
+CK: The model returns HTML that your page inserts directly. Which risk is this? || Unsafe output handling: model output is untrusted and must be escaped or sanitised (it can carry a script).
+X: OWASP LLM Top 10: injection, data leaks, unsafe output, excessive agency, consumption, supply chain.
+R: owasp
+
+## Choosing a model
+TAG: core
+L: M
+K: Choose a model by testing candidates on your own eval set and comparing quality, speed and cost. Public rankings measure other people's tasks.
+H: 1. Requirements: quality bar, latency, budget, data rules (may the data leave the country or the company?).
+H: 2. Shortlist: one large, one medium and one small model.
+H: 3. Run the eval set on each and record pass rate, latency and cost per request.
+H: 4. Pick the cheapest one that passes. Re-run when a new model appears.
+T: Need | Lean towards
+T: Hard reasoning, long documents | A large hosted model
+T: High volume, simple task | A small, fast model
+T: Data may not leave your network | A self-hosted open-weights model
+T: Mixed traffic | Route: a small model first, a large one for hard cases
+H: Stay portable: keep the provider behind an interface (or Spring AI / LangChain4j) so a switch is a configuration change.
+W: Hosted model versions are retired on a schedule. Pin an exact version, and plan a re-test when it is deprecated.
+S: I pick models with my own eval set, choosing the cheapest that meets the quality bar, and keep the provider swappable because models change every few months.
+CK: Two models both pass your eval set. How do you choose? || Take the cheaper and faster one; re-evaluate when prices or models change.
+X: Your eval set decides. Cheapest model that passes. Pin versions; stay portable.
+R: sai
+
+IQ: often : S : How do you take an LLM feature to production?
+IA: Put the model behind an interface with timeouts, retries, a circuit breaker and a fallback; add quotas and cost tracking; log tokens, latency and prompt versions; build an eval set that runs on every change; and apply the LLM security checklist.
+IE: Cost: estimate from real token counts, cap spending, cache where safe.
+IE: Quality: evals instead of exact-match tests, plus user feedback.
+IE: Safety: least-privilege tools, permission-aware retrieval, output treated as untrusted.
+IN: Which of these would you do first if you had one week?
+
+IQ: often : S : How do you test and monitor a non-deterministic feature?
+IA: With evals before release and observability after it. Evals score outputs by properties or by a judge model and track a pass rate; in production I log prompts, tokens, latency, finish reasons and user feedback.
+IE: Unit tests still cover my own code, using a fake model.
+IE: Every production failure becomes an eval case.
+IN: How do you check that a judge model's scores are trustworthy?
+
+IQ: follow : M : How would you reduce the cost of an expensive LLM feature?
+IA: Measure first, then cut tokens and calls: shorter prompts and history, fewer and better RAG chunks, a max tokens limit, a smaller model for easy cases, caching of repeated answers and prompt prefixes, and batch processing for work that is not urgent.
+IE: Check each change against the eval set so quality does not drop unnoticed.
+IN: When does routing between a small and a large model pay off?
+
+QZ: pick : often : Which usually costs more per token on a hosted model?
+QO: Output tokens || Input tokens || They always cost the same || Tokens are free; requests are charged
+QF: Output is generated one token at a time and is normally priced several times higher than input.
+QP: 1
+QZ: pick : often : What replaces `assertEquals` on model text?
+QO: An eval set scored by properties or a judge, with a pass rate || Running the same test five times || Setting temperature to 0 || A larger context window
+QF: Output varies, so you score it against criteria and track the pass rate.
+QP: 6
+QZ: bug : code : Answers stay the same after the team improves the prompt. Why?
+QC:
+```
+String classify(String ticket) {
+    return cache.computeIfAbsent(ticket, k -> chatApi.ask(SYSTEM_PROMPT, ticket));
+}
+```
+QO: The cache key has no prompt version, so old answers are still served || `computeIfAbsent` never calls the model || The ticket must be lower case || The cache needs a TTL of zero
+QF: Include the model and prompt version in the key (or clear the cache) when the prompt changes.
+QP: 3
+QZ: pick : follow : The model's answer is inserted into a web page as HTML. Which risk is this?
+QO: Unsafe output handling || Unbounded consumption || Excessive agency || Rate limiting
+QF: Model output is untrusted input to the rest of your system. Escape or sanitise it.
+QP: 7
+QZ: explain : often : How do you choose a model for a feature?
+QK: Write down quality, latency, cost and data requirements || Test a large, a medium and a small candidate on your own eval set || Pick the cheapest one that passes || Keep the provider swappable and re-test when models change
+QP: 8
+
+@ 9
+## Machine learning beyond LLMs
+TAG: core
+L: M
+K: Most machine learning in business is not chat. A **classic ML** model takes a row of numbers (features) and returns a label or a number. It is small, fast, cheap and often the better tool.
+T: Task | Example | Typical model
+T: Classification | Is this transaction fraud? | Gradient-boosted trees, logistic regression
+T: Regression | What will this customer spend next month? | Linear regression, boosted trees
+T: Clustering | Group similar customers | k-means
+T: Anomaly detection | Unusual server behaviour | Isolation forest
+T: | Classic ML | LLM
+T: Input | A table of numbers | Text, images
+T: Answer time | Under a millisecond to a few milliseconds | Seconds
+T: Cost per call | Almost nothing | Per token
+T: Needs | Your own labelled data and training | A prompt
+S: For structured data with a clear target, such as fraud scores or forecasts, I use a classic ML model: it is faster, cheaper and easier to explain than an LLM.
+CK: You must score 5,000 card transactions per second for fraud. LLM or classic ML model? || A classic ML model: it answers in about a millisecond at almost no cost; an LLM is far too slow and expensive.
+X: Classic ML = features in, label/number out. Fast, cheap, needs your data. LLMs are for language.
+R: tribuo
+
+## Train in Python, serve in Java
+Q: How does a model trained in Python get into a Java service?
+TAG: often
+L: M
+K: Data scientists train in Python and export the model to a file. The common portable format is **ONNX**. The Java service loads that file and runs inference in-process, with no Python at run time.
+H: 1. Train: Python (scikit-learn, XGBoost, PyTorch).
+H: 2. Export: to an `.onnx` file, stored and versioned like an artifact.
+H: 3. Serve: Java loads the file once at start-up and calls it per request.
+T: Option | How | Trade-off
+T: In-process (ONNX Runtime, DJL) | The model runs inside the JVM | Fastest; your team owns the inference code
+T: Model server | A separate service (often Python) with a REST or gRPC API | Simple for data scientists; one more network hop and service
+T: Hosted endpoint | A cloud ML platform serves it | Least operations work; cost and lock-in
+W: The features must be computed exactly the same way in training and in serving. A small difference (units, scaling, a default for missing values) silently ruins the predictions.
+S: The usual split is train in Python, export to ONNX, serve in the JVM. The main risk is a mismatch between training features and serving features.
+CK: What is ONNX? || An open file format for trained models, so a model trained in one framework (usually in Python) can run in another runtime such as Java.
+X: Train (Python) → export ONNX → serve in Java. Keep feature computation identical.
+R: onnx
+
+## ONNX Runtime in Java
+TAG: core
+L: M
+K: **ONNX Runtime** is the engine that runs `.onnx` files. Its Java API has three main types: `OrtEnvironment`, `OrtSession` (the loaded model) and `OnnxTensor` (the input and output data).
+EX:
+```
+// dependency: com.microsoft.onnxruntime : onnxruntime
+OrtEnvironment env = OrtEnvironment.getEnvironment();
+OrtSession session = env.createSession("fraud-model.onnx", new OrtSession.SessionOptions());   // load once
+
+float[][] features = {{ 120.50f, 3f, 0f, 1f }};              // one row: amount, hour, isForeign, isNewDevice
+try (OnnxTensor input = OnnxTensor.createTensor(env, features);
+     OrtSession.Result result = session.run(Map.of("input", input))) {
+    float[][] scores = (float[][]) result.get(0).getValue();
+    float fraudScore = scores[0][0];
+}
+```
+H: Tensor: a multi-dimensional array of numbers. Here it has the shape [1 row, 4 features].
+H: Input name: `"input"` must match the name stored in the model file. Ask the person who exported it, or read it from `session.getInputNames()`.
+H: Lifecycle: create the session once and reuse it; a session can be used from many threads. Close tensors and results (they hold native memory).
+I: PC later: export a small scikit-learn model to ONNX in Python and load it with this code.
+CK: Why create the `OrtSession` once and not per request? || Loading the model is slow and uses memory. One session is reused, and it is safe to call from several threads.
+X: OrtEnvironment → OrtSession (load once) → OnnxTensor in → Result out. Close native resources.
+R: onnx
+
+## DJL and Tribuo
+TAG: core
+L: M
+K: Two Java libraries cover the rest. **DJL** (Deep Java Library) runs deep-learning models from PyTorch, TensorFlow or ONNX behind one Java API. **Tribuo** trains and runs classic ML models in pure Java.
+T: | DJL | Tribuo
+T: From | Amazon (open source) | Oracle Labs (open source)
+T: Best for | Running deep-learning models: images, text, embeddings | Training and running classic models on tabular data
+T: Trains in Java | Possible, but mostly used for inference | Yes
+T: Typical use | A local embedding or image model in a Java service | A classifier trained on your own CSV data
+EX:
+```
+// Tribuo: train a classifier from a CSV file, in Java
+var source  = new CSVLoader<>(new LabelFactory()).loadDataSource(Paths.get("tickets.csv"), "category");
+var split   = new TrainTestSplitter<>(source, 0.8, 1L);
+var train   = new MutableDataset<>(split.getTrain());
+var test    = new MutableDataset<>(split.getTest());
+
+Model<Label> model = new LogisticRegressionTrainer().train(train);
+var evaluation = new LabelEvaluator().evaluate(model, test);
+System.out.println(evaluation.accuracy());
+```
+H: DJL words: a `Criteria` describes the model you want, `ZooModel` is the loaded model, and a `Predictor` runs it.
+H: Honest view: Python has far more ML libraries, examples and people. These Java libraries are for teams that must stay on the JVM.
+CK: Which Java library would you use to train a simple classifier on tabular data without Python? || Tribuo.
+X: DJL = run deep-learning models in Java. Tribuo = train/run classic ML in Java.
+R: djl, tribuo
+
+## When to call a Python service instead
+TAG: often
+L: S
+K: Keep inference in the JVM when the model is a stable file and speed matters. Put it behind a Python service when the model changes often, needs Python-only libraries, or belongs to another team.
+T: Keep it in Java when | Use a Python service when
+T: The model exports cleanly to ONNX | The model needs Python libraries around it
+T: Latency budget is tight | A network hop is acceptable
+T: Your team owns the feature | Data scientists own and redeploy the model
+T: One deployable is preferred | The model needs a GPU and its own scaling
+EX:
+```
+# a minimal Python model service (FastAPI)
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+app = FastAPI()
+
+class Features(BaseModel):
+    amount: float
+    hour: int
+
+@app.post("/score")
+def score(f: Features) -> dict:
+    return {"fraud": 0.02 if f.amount < 1000 else 0.4}      # a real service calls model.predict here
+```
+H: Contract: define the request and response as a versioned API (OpenAPI), and include the model version in the response.
+H: From Java it is an ordinary REST call: timeouts, retries and a circuit breaker apply.
+S: I decide by ownership and change rate: a stable exported model runs in the JVM, while a model that data scientists retrain and redeploy lives in their Python service behind a versioned API.
+CK: Give two reasons to serve a model from a separate Python service. || It needs Python-only libraries or a GPU; the data science team owns and redeploys it often.
+X: Stable + fast → in-JVM (ONNX). Changing, Python-bound or separately owned → Python service with a versioned API.
+R: onnx
+
+IQ: follow : M : When would you use a classic ML model instead of an LLM?
+IA: For structured data with a clear target and labelled history: fraud scoring, churn, forecasting, ranking. It answers in milliseconds at almost no cost and is easier to explain and test. LLMs are for language tasks.
+IE: The cost is that you need your own data and a training process.
+IE: The two can work together: an LLM extracts fields from text and a classic model scores them.
+IN: How would such a model be deployed in a Java system?
+
+IQ: follow : S : A data science team hands you a trained model. How do you serve it from a Java backend?
+IA: Either load an exported ONNX file in-process with ONNX Runtime or DJL, or call the model as a separate service. I choose by latency needs, how often the model changes, and who owns it.
+IE: In-process: load once, reuse the session, keep feature computation identical to training.
+IE: Service: versioned API, timeouts, circuit breaker, model version in every response.
+IE: Either way: monitor predictions and input drift.
+IN: What is training-serving skew and how do you prevent it?
+
+QZ: pick : often : Which task fits a classic ML model better than an LLM?
+QO: Scoring thousands of transactions per second for fraud || Summarising a meeting transcript || Answering questions about a policy document || Translating an email
+QF: Tabular data, a clear target and tight latency point to classic ML. The others are language tasks.
+QP: 1
+QZ: pick : often : What is ONNX used for?
+QO: A portable file format so a model trained in Python can run in another runtime such as Java || A Java build tool for models || A vector database || A prompt template language
+QF: ONNX is the exchange format; ONNX Runtime is the engine that executes it.
+QP: 2
+QZ: pick : follow : Predictions are good in the notebook and bad in production with the same model file. Most likely cause?
+QO: The features are computed differently in serving than in training || The JVM is too slow || ONNX files expire || The model needs a larger context window
+QF: This is training-serving skew: different scaling, units or defaults for the same feature.
+QP: 2
+QZ: pick : often : Which Java library trains a classifier on tabular data without Python?
+QO: Tribuo || Jackson || Micrometer || Resilience4j
+QF: Tribuo is a Java ML library for classification, regression and clustering.
+QP: 4
+
+@ 10
+## Python for Java developers
+Q: What changes when a Java developer starts writing Python?
+TAG: core
+L: M
+K: Python has no braces, no semicolons and no declared types: indentation marks the blocks, and a variable can hold any type. The ideas you know (classes, lists, maps, exceptions) are all there with shorter syntax.
+T: Java | Python
+T: `int x = 5;` | `x = 5`
+T: `String s = "a" + n;` | `s = f"a{n}"`
+T: `if (x > 3) { ... } else { ... }` | `if x > 3:` then an indented block, `else:`
+T: `for (String s : list)` | `for s in items:`
+T: `for (int i = 0; i < 5; i++)` | `for i in range(5):`
+T: `List<String>`, `Map<String, Integer>` | `list`, `dict`
+T: `null`, `true`, `false` | `None`, `True`, `False`
+T: `&&`, `!`, and the two-bar "or" operator | `and`, `not`, `or`
+T: `public String name(int id) { ... }` | `def name(id: int) -> str:`
+T: `this` | `self` (written as the first parameter)
+T: `System.out.println(x)` | `print(x)`
+EX:
+```
+def total(prices: list[float], tax: float = 0.12) -> float:
+    result = 0.0
+    for p in prices:
+        if p > 0:
+            result += p
+    return round(result * (1 + tax), 2)
+
+print(total([100, 250.5, -3]))        # 392.56
+```
+H: Type hints: `: int` and `-> str` are optional notes for tools and readers. Python does not enforce them at run time.
+H: Run: `python file.py`. No compile step and no `main` method is needed.
+W: Indentation is syntax. Mixing tabs and spaces, or indenting one line wrongly, changes the meaning or is an error.
+I: Tablet: `pkg install python` in Termux, then type `python` for an interactive prompt and try each line.
+CK: How does Python mark the body of an `if` or a function? || With a colon and an indented block (no braces).
+X: No braces, no types required, indentation = blocks. list/dict, None/True/False, def, self.
+R: py
+DR: out : Division and types.
+DC:
+```
+a = 7 / 2
+b = 7 // 2
+c = "7" * 2
+print(a, b, c)
+```
+DO: 3.5 3 77 || 3 3 14 || 3.5 3.5 77 || 3.5 3 14
+DF: `/` is always true division (3.5), `//` is floor division (3), and a string times a number repeats the string ("77"). In Java, `7 / 2` is 3.
+
+## Lists, dicts and comprehensions
+TAG: core
+L: M
+K: `list` and `dict` are Python's `ArrayList` and `HashMap`, built into the syntax. A **comprehension** builds a list or dict in one line: it is the everyday replacement for a stream with `map` and `filter`.
+PC:
+```
+nums = [1, 2, 3, 4, 5, 6]
+evens_squared = [n * n for n in nums if n % 2 == 0]
+ages = {"ana": 31, "ben": 27}
+print(evens_squared, nums[-1], nums[1:3], ages.get("cy", 0))
+```
+PO: [4, 16, 36] 6 [2, 3] 0 || [4, 16, 36] 6 [2, 3, 4] 0 || [1, 9, 25] 6 [2, 3] None || [4, 16, 36] 5 [1, 2] 0
+PF: The comprehension keeps the even numbers and squares them. `nums[-1]` is the last element. The slice `[1:3]` takes index 1 and 2 (the end is excluded). `get` returns the default 0 because "cy" is not a key.
+T: Java | Python
+T: `list.stream().filter(...).map(...).toList()` | `[f(x) for x in items if cond(x)]`
+T: `list.get(0)`, `list.size()` | `items[0]`, `len(items)`
+T: `list.subList(1, 3)` | `items[1:3]`
+T: `map.getOrDefault(k, 0)` | `d.get(k, 0)`
+T: `map.entrySet()` loop | `for k, v in d.items():`
+T: `record Point(int x, int y)` | a `tuple` `(x, y)`, or a `@dataclass`
+EX:
+```
+words = ["rag", "agent", "tool", "rag", "tool", "rag"]
+counts = {}
+for w in words:
+    counts[w] = counts.get(w, 0) + 1
+top = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
+print(top[0])                      # ('rag', 3)
+```
+W: A list given as a default argument (`def add(x, items=[])`) is created once and shared by every call. Use `items=None` and create the list inside.
+CK: Write a comprehension for the lengths of the words in `words` that are longer than 3 letters. || `[len(w) for w in words if len(w) > 3]`
+X: list/dict literals, slices [a:b], negative index, comprehension = map + filter.
+R: py
+DR: out : The shared default argument.
+DC:
+```
+def add(x, items=[]):
+    items.append(x)
+    return items
+
+add(1)
+print(add(2))
+```
+DO: [1, 2] || [2] || [1] || It raises an error
+DF: The default list is created once, when the function is defined, and reused by every call. The second call appends to the same list. Use `items=None` and `if items is None: items = []`.
+
+## Virtual environments and pip
+TAG: often
+L: M
+K: `pip` installs packages, like Maven fetching dependencies. A **virtual environment** (venv) is a private folder of packages for one project, so projects do not break each other.
+EX:
+```
+python -m venv .venv                 # create the environment in the folder .venv
+source .venv/bin/activate            # use it in this shell   (Windows: .venv\Scripts\activate)
+pip install requests                 # install into this environment only
+pip freeze > requirements.txt        # write down the exact versions
+pip install -r requirements.txt      # recreate it on another machine
+deactivate
+```
+T: Java | Python
+T: Maven Central | PyPI (pypi.org)
+T: `pom.xml` | `requirements.txt` or `pyproject.toml`
+T: `mvn install` | `pip install -r requirements.txt`
+T: Dependencies kept per project by Maven | A venv per project
+T: A newer all-in-one build tool | `uv` or Poetry: environment, dependencies and lock file together
+W: `pip install` without an active environment installs into the system Python, and versions from different projects collide. Activate the venv first; add `.venv` to `.gitignore`.
+I: Tablet: venv and pip work in Termux. Pure-Python packages such as `requests` install normally; packages with native code (NumPy, pandas) may need Termux's own packages.
+CK: What problem does a virtual environment solve? || Each project gets its own package versions, so two projects that need different versions do not conflict.
+X: venv per project; pip install; requirements.txt = the pom. Activate before installing.
+R: py
+
+## The same chat call in Python
+TAG: often
+L: M
+K: The request and response are identical to chapter 2: only the language changes. In Python you either post JSON with `requests` or use the provider's client library, which is the common choice.
+EX:
+```
+import os, requests
+
+def ask(system: str, user: str) -> str:
+    res = requests.post(
+        os.environ["LLM_BASE_URL"] + "/chat/completions",
+        headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"]},
+        json={"model": "MODEL_NAME",
+              "messages": [{"role": "system", "content": system},
+                           {"role": "user", "content": user}]},
+        timeout=60,
+    )
+    res.raise_for_status()                      # an exception for 4xx and 5xx
+    return res.json()["choices"][0]["message"]["content"]
+
+print(ask("You are concise.", "What is a Python dict?"))
+```
+XE: With a client library
+```
+# pip install openai      (works with any server that accepts the same API shape)
+from openai import OpenAI
+
+client = OpenAI(base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"])
+res = client.chat.completions.create(
+    model="MODEL_NAME",
+    messages=[{"role": "user", "content": "What is a Python dict?"}],
+)
+print(res.choices[0].message.content)
+print(res.usage.total_tokens)
+```
+H: Compare: `json=` builds and escapes the body, and `res.json()` parses the answer into dicts and lists. No object mapper or classes are needed.
+H: Same rules: key from the environment, timeout, retries, `usage` logged.
+I: Tablet: this runs in Termux against a hosted API (`pip install requests`).
+I: PC later: set `LLM_BASE_URL=http://localhost:11434/v1` to use Ollama.
+CK: In the `requests` version, which line turns an HTTP 429 or 500 into an exception? || `res.raise_for_status()`.
+X: Same JSON, less code: requests.post(json=...) → res.json()["choices"][0]["message"]["content"].
+R: py, oai
+
+## Notebooks
+TAG: core
+L: M
+K: A **notebook** (Jupyter) is a document made of cells. You run one cell at a time and the result, table or chart appears under it. It is the standard tool for exploring data and trying prompts in Python.
+H: Cells: code cells run; text cells hold notes. Variables stay in memory between cells.
+H: Good for: exploring a dataset, comparing prompts, plotting results, sharing an experiment.
+H: Not for: production code. Move working code into `.py` files with tests.
+T: Where | What you need
+T: Google Colab | A browser and a Google account. Runs in the cloud, so it works on a tablet
+T: Jupyter on your PC | `pip install notebook`, then `jupyter notebook`
+T: VS Code | The Python and Jupyter extensions open `.ipynb` files directly
+W: Cells can be run in any order, so a notebook can show results that a clean run from top to bottom does not reproduce. Use "Restart and run all" before you trust or share it.
+I: Tablet: open Google Colab in the browser to use notebooks, NumPy and pandas now, with nothing to install.
+CK: Why can a notebook's displayed results be wrong even though no cell has an error? || Cells may have been run out of order or edited after running, so memory holds values that the cells as written would not produce.
+X: Notebook = runnable cells + output. Explore there; ship .py files. Colab works on a tablet.
+R: py
+
+## NumPy and pandas: a first look
+TAG: core
+L: M
+K: **NumPy** gives fast arrays and maths on whole arrays at once. **pandas** gives the `DataFrame`: a table in memory with named columns that you filter, group and join, like SQL in code.
+PC:
+```
+import numpy as np
+
+a = np.array([1, 2, 3])
+b = np.array([10, 20, 30])
+print(a * 2, a + b, a @ b, a.mean())
+```
+PO: [2 4 6] [11 22 33] 140 2.0 || [1 2 3 1 2 3] [11 22 33] 140 2.0 || [2 4 6] [1 2 3 10 20 30] 140 2 || [2 4 6] [11 22 33] [10 40 90] 2.0
+PF: Operations apply to every element: `a * 2` doubles each value and `a + b` adds matching positions (a Python list would repeat or join instead). `a @ b` is the dot product: 10 + 40 + 90 = 140. `mean()` returns a float.
+XE: pandas
+```
+import pandas as pd
+
+df = pd.DataFrame({
+    "team":  ["api", "web", "api", "web", "api"],
+    "calls": [120, 80, 200, 40, 100],
+    "cost":  [1.2, 0.8, 2.4, 0.3, 1.0],
+})
+big = df[df["calls"] >= 100]                       # WHERE calls >= 100
+print(len(big))                                    # 3
+print(df.groupby("team")["cost"].sum())            # GROUP BY team: api 4.6, web 1.1
+print(df.sort_values("cost", ascending=False).head(1)["team"].iloc[0])     # api
+```
+T: SQL | pandas
+T: `SELECT a, b FROM t` | `df[["a", "b"]]`
+T: `WHERE x > 5` | `df[df["x"] > 5]`
+T: `GROUP BY k` with `SUM(v)` | `df.groupby("k")["v"].sum()`
+T: `ORDER BY v DESC LIMIT 3` | `df.sort_values("v", ascending=False).head(3)`
+T: `JOIN` | `df.merge(other, on="id")`
+H: Why they matter: embeddings are NumPy arrays, datasets are DataFrames, and every ML library takes them as input.
+H: No loops: you write one expression for the whole column. Python loops over rows are slow and a sign to look for the built-in operation.
+I: Tablet: use Google Colab, where both are already installed.
+CK: What is a pandas DataFrame, in terms you already know? || A table in memory with named columns, queried in code much like SQL (filter, group, sort, join).
+X: NumPy = arrays + element-wise maths. pandas DataFrame = SQL-like table in memory.
+R: numpy, pandas
+
+## Your learning path to Python and ML
+TAG: core
+L: M
+K: You do not need to leave Java to start. Move in stages: use Python for AI application work first (the same concepts as this deck), then learn data handling, then classic ML, and only then deep learning.
+T: Stage | Learn | You can now
+T: 1. Python basics | Syntax, lists and dicts, functions, venv and pip | Read and write scripts
+T: 2. AI apps in Python | The chat call, structured output, a small RAG with LangChain or LlamaIndex | Do in Python what chapters 2 to 8 do in Java
+T: 3. Data | NumPy, pandas, notebooks, simple charts | Explore and clean a dataset
+T: 4. Classic ML | scikit-learn: train, test, evaluate | Build a classifier and export it to ONNX
+T: 5. Deep learning | PyTorch basics, Hugging Face models | Run and fine-tune open models
+T: Java (this deck) | Python counterpart
+T: Spring AI, LangChain4j | LangChain, LlamaIndex, or the provider's own client library
+T: `ChatClient` + `.entity(Record.class)` | A client call with a Pydantic model as the output type
+T: Spring Boot REST service | FastAPI
+T: Jackson + records | Pydantic
+T: JUnit | pytest
+T: Maven | pip with venv, or uv
+H: What transfers fully: tokens, prompts, embeddings, RAG, tools, agents, evals, cost and security. They are the same in every language.
+H: What is new: the Python ecosystem, and from stage 4 some statistics and linear algebra.
+I: Tablet: stages 1 to 3 are possible now with Termux and Google Colab.
+I: PC later: stages 4 and 5, plus the Java hands-on chapters (4, 5, 7 and 8).
+S: I am building AI application skills in Java, where I am productive, and adding Python in stages. The concepts are identical; Python opens the data and model-training side.
+CK: Which topics from this deck carry over to Python unchanged? || The concepts: tokens, prompting, embeddings, RAG, tools and agents, evals, cost, security. Only syntax and library names change.
+X: Stages: Python basics → AI apps → data (NumPy, pandas) → classic ML (scikit-learn) → deep learning (PyTorch).
+R: py, numpy, pandas
+
+IQ: follow : M : Why is Python the main language for AI and ML, and where does Java fit?
+IA: The research community and the main libraries (NumPy, pandas, scikit-learn, PyTorch) are in Python, and notebooks suit experiments, so training and data work happen there. Java fits where models are used inside business systems: calling model APIs, RAG, tools, and serving exported models in existing services.
+IE: The concepts are the same in both, so AI application skills transfer.
+IE: A common split is train in Python and serve in Java through ONNX or an API.
+IN: Would you rewrite a Java service in Python to add an AI feature?
+
+QZ: out : code : What does this Python code print?
+QC:
+```
+nums = [3, 8, 5, 10]
+print([n * 2 for n in nums if n > 4], nums[1:3])
+```
+QO: [16, 10, 20] [8, 5] || [6, 16, 10, 20] [8, 5] || [16, 10, 20] [8, 5, 10] || [8, 5, 10] [3, 8]
+QF: The comprehension keeps 8, 5 and 10 and doubles them. The slice `[1:3]` returns the elements at index 1 and 2.
+QP: 2
+QZ: pick : often : What is a Python virtual environment for?
+QO: Keeping each project's packages separate || Running Python inside the JVM || Making Python code faster || Compiling Python to bytecode
+QF: A venv is a private package folder per project, so versions do not collide.
+QP: 3
+QZ: bug : code : This function returns a longer list on every call. Why?
+QC:
+```
+def collect(item, bucket=[]):
+    bucket.append(item)
+    return bucket
+```
+QO: The default list is created once and shared between calls || `append` copies the list || Python lists cannot be defaults || `return` must come before `append`
+QF: Default values are evaluated once, at definition time. Use `bucket=None` and create the list inside the function.
+QP: 2
+QZ: pick : often : Which pandas expression matches `SELECT * FROM df WHERE calls >= 100`?
+QO: `df[df["calls"] >= 100]` || `df.where("calls >= 100")` || `df.select(calls >= 100)` || `df["calls" >= 100]`
+QF: A boolean expression inside the brackets keeps the rows where it is true.
+QP: 6
+QZ: explain : follow : What carries over from Java AI work to Python, and what is new?
+QK: Concepts carry over: tokens, prompts, embeddings, RAG, tools, agents, evals, cost, security || Library counterparts exist: LangChain or LlamaIndex, FastAPI, Pydantic, pytest || New: Python syntax and tooling (venv, pip, notebooks) || New later: NumPy, pandas, scikit-learn and PyTorch for data and training
+QP: 7
+
+LA: Training || Inference
+LD: Building the model's weights from data. Slow, costly, done by the model's maker. || Using the finished model to get an answer. This is what your application does.
+LH: Training makes it; inference uses it.
+LQ: Your service sends a prompt and reads the answer || Inference || Training
+
+LA: Token || Word
+LD: The unit a model reads and writes: a short word, part of a word, or punctuation. Limits and prices use it. || What people count. One word is often more than one token.
+LH: Bills and limits are in tokens.
+LQ: The unit of the context window || Token || Word
+
+LA: System message || User message
+LD: The developer's standing rules: role, tone, format. Sent with every call. || Input from the person or another system. Untrusted.
+LH: System = rules. User = input.
+LQ: "Answer only with valid JSON" belongs in the || System message || User message
+
+LA: Temperature || top-p
+LD: Scales how freely the model picks among likely tokens. Low is consistent, high is varied. || Limits the choice to the smallest set of tokens whose probabilities add up to p.
+LH: Tune one of them, not both.
+LQ: Usual first setting to lower for data extraction || Temperature || top-p
+
+LA: Chat model || Embedding model
+LD: Text in, text out. Writes answers. || Text in, vector out. Used to compare meaning and to search.
+LH: Chat writes; embedding measures.
+LQ: Model used to index document chunks for search || Embedding model || Chat model
+
+LA: RAG || Fine-tuning
+LD: Adds knowledge at question time by putting retrieved text in the prompt. Easy to update, can cite sources. || Changes the model's behaviour by more training on examples. Costly, must be repeated when things change.
+LH: RAG = knowledge. Fine-tuning = behaviour.
+LQ: Policies change monthly and answers must cite them || RAG || Fine-tuning
+
+LA: Tool || Agent
+LD: One function the model may ask your code to run. || A model in a loop that chooses which tools to call, step by step, until the task is done.
+LH: A tool is one call; an agent is the loop.
+LQ: A model plans and runs several steps by itself || Agent || Tool
+
+LA: Workflow || Agent
+LD: Your code fixes the order of the steps; the model is called at some of them. Predictable. || The model decides the next step. Flexible, less predictable, costs more.
+LH: Known steps → workflow.
+LQ: A fixed three-step approval process || Workflow || Agent
+
+LA: Spring AI || LangChain4j
+LD: Spring-only. Fluent `ChatClient`, advisors, Boot auto-configuration. || Framework-neutral Java. Annotated interfaces called AI Services.
+LH: Spring app → Spring AI. Anywhere else → LangChain4j.
+LQ: A Quarkus service needs model calls || LangChain4j || Spring AI
+
+LA: Vector search || Keyword search
+LD: Finds text with the same meaning, even with different words. || Finds text with the same words. Best for codes, ids and names.
+LH: Meaning vs exact words. Hybrid uses both.
+LQ: Finding the exact error code ORA-00942 || Keyword search || Vector search
+
+LA: `/` in Python || `/` in Java
+LD: Always true division: `7 / 2` is `3.5`. Use `//` for floor division. || Integer division when both sides are integers: `7 / 2` is `3`.
+LH: Python `/` keeps the fraction.
+LQ: `7 / 2` gives 3.5 in || Python || Java

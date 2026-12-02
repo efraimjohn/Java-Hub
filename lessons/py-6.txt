@@ -1,0 +1,690 @@
+// AI with Python deck, part 6 (2026-11-26): code drills added to existing points with AT (ids unchanged).
+// Every "out" drill was run on Python 3.13 (NumPy 2.5, pandas 3.0, scikit-learn 1.9); every bug/write solution runs.
+
+@ 1
+AT: 2
+DR: out : What does this print?
+DC:
+```
+a = [1, 2]
+b = a
+a = a + [3]
+print(b)
+```
+DO: [1, 2] || [1, 2, 3] || [3] || An error
+DF: `a + [3]` builds a new list and rebinds a; b still names the old list. (`a += [3]` would change the shared list in place.)
+
+AT: 4
+DR: out : What does this print?
+DC:
+```
+price = 1234.5
+print(f"{price:>10,.1f}|{'ok':^6}|{7:03d}")
+```
+DO:    1,234.5|  ok  |007 || 1234.5|ok|7 || 1,234.50|  ok  |007 || 1,234.5   |ok    |700
+DF: `>10` right-aligns in 10 characters, `^6` centres, `03d` pads with zeros.
+
+AT: 5
+DR: out : What does this print?
+DC:
+```
+print(0 or "" or None or "x", [] and 5, 3 and 4)
+```
+DO: x [] 4 || True False True || x 5 4 || None [] 3
+DF: `or` returns the first truthy operand (or the last); `and` returns the first falsy operand (or the last).
+
+AT: 7
+DR: write : Print "found at i" for the first negative number in nums, or "none" if there is no negative, using for…else.
+DS:
+```
+nums = [3, 8, -2, 5]
+for i, n in enumerate(nums):
+    if n < 0:
+        print("found at", i)
+        break
+else:
+    print("none")
+```
+DF: The else branch runs only when the loop finishes without break.
+
+@ 2
+AT: 3
+DR: write : Count how often each word appears in a sentence and print the two most common.
+DS:
+```
+from collections import Counter
+
+text = "the cat and the hat and the bat"
+counts = Counter(text.split())
+print(counts.most_common(2))
+```
+DF: Counter replaces the get-and-add loop; most_common(n) sorts by count. Output: [('the', 3), ('and', 2)].
+
+AT: 5
+DR: out : What does this print?
+DC:
+```
+s = "abcdefgh"
+print(s[2:6:2], s[-3:-1], s[::-3])
+```
+DO: ce fg heb || ce fgh heb || cd fg hda || ceg fg heb
+DF: Start included, stop excluded; with step -3 the slice walks backwards from the end: h, e, b.
+
+AT: 6
+DR: bug : This should map each name to its length, but it builds a set. Fix it.
+DC:
+```
+names = ["ana", "ben", "cy"]
+lengths = {len(n) for n in names}
+```
+DS:
+```
+names = ["ana", "ben", "cy"]
+lengths = {n: len(n) for n in names}
+print(lengths)
+```
+DF: `{expr for …}` is a set comprehension; a dict comprehension needs `key: value`.
+
+AT: 7
+DR: out : What does this print?
+DC:
+```
+row = [0] * 3
+grid = [row] * 2
+grid[1][1] = 5
+print(grid, row)
+```
+DO: [[0, 5, 0], [0, 5, 0]] [0, 5, 0] || [[0, 0, 0], [0, 5, 0]] [0, 0, 0] || [[0, 5, 0], [0, 0, 0]] [0, 5, 0] || An error
+DF: Both rows are the same list object (row), so one change shows everywhere.
+
+@ 3
+AT: 1
+DR: out : What does this print?
+DC:
+```
+def greet(name, greeting="Hi", punct="!"):
+    return f"{greeting}, {name}{punct}"
+
+print(greet("Ana", punct="?"), greet(greeting="Yo", name="Ben"))
+```
+DO: Hi, Ana? Yo, Ben! || Hi, Ana! Yo, Ben? || ?, Ana! Ben, Yo! || An error
+DF: Keyword arguments can skip defaults and come in any order.
+
+AT: 3
+DR: bug : Calling `connect("db", 5)` should fail: timeout must be passed by name. Fix the signature.
+DC:
+```
+def connect(host, timeout=10):
+    return f"{host}:{timeout}"
+```
+DS:
+```
+def connect(host, *, timeout=10):
+    return f"{host}:{timeout}"
+
+print(connect("db", timeout=5))
+```
+DF: Parameters after a bare `*` are keyword-only, so `connect("db", 5)` raises TypeError.
+
+AT: 4
+DR: write : Sort a list of (name, score) tuples by score descending, then name ascending.
+DS:
+```
+rows = [("ben", 80), ("ana", 92), ("cy", 80)]
+print(sorted(rows, key=lambda r: (-r[1], r[0])))
+```
+DF: A tuple key sorts by several fields; negate a number to reverse that field only. Output: [('ana', 92), ('ben', 80), ('cy', 80)].
+
+AT: 5
+DR: bug : Fix the closures so they return 0, 1 and 2.
+DC:
+```
+fs = [lambda: i for i in range(3)]
+print([f() for f in fs])
+```
+DS:
+```
+fs = [lambda i=i: i for i in range(3)]
+print([f() for f in fs])
+```
+DF: A default argument captures the current value at creation time instead of the variable.
+
+AT: 6
+DR: write : Write a decorator `retry(times)` that calls the function again on exception, up to `times` attempts, then re-raises.
+DS:
+```
+import functools
+
+def retry(times):
+    def decorate(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            for attempt in range(1, times + 1):
+                try:
+                    return fn(*args, **kwargs)
+                except Exception:
+                    if attempt == times:
+                        raise
+        return wrapper
+    return decorate
+
+calls = []
+
+@retry(times=3)
+def flaky():
+    calls.append(1)
+    if len(calls) < 3:
+        raise ValueError("not yet")
+    return "ok"
+
+print(flaky(), len(calls))
+```
+DF: A decorator with arguments is a function that returns a decorator. Output: ok 3.
+
+AT: 7
+DR: out : What does this print?
+DC:
+```
+def countdown(n):
+    while n > 0:
+        yield n
+        n -= 1
+
+g = countdown(3)
+print(next(g), sum(g), list(g))
+```
+DO: 3 3 [] || 3 6 [] || 3 3 [2, 1] || 3 6 [3, 2, 1]
+DF: next takes 3; sum consumes 2 and 1 (= 3); the generator is then exhausted.
+
+@ 4
+AT: 2
+DR: bug : Putting Point objects in a set fails with "unhashable type". Fix the class.
+DC:
+```
+class Point:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+    def __eq__(self, other):
+        return (self.x, self.y) == (other.x, other.y)
+```
+DS:
+```
+class Point:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+    def __eq__(self, other):
+        return isinstance(other, Point) and (self.x, self.y) == (other.x, other.y)
+
+    def __hash__(self):
+        return hash((self.x, self.y))
+
+print(len({Point(1, 2), Point(1, 2)}))
+```
+DF: Defining __eq__ removes the default __hash__; add one based on the same fields. (Or use `@dataclass(frozen=True)`.)
+
+AT: 4
+DR: out : What does this print?
+DC:
+```
+from dataclasses import dataclass, field
+
+@dataclass(order=True)
+class Task:
+    priority: int
+    name: str = field(compare=False)
+
+print(sorted([Task(2, "b"), Task(1, "z"), Task(2, "a")]))
+```
+DO: [Task(priority=1, name='z'), Task(priority=2, name='b'), Task(priority=2, name='a')] || [Task(priority=1, name='z'), Task(priority=2, name='a'), Task(priority=2, name='b')] || [Task(priority=2, name='b'), Task(priority=2, name='a'), Task(priority=1, name='z')] || An error
+DF: order=True compares fields in order, but name has compare=False, so ties keep their original order (sorted is stable).
+
+AT: 5
+DR: write : Add a classmethod `from_csv(line)` to Product that parses "name,price" into a Product.
+DS:
+```
+class Product:
+    def __init__(self, name: str, price: float):
+        self.name = name
+        self.price = price
+
+    @classmethod
+    def from_csv(cls, line: str) -> "Product":
+        name, price = line.split(",")
+        return cls(name.strip(), float(price))
+
+p = Product.from_csv("pen, 12.5")
+print(p.name, p.price)
+```
+DF: Alternative constructors are classmethods that call cls(...), so subclasses get instances of themselves. Output: pen 12.5.
+
+AT: 7
+DR: out : What does this print?
+DC:
+```
+from enum import StrEnum, auto
+
+class Status(StrEnum):
+    NEW = auto()
+    PAID = auto()
+
+print(Status("paid").name, Status.NEW == "new", [s.value for s in Status])
+```
+DO: PAID True ['new', 'paid'] || paid False ['NEW', 'PAID'] || PAID False [1, 2] || An error
+DF: auto() in a StrEnum gives the lower-case name as the value, and members compare equal to plain strings.
+
+@ 5
+AT: 1
+DR: out : What does this print?
+DC:
+```
+def parse(s):
+    try:
+        n = int(s)
+    except ValueError:
+        return "bad"
+    else:
+        return n * 2
+    finally:
+        print("checked", s, end="; ")
+
+print(parse("4"), parse("x"))
+```
+DO: checked 4; checked x; 8 bad || 8 bad || checked 4; 8 checked x; bad || checked x; checked 4; bad 8
+DF: finally runs before each function returns, so both "checked" lines print before the final print line.
+
+AT: 2
+DR: write : Write a context manager `cd(path)` with contextlib that changes the working directory and always changes back.
+DS:
+```
+import os
+import tempfile
+from contextlib import contextmanager
+
+@contextmanager
+def cd(path):
+    old = os.getcwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(old)
+
+before = os.getcwd()
+with cd(tempfile.gettempdir()):
+    pass
+print(os.getcwd() == before)
+```
+DF: The finally after yield restores the directory even if the block raises. Output: True.
+
+AT: 4
+DR: bug : The amount is summed as text. Fix it.
+DC:
+```
+import csv
+import io
+
+rows = csv.DictReader(io.StringIO("item,amount\npen,12\nbook,30\n"))
+total = sum(row["amount"] for row in rows)
+```
+DS:
+```
+import csv
+import io
+
+rows = csv.DictReader(io.StringIO("item,amount\npen,12\nbook,30\n"))
+total = sum(int(row["amount"]) for row in rows)
+print(total)
+```
+DF: CSV values are always strings; convert them (sum of strings raises TypeError). Output: 42.
+
+@ 6
+AT: 1
+DR: out : What does this print?
+DC:
+```
+def scale(values: list[int], factor: int) -> list[int]:
+    return [v * factor for v in values]
+
+print(scale(["a", "b"], 2))
+```
+DO: ['aa', 'bb'] || TypeError || ['a', 'b', 'a', 'b'] || [2, 2]
+DF: Type hints are not checked at run time; str * int repeats the string. mypy would flag this call.
+
+AT: 3
+DR: write : Define a pydantic model Order with id (int), items (list of str, at least one) and total (float ≥ 0), and parse '{"id": "7", "items": ["pen"], "total": 12.5}'.
+DS:
+```
+from pydantic import BaseModel, Field
+
+class Order(BaseModel):
+    id: int
+    items: list[str] = Field(min_length=1)
+    total: float = Field(ge=0)
+
+o = Order.model_validate_json('{"id": "7", "items": ["pen"], "total": 12.5}')
+print(o.id + 1, o.items)
+```
+DF: Field constraints express the rules; "7" is converted to 7. Output: 8 ['pen'].
+
+AT: 5
+DR: write : Write a parametrised pytest test for `is_even` with three cases.
+DS:
+```
+import pytest
+
+def is_even(n: int) -> bool:
+    return n % 2 == 0
+
+@pytest.mark.parametrize("n, expected", [(2, True), (3, False), (0, True)])
+def test_is_even(n, expected):
+    assert is_even(n) == expected
+
+if __name__ == "__main__":
+    for n, expected in [(2, True), (3, False), (0, True)]:
+        test_is_even(n, expected)
+    print("ok")
+```
+DF: Each tuple becomes its own test case in the report.
+
+@ 7
+AT: 3
+DR: out : What does this print?
+DC:
+```
+import asyncio
+
+async def job(name, delay):
+    await asyncio.sleep(delay)
+    print(name, end=" ")
+    return name
+
+async def main():
+    results = await asyncio.gather(job("a", 0.2), job("b", 0.1))
+    print(results)
+
+asyncio.run(main())
+```
+DO: b a ['a', 'b'] || a b ['a', 'b'] || b a ['b', 'a'] || a b ['b', 'a']
+DF: Tasks finish in delay order (b first), but gather returns results in the order the coroutines were passed.
+
+AT: 5
+DR: bug : The program should cap concurrency at 2, but all 6 calls run at once. Fix it.
+DC:
+```
+import asyncio
+
+async def call(i, limit):
+    await asyncio.sleep(0.1)
+    return i
+
+async def main():
+    limit = asyncio.Semaphore(2)
+    return await asyncio.gather(*(call(i, limit) for i in range(6)))
+```
+DS:
+```
+import asyncio
+
+async def call(i, limit):
+    async with limit:
+        await asyncio.sleep(0.1)
+        return i
+
+async def main():
+    limit = asyncio.Semaphore(2)
+    return await asyncio.gather(*(call(i, limit) for i in range(6)))
+
+print(asyncio.run(main()))
+```
+DF: Creating a semaphore does nothing until each task acquires it with `async with`.
+
+@ 8
+AT: 2
+DR: write : Replace the loop with one NumPy expression that clips negative values to 0 and doubles the rest.
+DC:
+```
+import numpy as np
+
+a = np.array([3, -1, 4, -5])
+out = []
+for x in a:
+    out.append(0 if x < 0 else x * 2)
+```
+DS:
+```
+import numpy as np
+
+a = np.array([3, -1, 4, -5])
+out = np.where(a < 0, 0, a * 2)
+print(out)
+```
+DF: np.where(condition, if_true, if_false) replaces element-wise if/else. Output: [6 0 8 0].
+
+AT: 3
+DR: out : What does this print?
+DC:
+```
+import numpy as np
+
+m = np.arange(6).reshape(2, 3)
+print(m[:, 1], m[m > 2], m.max(axis=1))
+```
+DO: [1 4] [3 4 5] [2 5] || [3 4 5] [1 4] [5 2] || [1 4] [3 4 5] [3 5] || [0 3] [3 4 5] [2 5]
+DF: m is [[0 1 2] [3 4 5]]: column 1, elements over 2, and the max of each row.
+
+AT: 4
+DR: out : What is the shape of the result?
+DC:
+```
+import numpy as np
+
+a = np.ones((4, 1))
+b = np.ones((3,))
+print((a + b).shape)
+```
+DO: (4, 3) || (4, 1) || (3, 4) || An error
+DF: (4, 1) and (3,) align from the right: 1 stretches to 3 and the missing axis to 4.
+
+AT: 5
+DR: write : Given unit-length document vectors (rows) and a query vector, return the indexes of the top 2 matches, best first.
+DS:
+```
+import numpy as np
+
+docs = np.array([[1.0, 0.0], [0.6, 0.8], [0.8, 0.6], [0.0, 1.0]])
+query = np.array([1.0, 0.0])
+scores = docs @ query
+top2 = np.argsort(scores)[::-1][:2]
+print(top2)
+```
+DF: For unit vectors, the dot product is the cosine similarity. Output: [0 2].
+
+@ 9
+AT: 2
+DR: out : What does this print?
+DC:
+```
+import pandas as pd
+
+df = pd.DataFrame({"name": ["a", "b", "c"], "n": [5, 15, 25]}, index=[10, 20, 30])
+print(df.loc[20, "name"], df.iloc[2]["n"], df[df["n"] > 10].index.tolist())
+```
+DO: b 25 [20, 30] || c 25 [1, 2] || b 15 [20, 30] || An error
+DF: loc uses index labels (20), iloc positions (2); filtering keeps the original labels.
+
+AT: 4
+DR: write : For each city, find total sales and the number of orders, sorted by total descending.
+DS:
+```
+import pandas as pd
+
+df = pd.DataFrame({"city": ["Taguig", "Makati", "Taguig", "Pasig"], "sales": [100, 250, 50, 80]})
+summary = (df.groupby("city")
+             .agg(total=("sales", "sum"), orders=("sales", "size"))
+             .sort_values("total", ascending=False))
+print(summary.index.tolist(), summary["total"].tolist())
+```
+DF: Named aggregations give clean column names. Output: ['Makati', 'Taguig', 'Pasig'] [250, 150, 80].
+
+AT: 5
+DR: out : How many rows does the merge produce?
+DC:
+```
+import pandas as pd
+
+orders = pd.DataFrame({"cid": [1, 1, 2]})
+customers = pd.DataFrame({"cid": [1, 1, 2], "name": ["Ana", "Ana (old)", "Ben"]})
+print(len(orders.merge(customers, on="cid")))
+```
+DO: 5 || 3 || 6 || 4
+DF: Each of the two cid=1 orders matches two customer rows (4), plus one for cid=2. validate="many_to_one" would have raised.
+
+@ 10
+AT: 2
+DR: bug : The scaler leaks test information into training. Fix the order of steps.
+DC:
+```
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.datasets import load_iris
+
+X, y = load_iris(return_X_y=True)
+X = StandardScaler().fit_transform(X)
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, random_state=0)
+model = LogisticRegression(max_iter=1000).fit(X_tr, y_tr)
+```
+DS:
+```
+from sklearn.datasets import load_iris
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+X, y = load_iris(return_X_y=True)
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, random_state=0)
+model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)).fit(X_tr, y_tr)
+print(round(model.score(X_te, y_te), 2))
+```
+DF: Split first and fit the scaler inside a pipeline on training data only.
+
+AT: 6
+DR: out : What does this print?
+DC:
+```
+from sklearn.metrics import precision_score, recall_score
+
+y_true = [1, 0, 1, 1, 0]
+y_pred = [1, 1, 0, 1, 0]
+print(precision_score(y_true, y_pred), round(recall_score(y_true, y_pred), 3))
+```
+DO: 0.6666666666666666 0.667 || 0.5 0.667 || 0.6666666666666666 1.0 || 0.75 0.5
+DF: TP = 2, FP = 1, FN = 1: precision 2/3, recall 2/3.
+
+AT: 6
+DR: out : What does this print?
+DC:
+```
+from sklearn.metrics import confusion_matrix
+
+print(confusion_matrix([0, 0, 1, 1], [0, 1, 1, 1]).tolist())
+```
+DO: [[1, 1], [0, 2]] || [[1, 0], [1, 2]] || [[2, 0], [1, 1]] || [[0, 1], [1, 2]]
+DF: Rows are true classes, columns predictions: [[TN, FP], [FN, TP]].
+
+@ 14
+AT: 4
+DR: out : What does this print?
+DC:
+```
+def rrf(rankings, k=60):
+    score = {}
+    for ranking in rankings:
+        for pos, doc in enumerate(ranking):
+            score[doc] = score.get(doc, 0) + 1 / (k + pos + 1)
+    return sorted(score, key=score.get, reverse=True)
+
+print(rrf([["a", "b", "c"], ["c", "b", "d"]]))
+```
+DO: ['c', 'b', 'a', 'd'] || ['a', 'c', 'b', 'd'] || ['b', 'c', 'a', 'd'] || ['b', 'a', 'c', 'd']
+DF: c scores 1/63 + 1/61 ≈ 0.032266 and just beats b's 2/62 ≈ 0.032258: being first in one list outweighs second in both. Then a, then d.
+
+AT: 6
+DR: write : Compute recall@3 for two questions: retrieved lists and sets of relevant ids are given.
+DS:
+```
+retrieved = {"q1": ["d4", "d1", "d9", "d2"], "q2": ["d7", "d8", "d5", "d3"]}
+relevant = {"q1": {"d2"}, "q2": {"d5"}}
+hits = sum(1 for q in retrieved if relevant[q] & set(retrieved[q][:3]))
+print(hits / len(retrieved))
+```
+DF: q1's relevant doc is at rank 4 (miss), q2's at rank 3 (hit): 0.5.
+
+@ 15
+AT: 2
+DR: bug : The agent loop can run forever if the model keeps asking for tools. Add a step limit of 5.
+DC:
+```
+def run(goal, model, tools):
+    history = [goal]
+    while True:
+        reply = model(history)
+        if reply["tool"] is None:
+            return reply["text"]
+        history.append(tools[reply["tool"]]())
+```
+DS:
+```
+def run(goal, model, tools, max_steps=5):
+    history = [goal]
+    for _ in range(max_steps):
+        reply = model(history)
+        if reply["tool"] is None:
+            return reply["text"]
+        history.append(tools[reply["tool"]]())
+    return "stopped: step limit"
+
+print(run("x", lambda h: {"tool": "t", "text": None}, {"t": lambda: "r"}))
+```
+DF: Every agent loop needs a hard stop (steps, tokens or time).
+
+@ 16
+AT: 6
+DR: out : Which PSI band is this drift in?
+DC:
+```
+import numpy as np
+
+expected = np.array([0.25, 0.25, 0.25, 0.25])
+actual = np.array([0.10, 0.20, 0.30, 0.40])
+psi = float(np.sum((actual - expected) * np.log(actual / expected)))
+print(round(psi, 3), "investigate" if psi > 0.25 else "watch" if psi > 0.1 else "stable")
+```
+DO: 0.228 watch || 0.228 investigate || 0.05 stable || 0.4 investigate
+DF: The shares moved noticeably but PSI stays below 0.25: watch it.
+
+@ 17
+AT: 1
+DR: write : Validate a JSON Lines training file: every row must have messages ending with an assistant turn with non-empty content. Print the bad line numbers.
+DS:
+```
+import json
+
+lines = [
+    '{"messages": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]}',
+    '{"messages": [{"role": "user", "content": "bye"}]}',
+    '{"messages": [{"role": "user", "content": "x"}, {"role": "assistant", "content": ""}]}',
+]
+bad = []
+for n, line in enumerate(lines, 1):
+    msgs = json.loads(line).get("messages", [])
+    if not msgs or msgs[-1]["role"] != "assistant" or not msgs[-1]["content"].strip():
+        bad.append(n)
+print(bad)
+```
+DF: Check structure before paying for a training run. Output: [2, 3].

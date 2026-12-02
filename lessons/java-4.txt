@@ -1,0 +1,304 @@
+// Java deck — additions (appended to their chapters; ids stay stable).
+
+@ 0
+## Enums
+TAG: core
+L: M
+K: An enum is a full class with a fixed set of instances: it can have fields, constructors, methods and per-constant behaviour. It's also the simplest safe singleton.
+EX:
+```
+enum Status {
+  NEW("N"), PAID("P");
+  final String code;
+  Status(String code) {
+    this.code = code;
+  }
+}
+```
+W: Use `EnumMap` / `EnumSet` for enum keys — faster and smaller than HashMap.
+CK: Why is an enum a good singleton? || The JVM guarantees one instance, even with serialization and reflection.
+X: Enums are classes; EnumMap/EnumSet; enum singleton.
+R: jls, ej3
+
+## Nested and inner classes
+TAG: core
+L: S
+K: A static nested class has no link to an outer instance; an inner (non-static) class holds a hidden reference to it.
+W: Inner classes and anonymous listeners keep the outer object alive — a common memory leak. Make them static unless they need the outer instance.
+CK: Why can an anonymous inner class leak memory? || It holds a reference to the enclosing instance.
+X: Prefer static nested; inner holds outer.
+R: jls, ej3
+
+## Initialization order
+TAG: core
+L: M
+K: Static fields and blocks run once, top to bottom, when the class loads. Then for each object: instance fields and blocks, then the constructor body. Parents go before children at each stage.
+CK: Which runs first, a static block or a constructor? || The static block (once, at class init).
+X: static (once) → instance fields/blocks → constructor; parent first.
+R: jls
+
+@ 3
+## PriorityQueue and top-k
+TAG: write
+L: S
+K: PriorityQueue is a binary heap: O(log n) insert and poll, smallest first by default. A min-heap of size k keeps the k largest items.
+EX:
+```
+PriorityQueue<Integer> pq = new PriorityQueue<>();
+for (int n : nums) {
+  pq.offer(n);
+  if (pq.size() > k) pq.poll();
+}
+```
+W: Iterating a PriorityQueue does not give sorted order — only `poll` does.
+CK: Why a min-heap to keep the k largest? || The smallest of the top k sits on top and is the one to evict.
+X: Heap O(log n); min-heap of size k for top-k.
+R: api
+
+## Comparators
+TAG: core
+L: M
+K: `Comparable` is the type's natural order; `Comparator` builds external orders that chain.
+EX:
+```
+users.sort(Comparator.comparing(User::lastName)
+    .thenComparing(User::age, Comparator.reverseOrder())
+    .thenComparing(User::id, Comparator.nullsLast(Comparator.naturalOrder())));
+```
+W: A comparator inconsistent with equals makes TreeSet/TreeMap drop "equal" elements.
+CK: Sort by last name, then age descending. || Comparator.comparing(lastName).thenComparing(age, reverseOrder()).
+X: comparing().thenComparing(); nullsLast; reverseOrder.
+R: api
+
+@ 4
+## Heap pollution and type tokens
+TAG: core
+L: X
+K: Generic varargs create a `T[]` that can hold the wrong type (heap pollution); `@SafeVarargs` marks methods proven safe. Pass `Class<T>` (a type token) when code needs the type at runtime.
+EX:
+```
+<T> T read(String json, Class<T> type) { return mapper.readValue(json, type); }
+User u = read(json, User.class);
+```
+CK: How does Jackson know which class to build from JSON? || You pass a type token like User.class (or a TypeReference for generics).
+X: @SafeVarargs; Class<T> / TypeReference tokens.
+R: jls, ej3
+
+@ 5
+## Primitive streams and stream builders
+TAG: core
+L: M
+V: Java 8
+K: `IntStream`, `LongStream`, `DoubleStream` avoid boxing and add `sum`, `average`, `range`. `Stream.iterate`, `generate` and `concat` build streams.
+EX:
+```
+int total = orders.stream().mapToInt(Order::qty).sum();
+IntStream.rangeClosed(1, 12).forEach(month -> report(month));
+List<Integer> powers = Stream.iterate(1, n -> n * 2).limit(10).toList();
+```
+CK: Sum quantities without boxing. || mapToInt(Order::qty).sum().
+X: mapToInt/sum/average; range; iterate + limit.
+R: api
+
+## Advanced collectors
+TAG: core
+L: S
+V: Java 8
+K: Downstream collectors shape grouped results: `mapping`, `summingInt`, `averagingDouble`, `collectingAndThen`; `teeing` (12) runs two collectors at once.
+EX:
+```
+Map<String, Set<String>> cities = users.stream()
+    .collect(groupingBy(User::country, TreeMap::new, mapping(User::city, toSet())));
+var minMax = nums.stream().collect(teeing(minBy(naturalOrder()), maxBy(naturalOrder()), Pair::new));
+```
+CK: Group users by country into a sorted map of city sets. || groupingBy(country, TreeMap::new, mapping(city, toSet())).
+X: mapping · summing/averaging · collectingAndThen · teeing.
+R: api
+
+## Optional inside streams
+TAG: core
+L: M
+V: Java 9
+K: `flatMap(Optional::stream)` drops empty results; `findFirst` returns an Optional you finish with `orElse…`.
+EX:
+```
+List<Email> emails = ids.stream().map(repo::findEmail).flatMap(Optional::stream).toList();
+```
+CK: Keep only present values from a Stream<Optional<T>>. || flatMap(Optional::stream).
+X: flatMap(Optional::stream).
+R: api
+
+@ 6
+## InterruptedException and checked exceptions in lambdas
+TAG: core
+L: S
+K: On InterruptedException, restore the flag and stop. Lambdas can't throw checked exceptions through functional interfaces — wrap them.
+EX:
+```
+catch (InterruptedException e) {
+  Thread.currentThread().interrupt();
+  return;
+}
+files.forEach(f -> {
+  try {
+    parse(f);
+  } catch (IOException e) {
+    throw new UncheckedIOException(e);
+  }
+});
+```
+CK: Why call interrupt() again after catching InterruptedException? || Catching clears the flag; restoring it lets callers see the thread was asked to stop.
+X: Restore interrupts; wrap checked exceptions in lambdas.
+R: jcip, ej3
+
+## Designing custom exceptions
+TAG: core
+L: S
+K: Use unchecked exceptions with clear names and context (ids, amounts) in the message; keep the cause.
+EX:
+```
+public class InsufficientFundsException extends RuntimeException {
+  public InsufficientFundsException(String accountId, BigDecimal needed) {
+    super("Account " + accountId + " needs " + needed);
+  }
+}
+```
+CK: What belongs in a custom exception message? || The context needed to debug: ids, values, the operation.
+X: Unchecked · specific name · context in message · keep cause.
+R: ej3
+
+@ 7
+## wait, notify and thread states
+TAG: core
+L: S
+K: `wait()` releases the monitor and sleeps until notified; always wait in a loop because of spurious wakeups. `sleep()` keeps locks.
+EX:
+```
+synchronized (lock) {
+  while (!ready) lock.wait();
+}
+```
+T: State | Meaning
+T: RUNNABLE | running or ready
+T: BLOCKED | waiting for a monitor
+T: WAITING / TIMED_WAITING | wait(), join(), park(), sleep()
+CK: Why wait inside a while loop? || Spurious wakeups and other threads can change the condition before you run.
+X: wait in a loop; sleep keeps locks; know thread states.
+R: jcip, api
+
+## ThreadLocal
+TAG: core
+L: S
+K: Each thread gets its own value — used for request context (MDC, security, transactions). In pools the thread is reused, so values leak into the next task.
+EX:
+```
+try {
+    CTX.set(requestId);
+    handle();
+}
+finally {
+    CTX.remove();
+}
+```
+CK: Why must you remove() a ThreadLocal in a server? || Pool threads are reused, so the value leaks into the next request and can leak memory.
+X: Always remove() in finally.
+R: jcip
+
+## Read-write and stamped locks
+TAG: core
+L: X
+K: `ReentrantReadWriteLock` lets many readers share and writers exclude; `StampedLock` adds a lock-free optimistic read that you validate.
+CK: When does a ReadWriteLock help? || Many concurrent readers and rare writers.
+X: RW lock for read-heavy; StampedLock optimistic reads.
+R: api
+
+@ 8
+## Fork/Join and scheduled executors
+TAG: core
+L: S
+K: ForkJoinPool splits recursive tasks and idle workers steal queued work; it backs parallel streams. ScheduledExecutorService runs tasks at a fixed rate or with a fixed delay.
+T: Method | Next run starts
+T: `scheduleAtFixedRate` | every N, regardless of duration
+T: `scheduleWithFixedDelay` | N after the previous run ends
+CK: A job takes longer than its period. Which schedule avoids overlap? || scheduleWithFixedDelay.
+X: Work stealing; fixedRate vs fixedDelay.
+R: api
+
+@ 10
+## Reference types and OOM flavours
+TAG: core
+L: S
+K: Strong refs keep objects alive; soft refs clear under memory pressure; weak refs clear at the next GC. Different OOM messages point to different areas.
+T: Message | Points to
+T: Java heap space | too many live objects / leak
+T: GC overhead limit exceeded | heap almost full, GC thrashing
+T: Metaspace | classloader leak
+T: unable to create native thread | OS thread/memory limit
+T: Direct buffer memory | off-heap NIO buffers
+CK: "unable to create native thread" — is the heap full? || No — the OS refused another thread (limits or native memory).
+X: Strong/soft/weak; read the OOM message.
+R: api
+
+@ 11
+## Build and runtime settings for upgrades
+TAG: core
+L: S
+K: Use `--release` (not just -source/-target) so the compiler also checks API availability; update the Docker base image, memory flags and time zone data with the JDK.
+EX:
+```
+<maven.compiler.release>17</maven.compiler.release>
+```
+W: Nashorn was removed in Java 15 and the Security Manager is disabled in 24 — old scripting or sandbox code needs replacing.
+CK: What does `--release 17` check that `-target 17` doesn't? || That you only use APIs that exist in JDK 17.
+X: --release · new base image · removed Nashorn/SecurityManager.
+R: jep
+
+@ 12
+## Null object and anemic domain
+TAG: core
+L: S
+K: A Null Object is a do-nothing implementation that removes null checks. An anemic domain model is entities with only getters/setters and all logic in services — put rules that guard an entity on the entity.
+EX:
+```
+Notifier notifier = enabled ? new SmsNotifier() : Notifier.NO_OP;
+```
+CK: What's an anemic domain model? || Data-only entities with all business logic in services.
+X: Null Object instead of null; behaviour on entities.
+R: ej3
+
+@ 13
+## Rounding modes
+TAG: core
+L: S
+K: HALF_UP rounds ties away from zero (2.5 → 3); HALF_EVEN rounds ties to the even neighbour (2.5 → 2, 3.5 → 4), which avoids bias across many totals.
+CK: Which rounding mode is "banker's rounding"? || HALF_EVEN.
+X: HALF_UP common; HALF_EVEN = banker's.
+R: api
+
+@ 3
+QZ: pick : code : Keep the 5 largest numbers from a stream of millions.
+QO: Min-heap PriorityQueue of size 5 || Sort everything, take 5 || TreeSet of all numbers || A HashMap
+QF: O(n log k) time, O(k) memory.
+QP: 9
+@ 5
+QZ: pick : code : Drop empty results from a Stream<Optional<Email>>.
+QO: flatMap(Optional::stream) || map(Optional::get) || filter(Objects::nonNull) || distinct()
+QF: Optional::stream gives 0 or 1 elements.
+QP: 8
+@ 7
+QZ: bug : code : What's wrong?
+QC:
+```
+synchronized (lock) {
+  if (!ready) lock.wait();
+  consume();
+}
+```
+QO: wait() must be in a while loop || wait() can't be called in synchronized || consume() must be outside || Nothing
+QF: Spurious wakeups — re-check the condition.
+QP: 8
+@ 10
+QZ: pick : follow : `OutOfMemoryError: unable to create native thread` — what's exhausted?
+QO: OS thread limits or native memory || The Java heap || Metaspace || The string pool
+QF: It's not a heap problem.
+QP: 7

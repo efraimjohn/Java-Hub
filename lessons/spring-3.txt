@@ -1,0 +1,224 @@
+// Spring deck additions (2026-11-12): interview questions with model answers (IQ) and code drills (DR). AT: n re-opens a point.
+
+@ 0
+AT: 1
+IQ: often : M : What does the Spring IoC container do at start-up?
+IA: It reads bean definitions (component scan, `@Configuration` classes, auto-configuration), creates the singletons in dependency order, injects their collaborators and runs their lifecycle callbacks.
+IE: Bean definitions are metadata; post-processors can change them before any bean is created.
+IE: Singletons are created eagerly by default, so wiring errors show up at start-up, not at the first request.
+IE: You get an `ApplicationContext`: the bean factory plus events, resources, profiles and messages.
+IN: BeanFactory vs ApplicationContext?
+IN: What is the difference between `@Component` and `@Bean`?
+
+AT: 2
+IQ: often : M : Walk me through the bean lifecycle.
+IA: Instantiate, inject dependencies, run aware callbacks, BeanPostProcessor before-init, init callbacks (`@PostConstruct`, `afterPropertiesSet`, init-method), BeanPostProcessor after-init (where proxies are created), use, then destroy callbacks on shutdown.
+IE: Proxies for `@Transactional`, `@Async`, `@Cacheable` are created in the after-initialisation step, so the bean in the context is the proxy.
+IE: Do not rely on proxied behaviour inside `@PostConstruct`; use an `ApplicationReadyEvent` listener.
+IE: Destroy callbacks run for singletons only.
+IN: Where would you put start-up logic that needs a transaction?
+IQ: follow : S : You inject a prototype bean into a singleton. How many instances exist, and how do you get a new one per call?
+IA: One: injection happens once, when the singleton is created. For a fresh instance each time inject `ObjectProvider<T>` (or `Provider<T>`), use `@Lookup`, or a scoped proxy.
+IE: The same trap applies to request- and session-scoped beans in singletons: they need `proxyMode = TARGET_CLASS`.
+IN: How does a scoped proxy work?
+
+AT: 5
+IQ: follow : S : How does Spring deal with circular dependencies?
+IA: With constructor injection it cannot: start-up fails with BeanCurrentlyInCreationException. With setter or field injection it can hand out an early reference, but Boot 2.6+ forbids cycles by default.
+IE: A cycle is a design smell: extract the shared logic into a third bean, or use events.
+IE: `@Lazy` on one side breaks the cycle with a proxy; treat it as a stopgap.
+IN: Why is constructor injection still the recommendation?
+
+@ 2
+AT: 1
+IQ: often : S : A method has @Transactional but no transaction starts. What do you check?
+IA: Whether the call goes through the Spring proxy. The usual causes: self-invocation, a private method, an object you created with `new`, or the exception type not triggering rollback.
+IE: **Self-invocation:** `this.save()` inside the same class bypasses the proxy.
+IE: **Visibility:** private methods (and final methods with CGLIB) cannot be intercepted. Before Spring 6 only public methods were; interface-based proxies still need public interface methods.
+IE: **Not a bean:** only container-managed objects are proxied.
+IE: **Rollback:** checked exceptions commit by default; a caught exception never reaches the proxy.
+IE: **Wrong manager or annotation:** `javax.transaction.Transactional` vs Spring's, or several transaction managers.
+IN: How would you fix self-invocation?
+DR: bug : place() is called from a controller. The audit row is saved even when the order fails. Why does REQUIRES_NEW not help, and how do you fix it?
+DC:
+```
+@Service
+class OrderService {
+    @Transactional
+    public void place(Order o) {
+        audit(o);                 // internal call
+        repo.save(o);
+    }
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void audit(Order o) {
+        auditRepo.save(new Audit(o));
+    }
+}
+```
+DS:
+```
+@Service
+class OrderService {
+    private final AuditService audits;       // a separate bean, so the call goes through its proxy
+    @Transactional
+    public void place(Order o) {
+        audits.audit(o);
+        repo.save(o);
+    }
+}
+@Service
+class AuditService {
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void audit(Order o) {
+        auditRepo.save(new Audit(o));
+    }
+}
+```
+DF: `audit(o)` is a call on `this`, so its annotation is ignored and it joins the outer transaction. Moving it to another bean makes the proxy start a new transaction that commits on its own.
+
+AT: 2
+IQ: follow : S : JDK dynamic proxy or CGLIB: what is the difference, and which does Boot use?
+IA: A JDK proxy implements the bean's interfaces; CGLIB generates a subclass. Spring Boot defaults to CGLIB (`proxyTargetClass=true`) so injection by concrete class works.
+IE: CGLIB cannot override final classes or final methods: they are silently not advised.
+IE: With a JDK proxy, injecting the concrete class fails because the proxy is only the interface type.
+IN: Why do Kotlin classes or records cause proxy problems?
+
+@ 3
+AT: 1
+IQ: often : S : How does Spring Boot auto-configuration work?
+IA: Boot loads a list of auto-configuration classes and applies each one only if its conditions match: classes on the class path, missing beans, properties.
+IE: The list is in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` (formerly `spring.factories`).
+IE: Conditions: `@ConditionalOnClass`, `@ConditionalOnMissingBean`, `@ConditionalOnProperty`.
+IE: Your own beans win: defining a `DataSource` makes the auto-configured one back off.
+IE: Debug with `--debug` or the Actuator `conditions` endpoint.
+IN: How would you write your own starter?
+
+AT: 2
+IQ: often : M : How do you manage configuration across environments?
+IA: Keep defaults in `application.yml`, override per environment with profiles and, above all, with external sources: environment variables, config server or mounted secrets.
+IE: Precedence (high to low): command line, environment variables, external config files, profile-specific files, packaged defaults.
+IE: Bind groups with `@ConfigurationProperties` and validate at start-up.
+IE: Secrets never go in the repository or the image.
+IN: `@Value` vs `@ConfigurationProperties`?
+
+@ 4
+AT: 2
+IQ: often : S : How would you migrate an application from Spring Boot 2 to 3?
+IA: First move to the latest Boot 2.7 and Java 17 and clear deprecations; then switch to Boot 3 and fix the `javax` to `jakarta` rename, Spring Security 6 and Hibernate 6 changes.
+IE: **Baseline:** Java 17 minimum; Jakarta EE 9+ namespaces.
+IE: **Security:** `WebSecurityConfigurerAdapter` is gone: declare a `SecurityFilterChain` bean; `authorizeHttpRequests` with `requestMatchers`.
+IE: **Other:** property renames (use the properties migrator), trailing-slash matching off, Hibernate 6 query and id-generation differences.
+IE: **Tooling:** OpenRewrite recipes do most of the mechanical work.
+IN: Which third-party libraries block such a migration?
+
+@ 5
+AT: 1
+IQ: often : M : What happens between an HTTP request arriving and your controller method running?
+IA: Servlet filters (including the security chain) run, then the DispatcherServlet finds the handler, runs interceptors, resolves and converts the arguments, validates, and invokes the method. The return value is written by a message converter.
+IE: Order: filters → DispatcherServlet → HandlerMapping → HandlerInterceptor.preHandle → argument resolvers → controller → return value handler / HttpMessageConverter → postHandle → afterCompletion.
+IE: Exceptions go to `HandlerExceptionResolver`s (`@ExceptionHandler`, `@ControllerAdvice`).
+IN: Where would you add a correlation id?
+
+AT: 5
+IQ: follow : S : Filter, interceptor or aspect: which do you use for what?
+IA: A filter for anything at servlet level (security, logging, CORS, request wrapping); an interceptor when you need the resolved handler; an aspect for cross-cutting logic around service methods.
+IE: Filters see every request, even ones that never reach Spring MVC.
+IE: Interceptors know which controller method will run and can read its annotations.
+IE: Aspects work on any bean, not only web requests.
+IN: A browser reports a CORS error but Postman works. Why?
+
+@ 6
+AT: 1
+IQ: often : S : How does @Transactional work, and what are its default rules?
+IA: A proxy around the bean opens a transaction before the method and commits after it; it rolls back on a RuntimeException or Error. The transaction is bound to the current thread.
+IE: Defaults: propagation REQUIRED, isolation from the database, not read-only, checked exceptions commit.
+IE: It only works on calls that pass through the proxy, on non-private methods of Spring beans (public only before Spring 6).
+IE: `readOnly = true` lets Hibernate skip dirty checking and can route to a replica.
+IE: Keep transactions short: no remote calls inside them.
+IN: What happens to a transaction in an `@Async` method or a new thread?
+
+AT: 2
+IQ: often : S : REQUIRED vs REQUIRES_NEW vs NESTED?
+IA: REQUIRED joins the current transaction or starts one. REQUIRES_NEW suspends the current one and runs in an independent transaction. NESTED uses a savepoint inside the current transaction.
+IE: With REQUIRED, an inner failure marks the whole transaction rollback-only, even if the outer code catches the exception (UnexpectedRollbackException).
+IE: REQUIRES_NEW takes a second connection: under load it can exhaust the pool or deadlock on it.
+IE: Typical REQUIRES_NEW use: an audit or outbox record that must survive a rollback.
+IN: What does rollback-only mean?
+DR: bug : The payment row is saved even though the transfer fails with an exception. Fix it.
+DC:
+```
+@Transactional
+public void transfer(Long from, Long to, BigDecimal amt) throws InsufficientFundsException {
+    payments.save(new Payment(from, to, amt));
+    if (balance(from).compareTo(amt) < 0) throw new InsufficientFundsException();   // checked
+    move(from, to, amt);
+}
+```
+DS:
+```
+@Transactional(rollbackFor = InsufficientFundsException.class)
+public void transfer(Long from, Long to, BigDecimal amt) throws InsufficientFundsException { … }
+
+// or make the exception unchecked
+class InsufficientFundsException extends RuntimeException { }
+```
+DF: By default only RuntimeException and Error roll back. A checked exception commits the work done so far.
+
+AT: 4
+IQ: follow : S : What is open-session-in-view, and why do people turn it off?
+IA: It keeps the persistence context open until the response is rendered, so lazy associations load in the controller or view. Boot enables it by default and logs a warning.
+IE: Cost: a database connection is held for the whole request, and lazy loads fire hidden N+1 queries outside the transaction.
+IE: Turn it off (`spring.jpa.open-in-view=false`) and fetch what the response needs inside the service: fetch joins, entity graphs, DTO projections.
+IN: What error appears right after you disable it?
+
+@ 7
+AT: 1
+IQ: often : S : How does Spring Security process a request?
+IA: A chain of servlet filters runs before the DispatcherServlet: it builds the security context, authenticates if credentials are present, then the authorization filter checks the rules for the URL.
+IE: `DelegatingFilterProxy` → `FilterChainProxy` → the matching `SecurityFilterChain`.
+IE: Authentication: a filter creates an `Authentication` token, the `AuthenticationManager` delegates to providers, which load the user and check the password.
+IE: The result is stored in the `SecurityContextHolder` (and the session, unless stateless).
+IE: Failures: 401 through the AuthenticationEntryPoint, 403 through the AccessDeniedHandler.
+IN: 401 vs 403?
+
+AT: 2
+IQ: often : S : Session or JWT: how do you choose?
+IA: Server-side sessions are simpler and can be revoked at once; JWTs are stateless and suit APIs called by other services and mobile apps, at the price of harder revocation.
+IE: JWT: signed, self-contained claims; validate signature, expiry, issuer and audience on every request.
+IE: Keep access tokens short-lived and use refresh tokens; you cannot easily revoke a JWT before it expires.
+IE: Browser apps: an HttpOnly, Secure, SameSite cookie is safer than localStorage (XSS).
+IE: Never put secrets in a JWT: the payload is only encoded, not encrypted.
+IN: How do you log a user out when you use JWTs?
+
+@ 8
+AT: 2
+IQ: often : M : @Mock, @InjectMocks and @MockBean: what is the difference?
+IA: `@Mock` creates a Mockito mock in a plain unit test. `@InjectMocks` builds the class under test with those mocks. `@MockBean` (`@MockitoBean` in newer Spring) replaces a bean in the Spring test context.
+IE: The first two need only `@ExtendWith(MockitoExtension.class)`: no Spring, fast.
+IE: Each different set of mock beans creates a new application context, so overusing it slows the suite.
+IN: Mock vs spy?
+
+@ 9
+AT: 1
+IQ: often : S : @SpringBootTest or a test slice?
+IA: Use a slice (`@WebMvcTest`, `@DataJpaTest`, `@JsonTest`) to test one layer quickly; use `@SpringBootTest` for a few end-to-end checks of the wiring.
+IE: Slices load only the relevant beans, so they start faster and fail for clearer reasons.
+IE: Pyramid: many plain unit tests, some slice tests, few full-context tests with Testcontainers for real dependencies.
+IN: Why prefer Testcontainers over H2 for repository tests?
+
+@ 10
+AT: 1
+IQ: follow : S : What can go wrong with @Cacheable?
+IA: The same proxy limits as `@Transactional` (self-invocation, private methods), plus stale data, unbounded growth and key mistakes.
+IE: Define eviction: TTL and size limits in the cache provider; `@CacheEvict` or `@CachePut` on updates.
+IE: The default key is all parameters; an object without proper `equals` and `hashCode` never hits.
+IE: With several instances a local cache gives different answers per node: use a distributed cache or accept short TTLs.
+IN: What is a cache stampede and how do you prevent it?
+
+AT: 3
+IQ: follow : S : WebFlux or virtual threads for a high-concurrency service?
+IA: For most teams, Spring MVC on virtual threads: the same blocking code and libraries, with far better scalability. WebFlux fits when you need streaming, back-pressure, or the whole stack is already reactive.
+IE: Reactive needs non-blocking drivers end to end; one blocking call stalls an event-loop thread.
+IE: Debugging and stack traces are harder in reactive code.
+IE: Neither increases what the database can handle: bound concurrency with pool limits or semaphores.
+IN: What is back-pressure?

@@ -1,0 +1,362 @@
+// Interview-only rounds for Senior interview prep. @ = round: 0 coding, 1 system design, 2 behavioural.
+// IQ: often|follow : M|S : question   IA: short answer   IE: explain bullet   IC: code   IN: expect next
+// Append new questions at the END of a round so ids (and saved grades) stay stable.
+
+@ 0
+IQ: often : M : Two sum: return the indexes of the two numbers in an array that add up to a target.
+IA: One pass with a HashMap from value to index: for each number, look up `target - n`. O(n) time, O(n) space.
+IE: Say the brute force first (two loops, O(n²)), then improve it. Interviewers want to hear the trade-off.
+IE: Check the map before you put the current number, so an element is not paired with itself.
+IC:
+```
+static int[] twoSum(int[] a, int target) {
+    Map<Integer, Integer> seen = new HashMap<>();
+    for (int i = 0; i < a.length; i++) {
+        Integer j = seen.get(target - a[i]);
+        if (j != null) return new int[] { j, i };
+        seen.put(a[i], i);
+    }
+    return new int[0];
+}
+```
+IN: What if the array is sorted? (two pointers, O(1) space)
+IN: What if there can be many pairs?
+
+IQ: often : M : Find the first non-repeated character in a string.
+IA: Count characters in a LinkedHashMap (keeps insertion order), then return the first key with count 1.
+IC:
+```
+static Optional<Character> firstUnique(String s) {
+    Map<Character, Integer> count = new LinkedHashMap<>();
+    for (char c : s.toCharArray()) count.merge(c, 1, Integer::sum);
+    return count.entrySet().stream()
+            .filter(e -> e.getValue() == 1)
+            .map(Map.Entry::getKey)
+            .findFirst();
+}
+```
+IE: `merge(c, 1, Integer::sum)` is the idiomatic counter.
+IE: With only lowercase letters an `int[26]` plus a second pass over the string is faster.
+IN: Do it with streams only (`groupingBy(…, LinkedHashMap::new, counting())`).
+
+IQ: often : M : Reverse a singly linked list.
+IA: Walk the list with three references: previous, current, next. Point each node back at the previous one. O(n) time, O(1) space.
+IC:
+```
+static Node reverse(Node head) {
+    Node prev = null, cur = head;
+    while (cur != null) {
+        Node next = cur.next;
+        cur.next = prev;
+        prev = cur;
+        cur = next;
+    }
+    return prev;
+}
+```
+IE: Save `next` before you overwrite `cur.next`, or the rest of the list is lost.
+IN: Do it recursively. What is the risk? (stack depth on long lists)
+IN: How do you detect a cycle? (slow and fast pointers)
+
+IQ: often : M : Check whether a string of brackets is balanced.
+IA: Push opening brackets on a stack; on a closing bracket, pop and check that it matches. Balanced if the stack is empty at the end.
+IC:
+```
+static boolean balanced(String s) {
+    Deque<Character> stack = new ArrayDeque<>();
+    Map<Character, Character> pair = Map.of(')', '(', ']', '[', '}', '{');
+    for (char c : s.toCharArray()) {
+        if (pair.containsValue(c)) stack.push(c);
+        else if (pair.containsKey(c)) {
+            if (stack.isEmpty() || stack.pop() != pair.get(c)) return false;
+        }
+    }
+    return stack.isEmpty();
+}
+```
+IE: Use `ArrayDeque`, not the legacy synchronized `Stack` class.
+IE: Handle a closing bracket on an empty stack.
+
+IQ: often : M : Group a list of words into anagrams.
+IA: Use each word's sorted letters as the key and group by it.
+IC:
+```
+static Collection<List<String>> anagrams(List<String> words) {
+    return words.stream()
+            .collect(Collectors.groupingBy(w -> {
+                char[] c = w.toCharArray();
+                Arrays.sort(c);
+                return new String(c);
+            }))
+            .values();
+}
+```
+IE: Cost: O(n · k log k) for n words of length k. A 26-count key avoids the sort.
+IN: Why can't a `char[]` be the map key? (arrays use identity `equals` and `hashCode`)
+
+IQ: often : S : Implement an LRU cache.
+IA: `LinkedHashMap` in access order with `removeEldestEntry` gives O(1) get and put. Without it: a HashMap plus a doubly linked list.
+IC:
+```
+class LruCache<K, V> extends LinkedHashMap<K, V> {
+    private final int capacity;
+    LruCache(int capacity) {
+        super(16, 0.75f, true);          // true = access order
+        this.capacity = capacity;
+    }
+    @Override
+    protected boolean removeEldestEntry(Map.Entry<K, V> eldest) {
+        return size() > capacity;
+    }
+}
+```
+IE: It is not thread-safe: in access order even `get` changes the structure. Wrap it or use Caffeine in production.
+IN: Build it from a HashMap and a linked list.
+IN: How would you add expiry (TTL)?
+
+IQ: often : M : Find the k most frequent words in a list.
+IA: Count with a map, then keep a min-heap of size k (O(n log k)), or sort the entries (O(n log n)).
+IC:
+```
+static List<String> topK(List<String> words, int k) {
+    Map<String, Long> freq = words.stream()
+            .collect(Collectors.groupingBy(w -> w, Collectors.counting()));
+    return freq.entrySet().stream()
+            .sorted(Map.Entry.<String, Long>comparingByValue().reversed()
+                    .thenComparing(Map.Entry.comparingByKey()))
+            .limit(k)
+            .map(Map.Entry::getKey)
+            .toList();
+}
+```
+IE: State the tie-break (here alphabetical) before coding.
+IN: What changes for a stream of a billion words? (heap of size k, or approximate counting)
+
+IQ: often : M : Find the duplicate elements in a list using streams.
+IA: Either group and count, keeping keys with count above 1, or filter with a Set whose `add` returns false for repeats.
+IC:
+```
+static Set<Integer> duplicates(List<Integer> list) {
+    Set<Integer> seen = new HashSet<>();
+    return list.stream()
+            .filter(n -> !seen.add(n))
+            .collect(Collectors.toSet());
+}
+```
+IE: The Set version has a side effect in the lambda: fine sequentially, wrong on a parallel stream. Say so.
+IE: Side-effect-free version: `groupingBy(identity(), counting())` then filter entries with value > 1.
+
+IQ: often : S : Given a list of employees, find the highest-paid employee in each department with streams.
+IA: `groupingBy` department with a downstream `maxBy` (or `toMap` with a merge function that keeps the higher salary).
+IC:
+```
+Map<String, Optional<Employee>> top = employees.stream()
+        .collect(Collectors.groupingBy(Employee::dept,
+                 Collectors.maxBy(Comparator.comparing(Employee::salary))));
+
+// without Optional values
+Map<String, Employee> top2 = employees.stream()
+        .collect(Collectors.toMap(Employee::dept, e -> e,
+                 BinaryOperator.maxBy(Comparator.comparing(Employee::salary))));
+```
+IN: Second highest salary per department?
+IN: Average salary per department, sorted descending?
+
+IQ: often : S : Implement a producer and a consumer that share a bounded buffer.
+IA: Use a `BlockingQueue`: `put` blocks when it is full, `take` blocks when it is empty. No explicit locks needed.
+IC:
+```
+BlockingQueue<String> queue = new ArrayBlockingQueue<>(10);
+
+Runnable producer = () -> {
+    try {
+        for (int i = 0; i < 100; i++) queue.put("job-" + i);
+        queue.put("STOP");                      // poison pill
+    } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+    }
+};
+Runnable consumer = () -> {
+    try {
+        for (String job; !(job = queue.take()).equals("STOP"); ) process(job);
+    } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+    }
+};
+```
+IE: Restore the interrupt flag when you catch InterruptedException.
+IN: Write it with `wait` and `notifyAll`. Why a `while` loop around `wait`? (spurious wake-ups, and the condition may have changed)
+
+IQ: often : M : Merge overlapping intervals.
+IA: Sort by start, then walk once: extend the last merged interval if the next one starts before it ends, otherwise add a new one. O(n log n).
+IC:
+```
+static List<int[]> merge(int[][] in) {
+    Arrays.sort(in, Comparator.comparingInt(a -> a[0]));
+    List<int[]> out = new ArrayList<>();
+    for (int[] cur : in) {
+        if (out.isEmpty() || out.getLast()[1] < cur[0]) out.add(cur);
+        else out.getLast()[1] = Math.max(out.getLast()[1], cur[1]);
+    }
+    return out;
+}
+```
+IE: Ask whether touching intervals such as [1,2] and [2,3] count as overlapping.
+
+IQ: follow : S : Write a simple thread-safe rate limiter that allows N requests per second.
+IA: A token bucket: refill tokens according to elapsed time, take one per request, reject when empty. Guard the state with a lock or make the method synchronized.
+IC:
+```
+class TokenBucket {
+    private final long capacity;
+    private final double perNano;
+    private double tokens;
+    private long last = System.nanoTime();
+
+    TokenBucket(long perSecond) {
+        capacity = perSecond;
+        tokens = perSecond;
+        perNano = perSecond / 1e9;
+    }
+    synchronized boolean tryAcquire() {
+        long now = System.nanoTime();
+        tokens = Math.min(capacity, tokens + (now - last) * perNano);
+        last = now;
+        if (tokens < 1) return false;
+        tokens -= 1;
+        return true;
+    }
+}
+```
+IE: Use `System.nanoTime()`, not wall-clock time, for elapsed time.
+IN: How does this work across several app instances? (central store such as Redis, or limit at the gateway)
+
+@ 1
+IQ: often : S : How do you structure your answer in a system design interview?
+IA: Requirements, estimates, API, data model, high-level design, then deep dives and trade-offs. Drive it yourself and say your assumptions out loud.
+IE: **Clarify (5 min):** functional scope, users, read/write ratio, consistency needs, latency target.
+IE: **Estimate:** requests per second, data size per year. Rough numbers only, to justify choices.
+IE: **API and data model:** main endpoints, entities, keys. Choose the store from the access pattern.
+IE: **High-level design:** boxes for clients, gateway, services, database, cache, queue. Walk one request through.
+IE: **Deep dive:** the hardest part: hot keys, consistency, failure handling, scaling the bottleneck.
+IE: **Close:** what you would monitor, and what you would do differently at 10x.
+IN: What would break first at 10x traffic?
+
+IQ: often : S : Design a money transfer between two wallets.
+IA: One database transaction that debits and credits with row locks in a fixed order, an idempotency key per request, and an append-only ledger as the source of truth.
+IE: **Idempotency:** the client sends a unique key; store it with a unique constraint so a retry returns the first result instead of paying twice.
+IE: **Consistency:** lock both rows in id order (`SELECT … FOR UPDATE`) to avoid deadlocks; check the balance inside the transaction.
+IE: **Ledger:** insert debit and credit entries; balances are derived or updated in the same transaction.
+IE: **Across services or banks:** no distributed transaction. Use a saga with compensation and a transactional outbox for events.
+IE: **Money type:** integer minor units or `BigDecimal`, never floating point.
+IN: The call to the external bank times out. Did the payment happen?
+IN: How do you reconcile at the end of the day?
+
+IQ: often : S : Design a URL shortener.
+IA: A key-value mapping from a short code to the long URL: generate the code from a unique id in base 62, cache hot lookups, redirect with 301 or 302.
+IE: **Write path:** get a unique id (database sequence or range allocator), encode in base 62, store code → URL.
+IE: **Read path:** far more reads than writes; put a cache or CDN in front; the store is a simple key lookup, so it shards well.
+IE: **301 vs 302:** 301 is cached by browsers (fewer hits, no analytics); 302 keeps every click visible.
+IE: **Extras:** custom aliases with a uniqueness check, expiry, abuse checks, click analytics through a queue.
+IN: How do you avoid collisions with random codes?
+IN: How would you delete or expire links?
+
+IQ: often : S : Design a notification service (email, SMS, push).
+IA: Accept requests through an API, put them on a queue, and let per-channel workers send through providers with retries, rate limits and a dead-letter queue.
+IE: **Decouple:** the caller gets an accepted response; delivery is asynchronous.
+IE: **Reliability:** at-least-once delivery, so make sends idempotent with a notification id; retry with backoff; park poison messages in a DLQ.
+IE: **Control:** user preferences and opt-outs, templates, per-provider rate limits, a fallback provider.
+IE: **OTP is special:** short expiry, highest priority queue, attempt limits.
+IN: How do you stop a retry from sending the same SMS twice?
+IN: How do you track delivery status?
+
+IQ: follow : S : An endpoint in your monolith got slow under load. How do you approach it?
+IA: Measure before changing anything: find where the time goes (app, database, downstream call), fix the biggest cost, then verify under load.
+IE: **Observe:** latency percentiles, traces, slow-query log, thread dump, GC logs, connection-pool metrics.
+IE: **Usual causes:** N+1 queries, a missing index, a pool that is too small, a synchronous downstream call, lock contention, large payloads.
+IE: **Fixes in order of cost:** query and index, caching, pagination, async or batching, then scaling out.
+IE: **Prove it:** load test with production-like data and add an alert so it does not come back.
+IN: When is a cache the wrong answer?
+IN: How do you tell CPU saturation from a thread-pool or connection-pool limit?
+
+IQ: often : S : How would you move a large monolith to microservices?
+IA: Step by step with the strangler-fig pattern: put a facade in front, carve out one bounded context at a time, and keep the system releasable throughout. First ask whether a modular monolith is enough.
+IE: **Why:** only for a real reason: independent deploys, team autonomy, a part that scales differently.
+IE: **Where to cut:** along business boundaries (bounded contexts), starting with a low-risk, loosely coupled one.
+IE: **Data:** the hard part. Give each service its own tables, replace joins with APIs or events, accept eventual consistency.
+IE: **Platform first:** CI/CD, observability, config and service discovery before the second service.
+IN: How do you handle a transaction that used to span two modules?
+IN: What did not go well when you did this?
+
+@ 2
+IQ: often : M : Tell me about yourself.
+IA: Two minutes, three parts: where you are now, the two or three things you have done that match this role, and why you want this job.
+IE: **Present:** your current role, the stack and the scale of the system.
+IE: **Proof:** concrete results with numbers: a migration you led, an incident you fixed, latency you cut.
+IE: **Future:** what you want next and why this company fits. End there; do not recite the whole CV.
+IN: Why are you leaving your current job?
+
+IQ: often : S : Tell me about a production incident you handled.
+IA: Use STAR and show a senior's order of work: stabilise first, communicate, find the root cause, then make sure it cannot happen again.
+IE: **Situation and task:** what broke, who was affected, your role.
+IE: **Action:** how you narrowed it down (logs, metrics, recent deploys), the mitigation (rollback, feature flag), who you kept informed.
+IE: **Result:** time to recover, the real root cause, and the follow-up: test, alert, runbook, blameless post-mortem.
+IE: Say "I" for what you did. Do not blame a person.
+IN: What would you do differently?
+
+IQ: often : S : Tell me about a time you disagreed with a technical decision.
+IA: Show that you argue with data, listen, and then commit to the decision even if it is not yours.
+IE: State both positions fairly and what was at stake.
+IE: What you did: a prototype, a benchmark, a written comparison of options, a short meeting with the right people.
+IE: The outcome, including the case where you turned out to be wrong, and what you learned.
+IN: What if the team still chose the option you disliked?
+
+IQ: often : S : How do you mentor junior developers?
+IA: Give them real work with a safety net, review code as teaching, and make it easy to ask questions.
+IE: Pairing on the first tasks, then tasks that stretch them with a clear definition of done.
+IE: Code reviews that explain why and separate must-fix from preference.
+IE: A concrete example: someone who grew, and what they can do now.
+IN: How do you handle a junior who keeps repeating the same mistake?
+
+IQ: often : S : The deadline is fixed and the scope does not fit. What do you do?
+IA: Make the trade-off visible early and offer options; never promise silently and miss.
+IE: Break the work down, estimate with ranges, and show what fits by the date.
+IE: Offer choices: cut scope, phase the release, add a feature flag, accept a named risk.
+IE: Protect the things that are expensive to fix later: data model, security, tests on critical paths.
+IN: The manager says "just make it work". Your answer?
+
+IQ: often : S : How do you deal with technical debt?
+IA: Treat it as a business risk: make it visible, rank it by the cost it causes, and pay it down continuously next to feature work.
+IE: Keep a short list with impact: incidents, slow delivery, onboarding pain.
+IE: Fix it where you are already working; reserve capacity each sprint for the worst items.
+IE: An example: what you fixed and what improved (deploy time, defect rate).
+IN: When is it right to take on debt on purpose?
+
+IQ: often : M : Tell me about a mistake you made.
+IA: Pick a real one with real impact, own it plainly, and spend most of the answer on the fix and what you changed afterwards.
+IE: What happened and your part in it, without excuses.
+IE: How you found it and told people quickly.
+IE: The process change: a test, a checklist, a review step, an alert.
+IN: How do you make it safe for others to admit mistakes?
+
+IQ: often : S : Describe a legacy migration or upgrade you led.
+IA: Show planning and risk control: inventory, small steps, a way back, and proof that nothing broke.
+IE: **Scope:** versions and size (for example Java 8 to 17, Boot 2 to 3, WebLogic to containers).
+IE: **Plan:** dependency inventory, test coverage first, upgrade in stages, run old and new side by side.
+IE: **Risk:** rollback plan, feature flags, staged rollout, performance comparison.
+IE: **Result:** what improved and what surprised you.
+IN: What was the hardest incompatibility?
+
+IQ: follow : S : How do you use AI coding tools, and how do you keep your own skills sharp?
+IA: As an accelerator for code I could write and review myself, never as a replacement for understanding. I stay responsible for every line I commit.
+IE: Good uses: boilerplate, tests, explaining unfamiliar code, first drafts.
+IE: Guard rails: read and test everything, no secrets or customer data in prompts, follow company policy.
+IE: Skills: I still design first, debug by reasoning, and practise fundamentals without the tool.
+IN: Tell me about a time generated code was wrong. How did you catch it?
+
+IQ: often : S : How do you review code?
+IA: Check that it is correct and maintainable first, style last; be specific and kind, and approve quickly when it is good enough.
+IE: Order: does it solve the problem, tests, error handling, security, readability, then naming and style (automate style).
+IE: Label comments: blocking, suggestion, question.
+IE: Large change or design disagreement: talk in person instead of a long comment thread.
+IN: A senior colleague keeps rejecting your pull requests over style. What do you do?

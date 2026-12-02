@@ -1,0 +1,306 @@
+// Spring Certified Professional practice bank (2V0-72.22). Written for the hub in exam style; not real exam questions.
+// @ = exam section index (CERTS spring obj in src/prep.js):
+// 0 Spring Core · 1 Data Management · 2 Spring MVC · 3 Testing · 4 Security · 5 Spring Boot
+// Append new questions at the END of a section.
+
+@ 0
+MQ: What is the default scope of a Spring bean?
+MO: *singleton || prototype || request || session
+MF: One instance per application context unless you declare another scope with `@Scope`.
+
+MQ: What is the bean name?
+MC:
+```
+@Configuration
+class AppConfig {
+    @Bean
+    DataSource mainDataSource() {
+        return new HikariDataSource();
+    }
+}
+```
+MO: *mainDataSource || dataSource || appConfig.mainDataSource || hikariDataSource
+MF: A `@Bean` method's name is the bean name unless you set `@Bean("other")`.
+
+MQ: Two beans implement `PaymentGateway` and a class has `@Autowired PaymentGateway gateway;`. Which two changes make the context start?
+MO: *Mark one implementation with @Primary || *Add @Qualifier with a bean name at the injection point || Mark one implementation with @Lazy || Change the field type to Object || Add @Order(1) to one implementation
+MF: Injection by type finds two candidates and fails with NoUniqueBeanDefinitionException. `@Order` only sorts collections of beans.
+
+MQ: In which order do these run for a singleton bean?
+MO: *Constructor, dependency injection, @PostConstruct, afterPropertiesSet, custom init method || @PostConstruct, constructor, dependency injection, afterPropertiesSet || Constructor, @PostConstruct, dependency injection, custom init method || Dependency injection, constructor, afterPropertiesSet, @PostConstruct
+MF: Initialisation callbacks run after all dependencies are set: `@PostConstruct`, then `InitializingBean.afterPropertiesSet`, then the `initMethod`.
+
+MQ: Which statement about prototype-scoped beans is true?
+MO: *Spring does not call their @PreDestroy methods || Only one instance exists per context || They are created eagerly at start-up || They cannot be injected into singletons
+MF: The container hands a prototype over and forgets it, so destruction callbacks are the caller's job. Injected into a singleton, a prototype is created once, at injection time.
+
+MQ: How many `Engine` instances are created?
+MC:
+```
+@Configuration
+class Cfg {
+    @Bean Engine engine() {
+        return new Engine();
+    }
+    @Bean Car car() {
+        return new Car(engine());
+    }
+    @Bean Truck truck() {
+        return new Truck(engine());
+    }
+}
+```
+MO: *One || Two || Three || None until the first request
+MF: A `@Configuration` class is subclassed with CGLIB; calls to `engine()` are intercepted and return the singleton from the context.
+
+MQ: Which expression injects the property `app.timeout`, using 30 when it is not set?
+MO: *@Value("${app.timeout:30}") || @Value("#{app.timeout:30}") || @Value("${app.timeout ?: 30}") || @Value("app.timeout=30")
+MF: `${…}` is a property placeholder with `:` for the default. `#{…}` is a SpEL expression.
+
+MQ: A bean is annotated `@Profile("dev")`. No profile is active. What happens?
+MO: *The bean is not registered || The bean is registered because dev is the default profile || The context fails to start || The bean is registered lazily
+MF: Beans without `@Profile` are always registered; profiled beans only when the profile is active (`spring.profiles.active`). The profile named "default" applies when none is active.
+
+MQ: Which stereotype annotation also enables translation of persistence exceptions into Spring's DataAccessException hierarchy?
+MO: *@Repository || @Service || @Component || @Controller
+MF: `@Repository` beans are eligible for exception translation through `PersistenceExceptionTranslationPostProcessor`.
+
+MQ: Which advice type can stop the target method from being called?
+MO: *@Around || @Before || @After || @AfterReturning
+MF: Around advice decides whether to call `proceed()`. A `@Before` advice can only prevent the call by throwing an exception.
+
+MQ: Which two statements about Spring AOP are true?
+MO: *A call from one method to another method of the same object is not advised || *Advice is applied through a proxy around the bean || Private methods can be advised || It weaves advice into the bytecode at compile time || Only classes that implement an interface can be proxied
+MF: Spring AOP is proxy-based: JDK dynamic proxies for interfaces, CGLIB subclasses otherwise. Self-invocation bypasses the proxy. Compile-time weaving is AspectJ.
+
+MQ: Which methods does this pointcut match?
+MC:
+```
+execution(* com.shop.service.*.*(..))
+```
+MO: *Any method of any type directly in package com.shop.service || Any method in com.shop.service and its sub-packages || Only methods that return void || Only methods without parameters
+MF: The first `*` is any return type, `service.*` any type in that package, `.*(..)` any method with any arguments. Use `service..*` to include sub-packages.
+
+MQ: A class has exactly one constructor, which takes a `Repository` parameter. What is needed for constructor injection?
+MO: *Nothing more; Spring uses the single constructor || @Autowired on the constructor is required || @Inject on the parameter is required || A no-argument constructor must be added
+MF: Since Spring 4.3 a single constructor is used automatically. `@Autowired` is needed only to choose among several.
+
+@ 1
+MQ: What happens when the query finds no row?
+MC:
+```
+String name = jdbcTemplate.queryForObject(
+        "SELECT name FROM emp WHERE id = ?", String.class, 99);
+```
+MO: *An EmptyResultDataAccessException is thrown || null is returned || An empty String is returned || A SQLException is thrown
+MF: `queryForObject` expects exactly one row. Zero rows gives EmptyResultDataAccessException; more than one gives IncorrectResultSizeDataAccessException.
+
+MQ: Which callback maps each row of a ResultSet to one object?
+MO: *RowMapper || ResultSetExtractor || RowCallbackHandler || PreparedStatementSetter
+MF: `RowMapper` is called per row and returns an object. `ResultSetExtractor` processes the whole ResultSet; `RowCallbackHandler` handles rows without returning a value.
+
+MQ: Which statement about Spring's DataAccessException is true?
+MO: *It is unchecked, so callers are not forced to catch it || It is a checked exception || It wraps only JPA exceptions || It exposes the vendor error code as its type
+MF: Spring translates vendor-specific SQLExceptions into a consistent runtime hierarchy (for example DuplicateKeyException).
+
+MQ: By default, which exceptions cause a `@Transactional` method to roll back?
+MO: *RuntimeException and Error || Every exception || Only checked exceptions || Only SQLException
+MF: Checked exceptions commit by default. Use `rollbackFor = Exception.class` to change that.
+
+MQ: `outer()` is `@Transactional` and calls `audit()` on another bean, declared `@Transactional(propagation = REQUIRES_NEW)`. `audit()` returns normally, then `outer()` throws a RuntimeException. What is the result?
+MO: *The audit work is committed and outer's work is rolled back || Both are rolled back || Both are committed || The audit work is rolled back and outer's work is committed
+MF: `REQUIRES_NEW` suspends the caller's transaction and runs in its own, which commits independently.
+
+MQ: Why is no transaction started for `save()`?
+MC:
+```
+@Service
+class OrderService {
+    public void place(Order o) {
+        save(o);
+    }
+
+    @Transactional
+    public void save(Order o) {
+        repo.save(o);
+    }
+}
+```
+MO: *place() calls save() on this, bypassing the transactional proxy || save() must be private || @Transactional works only on interfaces || The class needs @EnableTransactionManagement on it
+MF: The transaction interceptor lives in the proxy. An internal call never passes through it; call through another bean or put `@Transactional` on `place()`.
+
+MQ: A test class is annotated `@Transactional`. What happens to database changes made by a test method?
+MO: *They are rolled back after the method || They are committed after the method || They are committed after the class || They cause the test to fail
+MF: The Spring test framework rolls test-managed transactions back by default. Use `@Commit` (or `@Rollback(false)`) to keep them.
+
+MQ: Which method name is a valid derived query in a Spring Data repository for an entity with the fields `email` and `lastName`?
+MO: *findByEmailIgnoreCaseOrderByLastNameAsc || selectWhereEmailEquals || findEmailBy || queryAllEmailsSorted
+MF: Derived queries follow `findBy` + property + optional keywords (`And`, `Or`, `IgnoreCase`, `OrderBy…`). Use `@Query` when the name gets unreadable.
+
+MQ: Who implements a Spring Data repository interface such as `interface OrderRepo extends JpaRepository<Order, Long>`?
+MO: *Spring Data creates a proxy implementation at run time || You must write an implementation class annotated @Repository || The JPA provider generates a class at compile time || The JDBC driver
+MF: The proxy delegates to a shared base implementation (`SimpleJpaRepository`) and to derived or `@Query` queries.
+
+MQ: Which propagation setting throws an exception if no transaction exists?
+MO: *MANDATORY || REQUIRED || SUPPORTS || NESTED
+MF: `REQUIRED` (the default) joins or creates; `SUPPORTS` runs with or without; `NEVER` throws if one exists; `NESTED` uses a savepoint.
+
+@ 2
+MQ: Which component receives every request first in a Spring MVC application?
+MO: *DispatcherServlet || HandlerMapping || ViewResolver || The controller
+MF: The DispatcherServlet is the front controller: it asks HandlerMappings for a handler, invokes it through a HandlerAdapter, then writes the result.
+
+MQ: What does `@RestController` combine?
+MO: *@Controller and @ResponseBody || @Controller and @RequestMapping || @Component and @RequestBody || @Service and @ResponseBody
+MF: Every handler method's return value is written to the response body by an HttpMessageConverter instead of being resolved as a view name.
+
+MQ: For the request `GET /orders/42?expand=true`, which signature binds both values?
+MC:
+```
+@GetMapping("/orders/{id}")
+```
+MO: *Order get(@PathVariable long id, @RequestParam boolean expand) || Order get(@RequestParam long id, @PathVariable boolean expand) || Order get(@RequestBody long id, @RequestParam boolean expand) || Order get(@PathVariable long id, @RequestHeader boolean expand)
+MF: `@PathVariable` reads a URI template variable; `@RequestParam` reads a query or form parameter.
+
+MQ: Which two ways return HTTP 201 from a POST handler?
+MO: *Return ResponseEntity.created(location).build() || *Annotate the method with @ResponseStatus(HttpStatus.CREATED) || Return the String "201" || Annotate the method with @PostMapping(status = 201) || Throw a CreatedException
+MF: `ResponseEntity` gives full control of status, headers and body; `@ResponseStatus` sets a fixed status.
+
+MQ: A handler parameter is declared `@Valid @RequestBody OrderDto dto` and validation fails. What does the client receive by default?
+MO: *400 Bad Request || 500 Internal Server Error || 422 Unprocessable Entity || 200 with an empty body
+MF: Spring raises MethodArgumentNotValidException, which maps to 400. Shape the body with an `@ExceptionHandler` in a `@RestControllerAdvice`.
+
+MQ: Which RestTemplate method returns the status code and headers as well as the body?
+MO: *getForEntity || getForObject || postForLocation || headForHeaders
+MF: `getForEntity` returns a `ResponseEntity<T>`. `getForObject` returns only the converted body; `exchange` is the general form.
+
+MQ: What decides how a returned object is written as JSON or XML?
+MO: *An HttpMessageConverter chosen from the request's Accept header and the return type || The ViewResolver || The DispatcherServlet's url-pattern || The HandlerMapping
+MF: With Jackson on the class path, Boot registers a JSON converter. `produces` on the mapping can narrow the media types.
+
+MQ: Which two HTTP methods are NOT idempotent by definition?
+MO: *POST || *PATCH || PUT || DELETE || GET
+MF: Repeating a PUT or DELETE leaves the same state. POST creates again each time, and PATCH is not guaranteed to be idempotent.
+
+MQ: How does a default Spring Boot web application run in production?
+MO: *As an executable jar with an embedded servlet container || Only as a war deployed to an external Tomcat || As a Java EE ear || Through a generated shell script that starts Tomcat separately
+MF: `java -jar app.jar` starts embedded Tomcat. For a war on an external server, extend `SpringBootServletInitializer`.
+
+@ 3
+MQ: Which annotation loads the full application context for an integration test?
+MO: *@SpringBootTest || @WebMvcTest || @DataJpaTest || @ExtendWith(MockitoExtension.class)
+MF: `@SpringBootTest` finds the `@SpringBootApplication` class and builds the whole context. The slice annotations load only part of it.
+
+MQ: What does `@SpringBootTest` use as the default web environment?
+MO: *MOCK: a mock servlet environment, no real server || RANDOM_PORT || DEFINED_PORT || NONE
+MF: Use `webEnvironment = RANDOM_PORT` with `TestRestTemplate` or `WebTestClient` to start a real server.
+
+MQ: A `@WebMvcTest(OrderController.class)` test fails because `OrderService` cannot be injected. What is the usual fix?
+MO: *Declare the service as a mock bean in the test (@MockBean, or @MockitoBean in newer versions) || Add @ComponentScan to the test || Replace @WebMvcTest with @DataJpaTest || Make the service static
+MF: `@WebMvcTest` loads only the web layer: controllers, advice, filters, converters. Collaborators must be mocked.
+
+MQ: Which two statements about `@DataJpaTest` are true?
+MO: *Each test runs in a transaction that is rolled back || *It configures only JPA components such as entities and repositories || It starts the embedded web server || It loads @Service beans || It disables Hibernate
+MF: By default it also replaces the DataSource with an embedded database; switch that off with `@AutoConfigureTestDatabase(replace = NONE)`.
+
+MQ: What does this test verify?
+MC:
+```
+mockMvc.perform(get("/orders/1"))
+       .andExpect(status().isOk())
+       .andExpect(jsonPath("$.sku").value("TEE"));
+```
+MO: *The response status is 200 and the JSON body has sku equal to TEE || A real HTTP call to port 8080 returns TEE || The controller method is named get || The database contains an order with sku TEE
+MF: MockMvc dispatches through the DispatcherServlet without a network connection or a running server.
+
+MQ: Three test classes use the same context configuration. How many application contexts are started?
+MO: *One; the context is cached and reused || Three || One per test method || None; tests share the production context
+MF: The TestContext framework caches contexts by configuration. `@DirtiesContext` or a different `@MockBean` set forces a new one, which is why test suites get slow.
+
+MQ: Which statement about JUnit 5 lifecycle methods is true?
+MO: *@BeforeAll methods must be static unless the class uses @TestInstance(PER_CLASS) || @BeforeEach runs once per class || @AfterAll runs after every test || Test methods must be public
+MF: `@BeforeEach` and `@AfterEach` run around every test; `@BeforeAll` and `@AfterAll` once per class.
+
+MQ: How do you activate the `test` profile for one test class?
+MO: *@ActiveProfiles("test") || @Profile("test") || @TestProfile("test") || @EnableProfile("test")
+MF: `@Profile` marks beans. `@ActiveProfiles` tells the test context which profiles are active; `@TestPropertySource` overrides single properties.
+
+MQ: With `webEnvironment = RANDOM_PORT`, how does a test learn the port?
+MO: *Inject it with @LocalServerPort || Read server.port from application.properties || Call Tomcat.getPort() || It is always 8080
+MF: The port is chosen at start-up. An injected `TestRestTemplate` already points at it.
+
+@ 4
+MQ: Which statement is correct?
+MO: *Authentication establishes who the caller is; authorization decides what the caller may do || Authorization happens before authentication || They are two names for the same step || Authentication applies only to web requests
+MF: First the principal is established, then access decisions are made from its authorities.
+
+MQ: How is Spring Security applied to web requests?
+MO: *As a chain of servlet filters in front of the DispatcherServlet || As a HandlerInterceptor inside Spring MVC || As an aspect around controller methods || As a servlet that replaces the DispatcherServlet
+MF: `DelegatingFilterProxy` hands requests to `FilterChainProxy`, which runs the matching `SecurityFilterChain`.
+
+MQ: What is wrong with this configuration?
+MC:
+```
+http.authorizeHttpRequests(a -> a
+        .anyRequest().authenticated()
+        .requestMatchers("/admin/**").hasRole("ADMIN"));
+```
+MO: *anyRequest() must be the last rule; matchers after it are rejected || hasRole needs the ROLE_ prefix || requestMatchers cannot use wildcards || Nothing; /admin/** requires ADMIN
+MF: Rules are evaluated in order and the first match wins, so specific matchers go first and `anyRequest()` last.
+
+MQ: Which expression is equivalent to `hasRole("ADMIN")`?
+MO: *hasAuthority("ROLE_ADMIN") || hasAuthority("ADMIN") || hasRole("ROLE_ADMIN") || isAuthenticated()
+MF: `hasRole` adds the `ROLE_` prefix for you. Passing the prefix to `hasRole` is an error.
+
+MQ: Which is the recommended way to store user passwords?
+MO: *Hash them with an adaptive PasswordEncoder such as BCrypt || Encrypt them with AES and keep the key in the application || Store an MD5 hash || Store them Base64-encoded
+MF: `PasswordEncoderFactories.createDelegatingPasswordEncoder()` prefixes the hash with its algorithm id, e.g. `{bcrypt}`, so algorithms can be upgraded.
+
+MQ: Which two things are needed to secure a service method with an expression?
+MO: *@EnableMethodSecurity on a configuration class || *@PreAuthorize("hasRole('ADMIN')") on the method || @Secured on the controller class || A servlet filter for the service || The method must be private
+MF: Method security is applied by a proxy, so the same self-invocation limit as other AOP applies. `@PostAuthorize` can check the returned object.
+
+MQ: Which statement about CSRF protection in Spring Security is true?
+MO: *It is enabled by default and applies to state-changing requests such as POST || It is disabled by default || It protects GET requests only || It replaces authentication
+MF: Stateless token-based APIs often disable it; browser session-based applications should keep it on.
+
+MQ: Where does Spring Security keep the current user's `Authentication` during a request?
+MO: *In the SecurityContext held by SecurityContextHolder || In the HttpServletRequest body || In a static field of the UserDetailsService || In the application context as a singleton bean
+MF: By default the holder uses a ThreadLocal, so the context does not follow work handed to another thread unless it is propagated.
+
+@ 5
+MQ: Which three annotations does `@SpringBootApplication` combine?
+MO: *@SpringBootConfiguration, @EnableAutoConfiguration and @ComponentScan || @Configuration, @EnableWebMvc and @ComponentScan || @Component, @EnableAutoConfiguration and @Import || @SpringBootConfiguration, @EnableScheduling and @ComponentScan
+MF: Component scanning starts from the package of the annotated class, which is why the main class sits in the root package.
+
+MQ: Boot auto-configures a `DataSource`. How do you replace it with your own?
+MO: *Declare your own DataSource bean; the auto-configuration backs off || Delete the starter || Set spring.datasource.enabled=false || Extend DataSourceAutoConfiguration
+MF: Auto-configurations use conditions such as `@ConditionalOnMissingBean` and `@ConditionalOnClass`.
+
+MQ: `server.port` is set to 8081 in application.properties inside the jar, to 8082 in the environment variable SERVER_PORT, and the app is started with `--server.port=8083`. Which port is used?
+MO: *8083 || 8082 || 8081 || 8080
+MF: Command-line arguments outrank environment variables, which outrank the packaged application.properties.
+
+MQ: Why do dependencies declared through a Spring Boot starter usually have no version?
+MO: *Boot's dependency management (the parent POM or BOM) supplies tested versions || Maven always resolves the latest version || Starters contain the classes themselves || The version is read from application.properties
+MF: A starter is a small POM that pulls in a consistent set of libraries; `spring-boot-starter-web` brings Spring MVC, Jackson and embedded Tomcat.
+
+MQ: Which annotation binds a group of properties such as `shop.mail.host` and `shop.mail.port` to a typed class?
+MO: *@ConfigurationProperties(prefix = "shop.mail") || @Value("shop.mail") || @PropertySource("shop.mail") || @EnableProperties("shop.mail")
+MF: Binding is relaxed (`MAIL_HOST`, `mail-host`, `mailHost` all match) and can be validated with `@Validated`.
+
+MQ: Which Actuator endpoint is exposed over HTTP by default?
+MO: *health || env || beans || heapdump
+MF: Expose more with `management.endpoints.web.exposure.include=health,info,metrics` and secure them.
+
+MQ: How do you add a custom check to `/actuator/health`?
+MO: *Declare a bean that implements HealthIndicator || Add a property management.health.custom=true || Extend the HealthEndpoint class || Annotate a method with @Health
+MF: Return `Health.up()` or `Health.down().withDetail(…)`. Custom metrics go through Micrometer's `MeterRegistry`.
+
+MQ: Which two ways disable a specific auto-configuration class?
+MO: *@SpringBootApplication(exclude = DataSourceAutoConfiguration.class) || *The property spring.autoconfigure.exclude || Removing @ComponentScan || Setting spring.main.lazy-initialization=true || Annotating the class with @Disabled
+MF: Start the app with `--debug` to print the conditions report and see why each auto-configuration matched or not.
+
+MQ: Which property makes the embedded server choose a free port at start-up?
+MO: *server.port=0 || server.port=-1 || server.port=random || server.random-port=true
+MF: `server.port=-1` switches the HTTP listener off while still creating a web context.

@@ -1,0 +1,322 @@
+// AWS Certified Developer - Associate (DVA-C03) practice bank. Written for the hub in exam style; not real exam questions.
+// Aligned with the official DVA-C03 exam guide task statements (docs.aws.amazon.com, read 2026-11-26).
+// @ = task statement index (CERTS dva03 obj in src/prep.js):
+// 0 Task 1.1 Develop code for AWS-hosted apps · 1 Task 1.2 Lambda · 2 Task 1.3 Data stores
+// 3 Task 2.1 AuthN/AuthZ · 4 Task 2.2 Encryption & sensitive data · 5 Task 2.3 AI security
+// 6 Task 3.1 Prepare artifacts · 7 Task 3.2 Testing · 8 Task 3.3 CI/CD deploy
+// 9 Task 4.1 Root cause analysis · 10 Task 4.2 Logging & observability · 11 Task 4.3 Optimisation
+// Append new questions at the END of a section. "Choose two" questions mark both correct options with *.
+
+@ 0
+MQ: An order service must stay available when the email service is down, and emails must be sent eventually. What should the developer do?
+MO: *Send an email request message to an SQS queue that the email service consumes || Call the email service synchronously with a longer timeout || Write emails to the order database for nightly processing by hand || Use an ALB in front of the email service
+MF: A queue decouples the services: the order flow succeeds and messages wait until the consumer recovers, with retries and a DLQ.
+
+MQ: Several microservices must react to an OrderPaid event, and new consumers will be added later without changing the producer. Which design fits best?
+MO: *Publish the event to an EventBridge bus with a rule per consumer || Have the producer call each consumer's API || Put all consumers on one SQS queue || Store the event in S3 and poll
+MF: Pub/sub with content-based rules lets consumers subscribe independently.
+
+MQ: An application calls a DynamoDB table that occasionally returns ProvisionedThroughputExceededException. Which approach is recommended?
+MO: *Retry with exponential backoff and jitter (the SDK default), and consider on-demand capacity || Retry immediately in a tight loop || Catch the error and drop the write || Switch to strongly consistent reads
+MF: Backoff with jitter spreads retries; capacity mode or key design fixes the root cause.
+
+MQ: A REST API built on API Gateway must reject requests whose JSON body lacks required fields before invoking the backend. What should be configured?
+MO: *A request validator with a model (JSON Schema) on the REST API method || A Lambda authorizer || A usage plan || A CloudFront function
+MF: REST APIs validate bodies and parameters against models before integration.
+
+MQ: A Lambda function processes records from a Kinesis data stream. Which statement about ordering is true?
+MO: *Records with the same partition key are processed in order within a shard || Records are always processed in global order across shards || Kinesis guarantees exactly-once processing || Ordering requires SQS FIFO in front of Kinesis
+MF: Ordering is per shard, and the partition key decides the shard.
+
+MQ: A developer must transform a backend's XML response into JSON for clients without changing the backend. Which API Gateway feature fits?
+MO: *A mapping template on the integration response (REST API) || A stage variable || A usage plan || An HTTP API JWT authorizer
+MF: REST API mapping templates (VTL) transform requests and responses.
+
+MQ: An application uploads files to S3 and another process must start as soon as each file arrives. What is the simplest event-driven design?
+MO: *S3 event notifications to SQS, EventBridge or Lambda || A cron job listing the bucket every minute || CloudTrail data events polled by EC2 || An S3 lifecycle rule
+MF: S3 publishes object-created events directly to targets.
+
+MQ: Which TWO practices make a client calling AWS services more resilient?
+MO: *Set explicit timeouts on SDK calls || *Use retries with exponential backoff and jitter || Create a new SDK client for every request || Disable retries to fail fast always || Use the root user's credentials
+MF: Timeouts bound waits and backoff retries handle transient failures; clients should be reused.
+
+MQ: A Java app must store JSON events in DynamoDB and read them back as objects. Which SDK feature maps Java classes to items?
+MO: *The DynamoDB Enhanced Client with annotated beans || The S3 Transfer Manager || The low-level client only, no mapping available || Amazon Data Firehose
+MF: The Enhanced Client maps beans or immutable classes to items.
+
+MQ: A developer wants an AI assistant inside the IDE to generate unit tests and scan code for vulnerabilities. Which AWS service fits?
+MO: *Amazon Q Developer || Amazon Comprehend || AWS Config || Amazon Inspector only
+MF: Q Developer generates code and tests and runs security scans; Kiro is the agentic IDE alternative.
+
+MQ: An application must extract text, form fields and tables from scanned PDFs with minimal custom ML. Which service should it call?
+MO: *Amazon Textract || Amazon Polly || Amazon Rekognition Video || Amazon Translate
+MF: Textract analyses documents, including forms and tables.
+
+MQ: A client needs an answer in under a second, but some report requests take 3 minutes. How should the API be designed?
+MO: *Accept the report request, return 202 with a job id, process asynchronously and let the client poll or be notified || Increase the API Gateway timeout to 3 minutes for all requests || Run the report in the API Lambda synchronously with 15-minute timeout || Cache the report forever
+MF: Long work moves to async processing; API Gateway's default integration timeout is 29 seconds.
+
+MQ: Which service should be used to deliver a stream of clickstream events into S3 in Parquet format with no custom code?
+MO: *Amazon Data Firehose || Amazon SQS || AWS Step Functions || Amazon SNS
+MF: Firehose buffers, converts the format and delivers to S3.
+
+@ 1
+MQ: A Lambda function must query an RDS database in a private subnet. What must be configured?
+MO: *Attach the function to the VPC private subnets with a security group the database allows || Give the function a public IP || Add the database endpoint to an environment variable only || Use a Lambda layer
+MF: VPC attachment places the function's network interfaces in your subnets.
+
+MQ: After attaching a Lambda to private subnets, it can no longer call a public third-party API. What is the fix?
+MO: *Route the subnets' outbound traffic through a NAT gateway || Add an S3 gateway endpoint || Increase the timeout || Enable provisioned concurrency
+MF: Private subnets need NAT for internet access.
+
+MQ: A Java Lambda has slow cold starts. Which feature reduces them with minimal code change?
+MO: *Lambda SnapStart on published versions || Reserved concurrency || A larger /tmp || Lambda@Edge
+MF: SnapStart restores from a snapshot of an initialised environment.
+
+MQ: An asynchronously invoked Lambda fails after retries. The team needs the failed event and error details sent to an SQS queue. What should they configure?
+MO: *An on-failure destination pointing to the queue || A larger memory size || An SQS event source mapping || X-Ray active tracing
+MF: Destinations capture failed async invocations with context; a DLQ captures only the event.
+
+MQ: A function reads an SQS queue in batches of 10. One bad message makes the whole batch retry. What should be enabled?
+MO: *ReportBatchItemFailures and return the failed message ids || A FIFO queue || Long polling || Provisioned concurrency
+MF: Partial batch responses retry only failed messages.
+
+MQ: What is the maximum timeout for a Lambda function?
+MO: *15 minutes || 5 minutes || 60 minutes || 29 seconds
+MF: 900 seconds. API Gateway's default integration timeout (29 s) is a separate limit.
+
+MQ: Where should a Java Lambda initialise its DynamoDB client?
+MO: *Outside the handler method, so it is reused across invocations || Inside the handler on every invocation || In an environment variable || In a CloudFormation output
+MF: Init code runs once per execution environment.
+
+MQ: A function must never run more than 20 concurrent executions to protect a downstream system. What should be set?
+MO: *Reserved concurrency of 20 || Provisioned concurrency of 20 || Memory of 20 GB || A timeout of 20 seconds
+MF: Reserved concurrency caps (and guarantees) concurrency.
+
+MQ: Several functions share a large set of common libraries. How can the developer avoid packaging them into every function?
+MO: *Put the libraries in a Lambda layer and attach it || Store them in /tmp at run time from S3 every invocation || Use environment variables || Use reserved concurrency
+MF: Layers share code and dependencies across functions.
+
+MQ: What happens when an S3 event triggers a Lambda that writes its output back to the same bucket prefix?
+MO: *It can trigger itself recursively; write outputs to a different prefix or bucket || Nothing; S3 ignores Lambda writes || S3 blocks the write || The function times out immediately
+MF: Event loops must be avoided by separating input and output locations.
+
+MQ: A Lambda processes DynamoDB Streams records. A poison record blocks the shard. Which TWO settings help?
+MO: *BisectBatchOnFunctionError || *A maximum retry attempts value with an on-failure destination || A larger timeout only || Reserved concurrency of 0 || Strongly consistent reads
+MF: Bisecting isolates the bad record; limiting retries and sending failures to a destination unblocks the shard.
+
+MQ: Which is the largest payload for a synchronous Lambda invocation request?
+MO: *6 MB || 256 KB || 1 GB || 10 MB
+MF: Synchronous invocations allow 6 MB; asynchronous invocations allow 1 MB (since October 2025).
+
+MQ: A Lambda function needs 2 GB of scratch space for file processing. What should be configured?
+MO: *Ephemeral storage (/tmp) size of at least 2 GB || 2 GB of memory only || An EBS volume || A Lambda layer of 2 GB
+MF: /tmp is configurable from 512 MB up to 10,240 MB.
+
+@ 2
+MQ: A developer needs a DynamoDB design for orders that are always read by customer id, newest first. Which key design fits?
+MO: *Partition key customerId, sort key order date (or ORDER#date) || Partition key status, sort key customerId || Partition key orderDate only || Scan with a filter on customerId
+MF: Query by partition key with a sort key range returns a customer's orders in order.
+
+MQ: An application must read an item immediately after writing it and always see the latest value. Which read should it use?
+MO: *A strongly consistent read on the base table || An eventually consistent read || A read from a GSI || A Scan
+MF: Strong consistency is available on tables and LSIs, not GSIs.
+
+MQ: How many read capacity units does one strongly consistent read of a 6 KB item consume?
+MO: *2 || 1 || 3 || 6
+MF: One RCU covers 4 KB strongly consistent; 6 KB rounds up to 8 KB = 2 RCU.
+
+MQ: Session records in DynamoDB must disappear automatically 24 hours after creation. What is the simplest solution?
+MO: *Enable TTL on an expiry timestamp attribute || A Lambda that scans and deletes hourly || A GSI on the creation time || DynamoDB Streams
+MF: TTL deletes expired items in the background at no write cost.
+
+MQ: A table's partition key is `country` and most traffic is for one country, causing throttling. What is the best fix?
+MO: *Choose a high-cardinality partition key (for example customerId) or add a suffix to spread writes || Switch to strongly consistent reads || Add an LSI || Reduce item size only
+MF: Hot partitions come from low-cardinality keys.
+
+MQ: Which TWO statements about DynamoDB secondary indexes are true?
+MO: *A GSI can have a different partition key from the table || *An LSI must be created when the table is created || A GSI supports strongly consistent reads || An LSI can have a different partition key || Indexes cannot be queried
+MF: GSIs have their own keys and are eventually consistent; LSIs share the partition key and are created with the table.
+
+MQ: Product data is read thousands of times per second from an RDS database and changes rarely. What reduces database load most?
+MO: *Cache-aside with ElastiCache and a TTL || A Multi-AZ standby || Larger EBS volumes || S3 Glacier
+MF: Caching hot reads offloads the database.
+
+MQ: A DynamoDB-heavy application needs microsecond read latency without changing its data access code much. Which service?
+MO: *DynamoDB Accelerator (DAX) || ElastiCache Memcached || CloudFront || RDS Proxy
+MF: DAX is an API-compatible in-memory cache for DynamoDB.
+
+MQ: Log files in S3 must move to cheaper storage after 30 days and be deleted after one year. What should be configured?
+MO: *An S3 Lifecycle rule with a transition and an expiration || S3 Versioning || Cross-Region Replication || An S3 event notification to Lambda
+MF: Lifecycle rules automate transitions and deletions.
+
+MQ: Which data store fits relational data with joins, foreign keys and multi-row transactions?
+MO: *Amazon RDS or Aurora || Amazon DynamoDB || Amazon S3 || Amazon ElastiCache
+MF: Relational workloads belong in a relational engine.
+
+MQ: Two users update the same DynamoDB item at the same time and one update is silently lost. What prevents it?
+MO: *A conditional write on a version attribute (optimistic locking) || A Scan before every update || Eventually consistent reads || A larger table
+MF: The condition fails if the version changed, so the second writer retries.
+
+MQ: A developer must write several related items to DynamoDB so that either all succeed or none do. Which API?
+MO: *TransactWriteItems || BatchWriteItem || PutItem in a loop || UpdateTable
+MF: Transactions are all-or-nothing; batch writes are not.
+
+MQ: A Query on a large table returns only part of the results. Why?
+MO: *Results are paginated (1 MB per page); continue with LastEvaluatedKey or use a paginator || Query cannot return more than 10 items || The table is throttled || Strong consistency is required
+MF: DynamoDB pages results; the SDK paginator follows LastEvaluatedKey.
+
+@ 3
+MQ: An application on EC2 must read from an S3 bucket. What is the most secure way to provide credentials?
+MO: *Attach an IAM role through an instance profile || Store access keys in the application properties || Use the root user's keys || Put keys in user data
+MF: The SDK obtains temporary role credentials from instance metadata.
+
+MQ: A web app must let users upload a file directly to a private S3 bucket for the next 10 minutes. What should the backend generate?
+MO: *A presigned URL for a PUT on a specific key || A public bucket policy || A new IAM user per upload || A CloudFront distribution
+MF: Presigned URLs grant time-limited access to one object.
+
+MQ: A mobile app's users sign in, and the API must verify their tokens. Which AWS service provides user sign-up, sign-in and JWTs?
+MO: *Amazon Cognito user pools || IAM users || AWS STS directly || AWS Directory Service only
+MF: User pools issue ID and access tokens that API Gateway or Spring can validate.
+
+MQ: A CI pipeline in another account must deploy into the production account. Which approach is recommended?
+MO: *A role in the production account with a trust policy for the CI role, assumed with STS || Share the production root keys || Create an IAM user with keys in the CI system || Use a bucket policy only
+MF: Cross-account role assumption gives temporary credentials.
+
+MQ: An IAM policy allows s3:GetObject, but an SCP denies all S3 actions for the account. What is the result?
+MO: *Denied || Allowed || Allowed only with MFA || Allowed for the root user only
+MF: SCPs cap permissions; an explicit deny wins.
+
+MQ: Which TWO elements must allow a role to be assumed?
+MO: *The role's trust policy must list the caller as principal || *The caller must have permission for sts:AssumeRole on that role || The role must have an access key || The caller must be in the same region || A security group rule
+MF: Trust policy and caller permission both need to allow it.
+
+MQ: GitHub Actions must deploy to AWS without storing long-term keys. What should be used?
+MO: *An IAM OIDC identity provider and a role assumed with web identity || Access keys stored as GitHub secrets || A Cognito user pool || The AWS root user
+MF: OIDC federation issues short-lived credentials per workflow run.
+
+MQ: An API on API Gateway must accept only calls signed by other AWS services and roles in the account. Which authorization type?
+MO: *IAM authorization (SigV4) || API keys || A Cognito user pool authorizer || No authorization with a WAF rule
+MF: IAM auth checks SigV4 signatures against IAM policies.
+
+MQ: A developer wants users of an app to access only their own DynamoDB items. Which feature helps enforce this in IAM?
+MO: *A dynamodb:LeadingKeys condition tied to the user's identity || A GSI per user || Strongly consistent reads || DynamoDB Streams
+MF: Fine-grained access control restricts items by partition key value.
+
+MQ: What is true of an API Gateway API key in a usage plan?
+MO: *It identifies a client for quotas and throttling, but is not a strong authentication method || It encrypts requests || It replaces IAM authorization || It is required for all APIs
+MF: Combine API keys with real authorization.
+
+MQ: Which statement about S3 presigned URLs is true?
+MO: *They carry the permissions of the identity that signed them and expire after the set duration || They work forever || They make the bucket public || They require the user to have IAM credentials
+MF: If the signer lacks permission, the URL fails too.
+
+MQ: Employees need console access to many AWS accounts with their corporate identity. Which service?
+MO: *IAM Identity Center federated with the corporate directory || One IAM user per account per employee || Cognito user pools || STS GetSessionToken only
+MF: Identity Center gives SSO and temporary credentials.
+
+MQ: Which policy type is attached to an SQS queue to allow an SNS topic to send messages?
+MO: *A resource-based queue policy || An SCP || A permissions boundary || A session policy
+MF: Resource policies grant access to other principals or services.
+
+@ 4
+MQ: A developer must encrypt a 200 MB file with a KMS key. Which approach is correct?
+MO: *Call GenerateDataKey, encrypt locally with the data key, store the encrypted data key with the file || Call KMS Encrypt on the whole file || Upload the file to KMS || Base64 encode the file
+MF: Envelope encryption; KMS Encrypt handles at most 4 KB.
+
+MQ: A company needs to control and audit the key used to encrypt S3 objects, including who used it. Which option?
+MO: *SSE-KMS with a customer managed key || SSE-S3 || No encryption with a bucket policy || Client-side Base64
+MF: Customer managed KMS keys give key policies, rotation and CloudTrail usage logs.
+
+MQ: Database credentials must rotate automatically every 30 days without code changes to the rotation logic. Which service?
+MO: *AWS Secrets Manager || SSM Parameter Store standard parameters || AWS KMS || AWS Certificate Manager
+MF: Secrets Manager has managed rotation for RDS.
+
+MQ: A bucket policy must reject any request not made over HTTPS. Which condition key?
+MO: *aws:SecureTransport set to false in a Deny statement || aws:SourceIp || s3:x-amz-acl || aws:MultiFactorAuthPresent
+MF: Deny when SecureTransport is false.
+
+MQ: A public website on an ALB needs a TLS certificate that renews automatically. Which service?
+MO: *AWS Certificate Manager || AWS KMS || AWS Private CA for public sites || IAM server certificates only
+MF: ACM provides free public certificates with managed renewal for ALB, CloudFront and API Gateway.
+
+MQ: A regulation requires that AWS never sees unencrypted patient documents. Which approach?
+MO: *Client-side encryption before upload || SSE-S3 || SSE-KMS with an AWS managed key || TLS only
+MF: Only client-side encryption keeps plaintext away from the service.
+
+MQ: Application logs contain email addresses and card numbers. Which CloudWatch feature can mask them automatically?
+MO: *A CloudWatch Logs data protection policy || A metric filter || Log retention || Contributor Insights
+MF: Data protection policies detect and mask sensitive data; unmasking needs logs:Unmask.
+
+MQ: Which service discovers personally identifiable information stored in S3 buckets?
+MO: *Amazon Macie || Amazon GuardDuty || AWS Shield || Amazon Inspector
+MF: Macie classifies sensitive data in S3.
+
+MQ: Which TWO are valid places to keep a database password for a Lambda function?
+MO: *AWS Secrets Manager || *SSM Parameter Store SecureString || The function's source code || A public S3 object || The CloudFormation template as plain text
+MF: Store secrets encrypted in a managed store and read them with the execution role.
+
+MQ: An existing unencrypted RDS instance must become encrypted. What is the process?
+MO: *Snapshot, copy the snapshot with encryption enabled, restore a new instance from it || Toggle encryption on the running instance || Add a KMS key policy only || Enable TLS
+MF: RDS encryption is chosen at creation; use an encrypted snapshot copy.
+
+MQ: Internal microservices need private TLS certificates issued by the company's own authority. Which service?
+MO: *AWS Private Certificate Authority || ACM public certificates || AWS KMS || Amazon Cognito
+MF: Private CA issues private certificates.
+
+MQ: Many S3 PUTs with SSE-KMS hit KMS request limits. What reduces KMS calls?
+MO: *Enable S3 Bucket Keys || Switch to strongly consistent reads || Use smaller objects || Use a NAT gateway
+MF: Bucket Keys reduce requests from S3 to KMS.
+
+@ 5
+MQ: A company wants only approved foundation models in Amazon Bedrock to be callable by developers in all accounts. What should be used?
+MO: *IAM policies and SCPs that allow bedrock:InvokeModel only on the approved model ARNs || Security groups || A WAF rule || Bedrock provisioned throughput
+MF: Model access is controlled by IAM and SCPs on model resources.
+
+MQ: Bedrock calls from private subnets must not traverse the internet. What should be configured?
+MO: *An interface VPC endpoint (PrivateLink) for the Bedrock runtime || A NAT gateway || An internet gateway route || A CloudFront distribution
+MF: PrivateLink keeps traffic on the AWS network.
+
+MQ: A support chatbot must never reveal customers' phone numbers in responses. Which Bedrock feature?
+MO: *A guardrail with a sensitive information filter (mask or block) || A higher temperature || A knowledge base sync || Provisioned throughput
+MF: Guardrails filter PII in inputs and outputs.
+
+MQ: Users try to make an assistant ignore its instructions ("ignore previous instructions…"). Which Guardrails policy helps detect this?
+MO: *The prompt attack filter || Word filters only || Contextual grounding only || Denied topics only
+MF: Prompt attack filters detect jailbreaks and prompt injection.
+
+MQ: A financial assistant must refuse to give personalised investment advice. Which Guardrails policy?
+MO: *A denied topic || A sensitive information filter || A word filter for "stock" || A content filter for violence
+MF: Denied topics define subjects the model must not engage with.
+
+MQ: An agent can issue refunds through a tool. Which control most reduces the risk of a manipulated agent issuing refunds?
+MO: *Require human approval before the refund tool runs and limit the tool's permissions || Increase the model's temperature || Log prompts in plain text || Use a larger model
+MF: Human-in-the-loop and least privilege contain agent mistakes and attacks.
+
+MQ: A security team asks whether prompts sent to Bedrock are used to train the foundation models. What is the answer?
+MO: *No; Bedrock does not use inputs and outputs to train the base models || Yes, always || Only for Amazon models || Only in us-east-1
+MF: Bedrock keeps customer data private from model training.
+
+MQ: Model invocation logs are enabled and contain user prompts with personal data. Which TWO measures protect them?
+MO: *Encrypt the log destination with a KMS key and restrict access || *Apply CloudWatch Logs data protection to mask sensitive data || Make the log bucket public for auditors || Disable CloudTrail || Store logs in the function's /tmp
+MF: Treat AI logs as sensitive: encryption, access control, masking and retention.
+
+MQ: Many users run sessions with an agent at the same time. What prevents one user's data from leaking into another's session?
+MO: *Session isolation (for example the AgentCore Runtime's per-session environments) || A larger context window || One shared memory store for all users || A higher max tokens setting
+MF: Isolated sessions keep state and memory separate.
+
+MQ: An answer must be checked against the retrieved source documents to flag hallucinations. Which Guardrails policy?
+MO: *Contextual grounding check || Word filter || Denied topics || Prompt attack filter
+MF: Grounding checks score whether answers are supported by the sources.
+
+MQ: Which statement about agent tool access is a best practice?
+MO: *Tools should act with the end user's delegated, least-privilege permissions || Tools should use an administrator role for flexibility || Tools should accept any arguments from the model unchecked || Agents should share one session for all users
+MF: Delegated, scoped permissions and argument validation limit the blast radius.
+
+MQ: A developer must check text produced by a model hosted outside Bedrock against the company's guardrail. Which API?
+MO: *ApplyGuardrail || Converse || RetrieveAndGenerate || InvokeAgent
+MF: ApplyGuardrail evaluates any text without invoking a model.
+
+MQ: Which is the most direct way to stop a single developer's experiments from causing a large Bedrock bill?
+MO: *Budgets and alerts plus IAM limits on which models and accounts can be used || Turning off CloudTrail || Using public subnets || Removing Guardrails
+MF: Cost guardrails are budgets, quotas and access limits.

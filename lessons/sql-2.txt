@@ -1,0 +1,150 @@
+// SQL deck — additions.
+
+@ 0
+## UNION, INTERSECT, EXCEPT
+TAG: core
+L: M
+K: UNION removes duplicates, UNION ALL keeps them (faster). INTERSECT keeps rows in both; EXCEPT (MINUS in Oracle) keeps rows only in the first.
+CK: Rows in A but not in B, in Oracle? || A MINUS B.
+X: UNION ALL by default; MINUS/EXCEPT for differences.
+R: ora, pg
+
+## Sorting NULLs
+TAG: core
+L: S
+K: Oracle and Postgres support `NULLS FIRST/LAST`; MySQL and SQL Server need a trick such as `ORDER BY col IS NULL, col`.
+CK: Put NULL due dates last in Oracle. || ORDER BY due_date NULLS LAST.
+X: NULLS LAST (Oracle/PG); CASE/IS NULL elsewhere.
+R: ora, pg
+
+@ 1
+## ROLLUP and pivots
+TAG: core
+L: S
+K: `GROUP BY ROLLUP(a, b)` adds subtotals and a grand total. Pivot rows into columns with conditional aggregation (portable) or `PIVOT` (Oracle, SQL Server).
+EX:
+```
+SELECT product,
+       SUM(CASE WHEN qtr = 1 THEN amount END) q1,
+       SUM(CASE WHEN qtr = 2 THEN amount END) q2
+FROM sales GROUP BY product;
+```
+CK: Portable way to turn quarters into columns? || SUM(CASE WHEN qtr = n THEN amount END) per quarter.
+X: ROLLUP for subtotals; CASE aggregation for pivots.
+R: ora, ms
+
+@ 2
+## NTILE, FIRST_VALUE, LAST_VALUE
+TAG: core
+L: X
+K: NTILE(n) splits ordered rows into n buckets; FIRST_VALUE/LAST_VALUE read the edges of the frame.
+W: LAST_VALUE with the default frame returns the current row — widen it to `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING`.
+CK: Why does LAST_VALUE return the current row? || The default frame ends at the current row.
+X: NTILE buckets; widen the frame for LAST_VALUE.
+R: ora
+
+@ 3
+## Views and materialized views
+TAG: core
+L: M
+K: A view is a saved query; a materialized view stores the result and must be refreshed — good for heavy reports.
+CK: Which one stores data and needs refreshing? || A materialized view.
+X: View = saved query; materialized view = stored result.
+R: ora
+
+@ 4
+## Finding slow SQL in production
+TAG: core
+L: S
+K: Each DB keeps statement statistics: Oracle AWR / `V$SQL`, SQL Server Query Store, MySQL slow query log, Postgres `pg_stat_statements`.
+CK: Where do you find the top slow statements in Oracle? || AWR reports or V$SQL.
+X: AWR/V$SQL · Query Store · slow log · pg_stat_statements.
+R: ora, ms, my, pg
+
+## Clustered indexes
+TAG: core
+L: S
+K: In SQL Server and MySQL InnoDB the table is stored in primary-key order (clustered); other indexes point to it. Oracle tables are heaps by default (index-organized tables are the exception).
+W: A random UUID primary key on InnoDB splits pages and bloats the clustered index — prefer sequential keys.
+CK: Why can random UUID primary keys hurt MySQL? || Inserts land all over the clustered index, causing page splits.
+X: Clustered = table in PK order; prefer sequential PKs.
+R: ms, my
+
+@ 5
+## Savepoints and autocommit
+TAG: core
+L: M
+K: Autocommit commits each statement; turn it off to group statements. A savepoint lets you roll back part of a transaction.
+EX:
+```
+con.setAutoCommit(false);
+Savepoint sp = con.setSavepoint();
+try {
+    debit();
+    credit();
+    con.commit();
+} catch (SQLException e) {
+    con.rollback(sp);
+    throw e;
+}
+```
+CK: Why turn autocommit off for a transfer? || Debit and credit must commit or roll back together.
+X: Autocommit off for multi-statement units; savepoints for partial rollback.
+R: ora
+
+@ 6
+## Cursors and anchored types
+TAG: core
+L: S
+K: A cursor iterates a query's rows; `%TYPE` and `%ROWTYPE` declare variables with a column's or row's type so they follow schema changes.
+EX:
+```
+DECLARE
+  v_total orders.total%TYPE;
+BEGIN
+  FOR r IN (SELECT id, total FROM orders WHERE status = 'NEW') LOOP
+    v_total := r.total;
+  END LOOP;
+END;
+```
+CK: Why declare variables with %TYPE? || They follow the column's type if the schema changes.
+X: Cursor FOR loops; %TYPE / %ROWTYPE.
+R: plsql
+
+@ 7
+## Timestamps across regions
+TAG: core
+L: S
+K: Store instants in UTC (`TIMESTAMP WITH TIME ZONE` or UTC timestamps) and convert to Asia/Manila only for display.
+CK: Why store timestamps in UTC? || Servers and users in other zones agree on one timeline; convert for display.
+X: Store UTC; display local.
+R: pg
+
+@ 8
+## DECODE, CASE and conditional functions
+TAG: core
+L: M
+K: CASE is standard and works everywhere; Oracle's DECODE is the old shorthand; IIF exists in SQL Server, IF in MySQL.
+CK: Which conditional expression is portable across all four databases? || CASE.
+X: Prefer CASE; DECODE/IIF/IF are vendor-specific.
+R: ora, ms, my
+
+@ 9
+## Months with no sales
+TAG: core
+L: S
+K: Generate every month (calendar table or recursive CTE), LEFT JOIN the facts, and keep the NULLs.
+CK: Why can't GROUP BY alone show months with zero sales? || Missing months have no rows to group; you need a generated list to join from.
+X: Generate the full range, LEFT JOIN, count NULLs as 0.
+R: ora
+
+@ 4
+QZ: pick : follow : Why are random UUID primary keys slow on MySQL InnoDB?
+QO: Inserts scatter across the clustered index causing page splits || UUIDs can't be indexed || They're too short || InnoDB has no primary keys
+QF: Prefer sequential keys or ordered UUIDs.
+QP: 8
+@ 8
+QZ: pick : code : Which conditional works in every database?
+QO: CASE WHEN … THEN … END || DECODE || IIF || IF()
+QF: The others are vendor-specific.
+QP: 5

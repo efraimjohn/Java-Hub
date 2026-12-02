@@ -1,0 +1,769 @@
+// AI with Python deck, part 5 (2026-11-26): Part C chapters 16-18 (Agents, Serving & MLOps, Fine-tuning) and the deck's
+// look-alikes. Plain Python and NumPy examples were run on Python 3.13. The openai, LangGraph, MCP SDK, FastAPI, vLLM,
+// MLflow, PEFT, TRL and bitsandbytes code follows their docs (read 2026-11-26) and was not run here. Fine-tuning runs
+// need a GPU: use Colab.
+
+@ 15
+## Tool calling with the SDK
+TAG: often
+L: S
+K: You describe tools as JSON Schemas; the model replies with a **tool call** (name and JSON arguments) instead of text; your code runs the function and sends the result back; the model then answers. Concepts: AI with Java chapter 8.
+EX:
+```
+import json
+
+def order_status(order_id: str) -> str:
+    return {"o-1": "shipped", "o-2": "processing"}.get(order_id, "not found")
+
+TOOLS = [{
+    "type": "function",
+    "function": {
+        "name": "order_status",
+        "description": "Get the status of an order by its id, e.g. o-1",
+        "parameters": {
+            "type": "object",
+            "properties": {"order_id": {"type": "string"}},
+            "required": ["order_id"],
+        },
+    },
+}]
+REGISTRY = {"order_status": order_status}
+
+messages = [{"role": "user", "content": "Where is order o-1?"}]
+reply = client.chat.completions.create(model=MODEL, messages=messages, tools=TOOLS).choices[0].message
+if reply.tool_calls:
+    messages.append(reply)
+    for call in reply.tool_calls:
+        args = json.loads(call.function.arguments)
+        result = REGISTRY[call.function.name](**args)
+        messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+    reply = client.chat.completions.create(model=MODEL, messages=messages, tools=TOOLS).choices[0].message
+print(reply.content)
+```
+H: The model never runs code: your program decides whether to run the call, with what permissions.
+H: Validate arguments (a pydantic model per tool) before running anything.
+H: Generate schemas from typed functions or pydantic models instead of writing JSON by hand; frameworks do this for you.
+S: I expose typed functions as tool schemas, validate the arguments the model sends, run the function under the user's permissions, and return the result as a tool message.
+CK: Who executes the tool: the model or your code? || Your code; the model only asks for a call with a name and arguments.
+X: tools=[{type: function, function: {name, description, parameters}}] → reply.tool_calls → run → {"role": "tool", tool_call_id, content} → call again.
+R: oaipy
+
+## An agent loop in plain Python
+TAG: core
+L: S
+K: An agent is the tool-calling step in a loop with stop conditions: keep calling the model until it answers without a tool call, or a step, cost or time limit is hit. Writing it once by hand shows what every agent framework does. Concepts: AI with Java chapter 15.
+EX:
+```
+from dataclasses import dataclass, field
+
+@dataclass
+class Call:
+    name: str
+    args: dict
+
+@dataclass
+class Reply:
+    text: str | None = None
+    calls: list[Call] = field(default_factory=list)
+
+def run_agent(goal: str, model, tools: dict, max_steps: int = 5) -> str:
+    history = [("user", goal)]
+    for step in range(1, max_steps + 1):
+        reply = model(history)
+        if not reply.calls:
+            return reply.text
+        for call in reply.calls:
+            if call.name not in tools:
+                history.append(("tool", f"error: unknown tool {call.name}"))
+                continue
+            history.append(("tool", tools[call.name](**call.args)))
+    return "Stopped: step limit reached."
+
+script = iter([Reply(calls=[Call("stock", {"sku": "pen"})]), Reply(text="We have 12 pens.")])
+fake_model = lambda history: next(script)
+print(run_agent("How many pens?", fake_model, {"stock": lambda sku: "12"}))
+# We have 12 pens.
+```
+H: Stop conditions: final answer, max steps, token or cost budget, timeout, human approval needed.
+H: Unknown tools and tool errors go back to the model as messages so it can recover, instead of crashing the loop.
+H: The scripted fake model makes the loop testable without any network call (point 6).
+S: My agent loop calls the model, runs requested tools through a registry, feeds results back, and stops on a final answer or a step, cost or time limit.
+CK: Name two things the loop does when a tool name is unknown or a tool fails. || Records an error message for the model instead of crashing, and keeps the step limit so it cannot loop forever.
+X: loop: model(history) → no calls? return text : run tools → append results. Max steps/budget/timeout. Errors back to the model.
+R: anth
+
+## Workflows and agents with LangGraph
+TAG: core
+L: S
+K: **LangGraph** models a workflow or agent as a graph: nodes are functions that update a shared state, edges (fixed or conditional) decide what runs next. It adds checkpoints (resume, human approval) and streaming on top.
+EX:
+```
+from typing import TypedDict
+from langgraph.graph import END, START, StateGraph
+
+class State(TypedDict):
+    ticket: str
+    category: str
+    reply: str
+
+def classify(state: State) -> dict:
+    return {"category": "refund" if "refund" in state["ticket"].lower() else "other"}
+
+def refund_flow(state: State) -> dict:
+    return {"reply": "Your refund request is logged."}
+
+def human_flow(state: State) -> dict:
+    return {"reply": "A colleague will contact you."}
+
+graph = StateGraph(State)
+graph.add_node("classify", classify)
+graph.add_node("refund", refund_flow)
+graph.add_node("human", human_flow)
+graph.add_edge(START, "classify")
+graph.add_conditional_edges("classify", lambda s: s["category"], {"refund": "refund", "other": "human"})
+graph.add_edge("refund", END)
+graph.add_edge("human", END)
+app = graph.compile()
+print(app.invoke({"ticket": "I want a refund for my order"})["reply"])
+```
+H: Nodes can call models, tools or plain code; the routing example above is the "routing" workflow pattern.
+H: Prebuilt ReAct agent: `langgraph.prebuilt.create_react_agent(model, tools)` for the standard tool loop.
+H: Checkpointer: save state after each node so a run can pause for human approval and resume later (durable agents).
+S: I use LangGraph when a flow needs explicit state, branching, checkpoints or human approval, keeping each node a small testable function.
+CK: What does a conditional edge do in LangGraph? || It calls a function on the current state and picks the next node from its result.
+X: StateGraph(State); add_node; add_edge(START, …); add_conditional_edges(node, fn, map); compile(); invoke(state). Checkpointer for resume/approval.
+R: langgraph
+
+## An MCP server in Python
+TAG: core
+L: S
+K: The official MCP Python SDK includes **FastMCP**: decorate functions with `@mcp.tool()` and any MCP client (Claude Desktop, IDE assistants, your own agents) can call them. Same idea as the Spring AI MCP server in AI with Java chapter 15.
+EX:
+```
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("orders")
+
+@mcp.tool()
+def order_status(order_id: str) -> str:
+    """Get the status of an order by its id, for example o-123."""
+    return lookup_status(order_id)
+
+@mcp.resource("policy://returns")
+def returns_policy() -> str:
+    """The current returns policy text."""
+    return Path("returns.md").read_text(encoding="utf-8")
+
+if __name__ == "__main__":
+    mcp.run()                      # stdio for local clients; transport="streamable-http" for remote
+```
+H: Type hints and the docstring become the tool's schema and description, so write them carefully.
+H: Tools do things; resources expose read-only data; prompts are reusable templates.
+H: Remote servers need authentication, narrow permissions and logging, like any API.
+I: PC later: `pip install "mcp[cli]"`, run the server, and connect it from an MCP client.
+S: I expose Python functions to assistants with FastMCP, letting type hints and docstrings define the schema, and secure remote servers like any API.
+CK: Where does FastMCP get a tool's parameter schema and description? || From the function's type hints and its docstring.
+X: FastMCP("name"); @mcp.tool() (hints + docstring = schema); @mcp.resource(uri); mcp.run() stdio / streamable-http.
+R: mcppy
+
+## Memory and guardrails
+TAG: core
+L: S
+K: Agents need memory beyond the context window and checks around every model input and output. In Python both are ordinary code around the loop. Concepts: AI with Java chapters 13 and 15.
+EX:
+```
+import re
+
+SECRET = re.compile(r"\b(sk-[A-Za-z0-9]{20,}|\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4})\b")
+
+def mask(text: str) -> str:
+    return SECRET.sub("[REDACTED]", text)
+
+def check_output(text: str, allowed_domains: set[str]) -> list[str]:
+    problems = []
+    for domain in re.findall(r"https?://([^/\s]+)", text):
+        if domain not in allowed_domains:
+            problems.append(f"link to {domain}")
+    if SECRET.search(text):
+        problems.append("possible secret")
+    return problems
+
+print(mask("card 4111 1111 1111 1111, key sk-abcdefghijklmnopqrstuv"))
+print(check_output("See https://evil.example/x?d=abc", {"shop.ph"}))
+# card [REDACTED], key [REDACTED]
+# ['link to evil.example']
+```
+H: Memory: summarise old turns (compaction); store durable facts per user in a table or vector store; retrieve only relevant ones; let users view and delete.
+H: Input guardrails: length limits, personal-data masking, injection classifiers or provider guardrails.
+H: Output guardrails: schema validation, allowed links and actions, secret scanning, approval for risky tool calls.
+H: Libraries exist (for example Guardrails AI, NeMo Guardrails), but simple code checks catch a lot.
+S: I add memory as stored, retrieved facts with user control, and wrap every model call with input masking and output checks such as schemas, link allow-lists and secret scans.
+CK: Why block links to unknown domains in agent output? || A prompt-injected agent can leak data by putting it in a URL that the client or a tool fetches.
+X: Memory: compaction + stored facts + selective retrieval + user delete. Guardrails: mask in, validate out, link allow-list, secret scan, approvals.
+R: owasppy
+
+## Testing agents and LLM code
+TAG: core
+L: S
+K: Split testing in two: **unit tests** for your code with fake models (fast, free, deterministic) and **evals** for model quality (slow, scored by pass rate). Agents also need trajectory checks.
+EX:
+```
+import pytest
+
+def run_agent(goal, model, tools, max_steps=3):
+    trace = []
+    for _ in range(max_steps):
+        reply = model(goal, trace)
+        if reply["tool"] is None:
+            return reply["text"], trace
+        trace.append(reply["tool"])
+        tools[reply["tool"]]()
+    return "step limit", trace
+
+def scripted(*replies):
+    it = iter(replies)
+    return lambda goal, trace: next(it)
+
+def test_agent_checks_stock_then_answers():
+    model = scripted({"tool": "stock", "text": None}, {"tool": None, "text": "12 pens"})
+    answer, trace = run_agent("pens?", model, {"stock": lambda: "12"})
+    assert answer == "12 pens"
+    assert trace == ["stock"]
+
+def test_agent_stops_at_limit():
+    model = scripted(*[{"tool": "stock", "text": None}] * 5)
+    answer, trace = run_agent("loop", model, {"stock": lambda: "x"})
+    assert answer == "step limit" and len(trace) == 3
+
+if __name__ == "__main__":
+    test_agent_checks_stock_then_answers()
+    test_agent_stops_at_limit()
+    print("passed")
+# passed
+```
+H: Fakes: scripted replies, or recorded real responses replayed from files (cassettes).
+H: Evals: a golden set with end-state checks, run nightly or before prompt and model changes (AI with Java chapter 16).
+H: Trajectory: assert which tools were called, in which order, and that forbidden tools were not.
+S: I unit-test agent code with scripted fake models and trajectory assertions, and measure model behaviour separately with evals on a golden set.
+CK: Why use a scripted fake model in unit tests? || Tests become fast, free and deterministic, and can force edge cases such as endless tool calls.
+X: Unit tests: scripted/recorded fakes, assert answer + trajectory + limits. Evals: golden set, pass rate, nightly.
+R: pytest
+
+IQ: often : S : Build a tool-using agent in Python: what are the parts?
+IA: Typed tool functions with schemas and argument validation, a loop that calls the model, executes tool calls through a registry under the user's permissions and feeds results back, stop conditions (steps, budget, timeout, approval), memory and guardrails around it, tracing of every step, unit tests with scripted fakes and evals on a golden set. LangGraph helps when state, branching or checkpoints grow.
+IN: How would you expose the same tools to other assistants? (MCP)
+
+IQ: follow : M : How do you test code that calls an LLM?
+IA: Unit tests replace the model with scripted or recorded fakes, so they are deterministic and free, and assert on outputs, tool trajectories and limits. Model quality is measured separately with evals: a golden set scored by code checks and a judge, with a pass-rate gate.
+IN: What is a cassette?
+
+QZ: pick : often : In tool calling, who runs the function?
+QO: Your code || The model provider || The model itself || The vector store
+QF: The model only requests a call.
+QP: 1
+QZ: pick : often : What must every agent loop have?
+QO: Stop conditions such as a step limit || A vector database || LangGraph || A GPU
+QF: Without limits a confused agent can loop forever.
+QP: 2
+QZ: pick : follow : FastMCP builds a tool's schema from…
+QO: The function's type hints and docstring || A separate YAML file || The function's body || The client's request
+QF: Write hints and docstrings carefully; they are the contract.
+QP: 4
+QZ: out : code : What does this print?
+QC:
+```
+import re
+print(re.findall(r"https?://([^/\s]+)", "a https://shop.ph/x b http://evil.io"))
+```
+QO: ['shop.ph', 'evil.io'] || ['https://shop.ph/x', 'http://evil.io'] || ['shop.ph'] || []
+QF: The group captures only the domain part.
+QP: 5
+
+@ 16
+## Serving a model with FastAPI
+TAG: often
+L: S
+K: **FastAPI** builds HTTP APIs from typed Python functions: pydantic models validate requests and shape responses, and OpenAPI docs are generated automatically. It is the usual way to put a Python model behind an API that a Java service can call.
+EX:
+```
+from contextlib import asynccontextmanager
+
+import joblib
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+class ChurnRequest(BaseModel):
+    age: int = Field(ge=18, le=100)
+    plan: str
+
+class ChurnResponse(BaseModel):
+    churn_probability: float
+    model_version: str
+
+models = {}
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    models["churn"] = joblib.load("churn-v3.joblib")    # load once at start-up
+    yield
+
+app = FastAPI(lifespan=lifespan)
+
+@app.post("/churn", response_model=ChurnResponse)
+def predict(req: ChurnRequest) -> ChurnResponse:
+    import pandas as pd
+    row = pd.DataFrame([req.model_dump()])
+    try:
+        p = float(models["churn"].predict_proba(row)[0, 1])
+    except ValueError as err:
+        raise HTTPException(status_code=422, detail=str(err))
+    return ChurnResponse(churn_probability=round(p, 4), model_version="v3")
+
+# run: uvicorn app:app --host 0.0.0.0 --port 8000   (docs at /docs)
+```
+XE: Java
+```
+record ChurnRequest(int age, String plan) { }
+record ChurnResponse(double churnProbability, String modelVersion) { }
+
+ChurnResponse r = restClient.post()
+    .uri("http://churn-service:8000/churn")
+    .body(new ChurnRequest(31, "pro"))
+    .retrieve()
+    .body(ChurnResponse.class);
+```
+H: Load models once at start-up (lifespan), never per request.
+H: Plain `def` endpoints run in a thread pool (fine for CPU-light blocking work); `async def` for async I/O such as calling a model API.
+H: Health and version endpoints, request logging, and the model version in every response help operations.
+S: I wrap Python models in FastAPI with pydantic request and response models, load them once at start-up, return the model version, and let Java call the generated OpenAPI contract.
+CK: Why load the model in the lifespan handler instead of inside the endpoint? || Loading is slow; doing it once at start-up keeps every request fast.
+X: FastAPI + pydantic in/out; @app.post(path, response_model=…); lifespan loads model once; uvicorn; /docs OpenAPI; model version in response.
+R: fastapi
+
+## Streaming endpoints
+TAG: core
+L: S
+K: For chat features, stream model tokens to the client as **server-sent events** (SSE) so the first words appear quickly. In FastAPI, return a `StreamingResponse` over an async generator.
+EX:
+```
+from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
+from openai import AsyncOpenAI
+
+app = FastAPI()
+aclient = AsyncOpenAI()
+
+@app.get("/chat")
+async def chat(q: str):
+    async def events():
+        stream = await aclient.chat.completions.create(
+            model=MODEL, messages=[{"role": "user", "content": q}], stream=True)
+        async for chunk in stream:
+            if chunk.choices and chunk.choices[0].delta.content:
+                yield f"data: {chunk.choices[0].delta.content}\n\n"
+        yield "data: [DONE]\n\n"
+    return StreamingResponse(events(), media_type="text/event-stream")
+```
+H: SSE format: lines starting `data: ` separated by a blank line; browsers read it with EventSource, and Spring WebFlux or the Java HttpClient can consume it.
+H: Use the async client inside async endpoints, never a blocking SDK call (chapter 8).
+H: Proxies: disable response buffering (for example in nginx) or the stream arrives all at once.
+S: I stream model output as server-sent events from an async FastAPI endpoint with the async SDK, and make sure proxies do not buffer it.
+CK: The stream works locally but arrives all at once behind nginx. Why? || nginx buffers the response; turn proxy buffering off for that route.
+X: StreamingResponse(async gen, media_type="text/event-stream"); yield "data: …\n\n"; async client; no proxy buffering.
+R: fastapi
+
+## Containerising a Python service
+TAG: core
+L: S
+K: Ship Python services as Docker images with pinned dependencies, a slim base image, a non-root user and the model loaded at start-up. Image size and start time matter more than in Java because ML libraries are large.
+EX:
+```
+FROM python:3.13-slim
+WORKDIR /app
+RUN pip install --no-cache-dir uv
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev            # dependencies first: cached layer
+COPY src/ ./src/
+COPY models/churn-v3.joblib ./models/
+RUN useradd --create-home app
+USER app
+EXPOSE 8000
+CMD ["uv", "run", "uvicorn", "src.app:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+H: Copy the lock file and install before copying code, so code changes do not reinstall every package.
+H: GPU images start from CUDA base images (or the framework's official image) and need the GPU runtime on the host.
+H: Big models: download at start-up from a model registry or mount a volume, rather than baking many gigabytes into the image.
+H: The DevOps subdeck (Docker) and the "Ship it" mastery project cover the rest.
+S: I build slim, non-root images with locked dependencies installed before the code, and keep large model files in a registry or volume.
+CK: Why copy pyproject.toml and the lock file before the source code? || Docker caches the dependency layer, so code-only changes rebuild in seconds.
+X: python:3.x-slim; lock file + install first; then code; non-root USER; uvicorn CMD; big models from registry/volume; CUDA images for GPU.
+R: docker
+
+## Serving LLMs with vLLM
+TAG: core
+L: S
+K: **vLLM** is a high-throughput server for open-weight LLMs: paged KV cache, continuous batching and an OpenAI-compatible API. One command serves a model; any OpenAI client, in Python or Java, can call it. Concepts: AI with Java chapter 18.
+EX:
+```
+$ pip install vllm                      # Linux with an NVIDIA GPU
+$ vllm serve Qwen/Qwen2.5-1.5B-Instruct --max-model-len 8192 --gpu-memory-utilization 0.90
+$ curl http://localhost:8000/v1/models
+```
+XE: Python
+```
+from openai import OpenAI
+
+llm = OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")
+r = llm.chat.completions.create(
+    model="Qwen/Qwen2.5-1.5B-Instruct",
+    messages=[{"role": "user", "content": "Summarise: the order shipped late."}],
+)
+print(r.choices[0].message.content)
+```
+H: LoRA adapters: start with `--enable-lora --lora-modules support=./support-adapter` and call model "support" (chapter 18).
+H: Sizing: weights plus KV cache per concurrent request (AI with Java chapter 18); `--max-model-len` limits the context and saves memory.
+H: Measure: time to first token, tokens per second and concurrent users with a load test before going live.
+S: I serve open models with vLLM behind its OpenAI-compatible API, size GPU memory for the context and concurrency I need, and load-test before launch.
+CK: How does a Spring AI service call a model served by vLLM? || Through its OpenAI client pointed at the vLLM base URL, with the served model name.
+X: vllm serve <model> --max-model-len --gpu-memory-utilization; OpenAI-compatible /v1; --enable-lora; load-test TTFT, tokens/s.
+R: vllm
+
+## Experiment tracking and the model registry
+TAG: core
+L: S
+K: Every training run should record its parameters, data version, metrics and resulting model, so you can compare runs and reproduce the one you ship. **MLflow** is the common open-source tool for tracking runs and registering model versions.
+EX:
+```
+import mlflow
+import mlflow.sklearn
+from sklearn.metrics import f1_score
+
+mlflow.set_experiment("churn")
+with mlflow.start_run(run_name="hgb-depth6"):
+    mlflow.log_params({"model": "HistGradientBoosting", "max_depth": 6, "data_version": "2026-11-20"})
+    pipe.fit(X_train, y_train)
+    mlflow.log_metric("f1_val", f1_score(y_val, pipe.predict(X_val)))
+    mlflow.sklearn.log_model(pipe, "model", registered_model_name="churn")
+# then: mlflow ui   (compare runs in the browser)
+```
+H: Registry: each registered version gets a number and an alias or stage (for example "champion"); the serving code loads by alias, so promotion needs no code change.
+H: Data versioning: record a dataset hash or path with a date (tools such as DVC go further).
+H: Alternatives: Weights & Biases, cloud ML platforms (SageMaker, Vertex AI, Azure ML).
+S: I log parameters, data version, metrics and the model of every run in MLflow, and promote registered versions by alias so serving picks them up without code changes.
+CK: A model in production misbehaves. What do you need to reproduce how it was trained? || The run record: code version, parameters, data version, library versions and metrics, as logged in the tracking tool.
+X: mlflow.set_experiment; start_run; log_params / log_metric / log_model(registered_model_name); registry aliases; data version.
+R: mlflow
+
+## Monitoring and drift
+TAG: core
+L: S
+K: After launch, inputs change: new customer types, new products, seasons. Monitor input distributions, prediction distributions and real outcomes; **drift** in inputs is an early warning before accuracy drops.
+EX:
+```
+import numpy as np
+
+def psi(expected: np.ndarray, actual: np.ndarray, bins: int = 5) -> float:
+    edges = np.quantile(expected, np.linspace(0, 1, bins + 1))
+    edges[0], edges[-1] = -np.inf, np.inf
+    e = np.histogram(expected, edges)[0] / len(expected)
+    a = np.histogram(actual, edges)[0] / len(actual)
+    e = np.clip(e, 1e-6, None)
+    a = np.clip(a, 1e-6, None)
+    return float(np.sum((a - e) * np.log(a / e)))
+
+rng = np.random.default_rng(0)
+train_ages = rng.normal(35, 8, 5_000)
+same = rng.normal(35, 8, 5_000)
+shifted = rng.normal(45, 8, 5_000)
+print(round(psi(train_ages, same), 3) < 0.1, round(psi(train_ages, shifted), 3) > 0.25)
+# True True
+```
+H: Population stability index (PSI) rule of thumb: below 0.1 stable, 0.1-0.25 watch, above 0.25 investigate.
+H: Outcomes arrive late (did the customer churn?); join them back to predictions to track real accuracy.
+H: For LLM features: track question topics, retrieval scores, refusal rate, answer length, cost and user feedback (AI with Java chapter 16).
+H: Act: alert, investigate, retrain on recent data, or roll back.
+S: I monitor input and prediction distributions with drift scores such as PSI, join late outcomes back for real accuracy, and alert and retrain when they move.
+CK: Why monitor input drift if you can measure accuracy? || Real outcomes often arrive weeks later; input drift warns you sooner.
+X: Drift: PSI (< 0.1 ok, > 0.25 act), prediction distribution, late outcomes joined back. LLM: topics, retrieval, cost, feedback. Alert → retrain/rollback.
+R: huyenpy
+
+IQ: often : S : How would you deploy a Python model so a Java backend can use it?
+IA: Wrap it in FastAPI with pydantic request and response models, load it once at start-up, containerise with locked dependencies, expose health and version endpoints, and let Java call it over HTTP with timeouts and a circuit breaker. Track the model in MLflow and monitor drift. Or export to ONNX and run it inside Java when latency matters.
+IN: When would you choose ONNX in Java over a Python service?
+
+IQ: follow : M : What is model drift and how do you detect it?
+IA: The data or the relationship the model learned changes after deployment. I compare live input and prediction distributions with training (PSI or statistical tests), join late outcomes to measure real accuracy, alert on thresholds, and retrain or roll back.
+IN: What would you monitor for an LLM-based feature?
+
+QZ: pick : often : Where should a FastAPI service load its model?
+QO: Once at start-up, for example in the lifespan handler || Inside each request || In the Dockerfile only || In the client
+QF: Loading per request is slow.
+QP: 1
+QZ: pick : often : Which media type is used for server-sent events?
+QO: text/event-stream || application/json || text/plain || multipart/form-data
+QF: SSE uses text/event-stream with data: lines.
+QP: 2
+QZ: pick : follow : Why copy the lock file and install dependencies before copying source code in a Dockerfile?
+QO: The dependency layer is cached, so code changes rebuild fast || It makes the image smaller || It is required by uv || It hides the code
+QF: Docker reuses layers whose inputs did not change.
+QP: 3
+QZ: pick : often : PSI between training and live data is 0.4. What do you do?
+QO: Investigate the drift and consider retraining || Nothing; it is stable || Lower the temperature || Delete the training data
+QF: Above about 0.25 signals a significant shift.
+QP: 6
+
+@ 17
+## Preparing fine-tuning data
+TAG: core
+L: S
+K: Fine-tuning data for chat models is usually **JSON Lines** in the chat message format: one conversation per line, the assistant message being what the model should learn to say. Data quality decides the result. Concepts: AI with Java chapter 17.
+EX:
+```
+import json
+
+examples = [
+    {"ticket": "My laptop arrived broken", "reply": "Sorry about that. I have started a replacement: REF-1."},
+    {"ticket": "Where is order o-9?", "reply": "Order o-9 shipped today and arrives in 2 days."},
+]
+SYSTEM = "You are ShopPH support. Reply in two sentences, friendly and specific."
+with open("train.jsonl", "w", encoding="utf-8") as f:
+    for ex in examples:
+        row = {"messages": [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": ex["ticket"]},
+            {"role": "assistant", "content": ex["reply"]},
+        ]}
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+with open("train.jsonl", encoding="utf-8") as f:
+    rows = [json.loads(line) for line in f]
+assert all(r["messages"][-1]["role"] == "assistant" for r in rows)
+print(len(rows), rows[0]["messages"][1]["content"])
+# 2 My laptop arrived broken
+```
+H: Use the same system prompt and format you will use in production.
+H: Clean: remove personal data, fix wrong answers, de-duplicate, balance categories, keep a separate eval split.
+H: Size: hundreds of excellent examples can change style and format; more for new skills.
+H: Preference data for DPO: rows with prompt, chosen and rejected answers.
+S: I prepare chat-format JSON Lines with the production system prompt, cleaned, de-duplicated, privacy-checked and split, and validate every line before training.
+CK: What should the last message of each training example usually be? || The assistant message: the response the model should learn to produce.
+X: JSONL, {"messages": [system, user, assistant]}; same system prompt as production; clean, de-dupe, PII out, eval split; DPO: prompt/chosen/rejected.
+R: trl
+
+## LoRA with PEFT
+TAG: core
+L: S
+K: The **PEFT** library adds LoRA adapters to a Hugging Face model in a few lines: choose the rank, the scaling and which layers get adapters; only the adapters are trained. Concepts: AI with Java chapter 17.
+EX:
+```
+from peft import LoraConfig, get_peft_model
+from transformers import AutoModelForCausalLM
+
+base = AutoModelForCausalLM.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct", torch_dtype="auto")
+config = LoraConfig(
+    r=16,                                  # rank: adapter size
+    lora_alpha=32,                         # scaling
+    lora_dropout=0.05,
+    target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],   # attention projections
+    task_type="CAUSAL_LM",
+)
+model = get_peft_model(base, config)
+model.print_trainable_parameters()         # well under 1% of all parameters
+```
+H: Rank r: 8-64 is typical; higher learns more but costs more memory.
+H: target_modules: the layer names differ by model family; check the model's module names.
+H: The result is an adapter folder of a few megabytes: `model.save_pretrained("support-adapter")`.
+S: I add LoRA with PEFT by choosing rank, alpha, dropout and target modules, train only the adapters, and save them as a small folder.
+CK: What does print_trainable_parameters show after get_peft_model? || That only a small fraction (well under 1%) of parameters, the adapters, will be trained.
+X: LoraConfig(r, lora_alpha, lora_dropout, target_modules, task_type) → get_peft_model → print_trainable_parameters → save_pretrained(adapter).
+R: peft
+
+## Supervised fine-tuning with TRL
+TAG: core
+L: S
+K: **TRL** (Transformer Reinforcement Learning) provides trainers for SFT, DPO and other post-training methods. `SFTTrainer` takes a model id, a chat dataset and a LoRA config and runs the whole training loop.
+EX:
+```
+from datasets import load_dataset
+from peft import LoraConfig
+from trl import SFTConfig, SFTTrainer
+
+data = load_dataset("json", data_files="train.jsonl", split="train").train_test_split(test_size=0.1, seed=0)
+trainer = SFTTrainer(
+    model="Qwen/Qwen2.5-0.5B-Instruct",
+    train_dataset=data["train"],
+    eval_dataset=data["test"],
+    args=SFTConfig(
+        output_dir="support-sft",
+        num_train_epochs=2,
+        per_device_train_batch_size=4,
+        learning_rate=2e-4,
+        eval_strategy="epoch",
+        logging_steps=10,
+    ),
+    peft_config=LoraConfig(r=16, lora_alpha=32, target_modules="all-linear", task_type="CAUSAL_LM"),
+)
+trainer.train()
+trainer.save_model("support-sft/final")
+```
+H: The trainer applies the model's chat template to the messages and trains on the assistant tokens.
+H: Watch training and eval loss: eval loss rising while training loss falls means overfitting; fewer epochs or more data.
+H: Learning rate for LoRA is higher than for full fine-tuning (around 1e-4 to 2e-4 is common).
+I: Colab: a 0.5B model with LoRA trains on the free GPU in minutes for a few hundred examples.
+S: I run SFT with TRL's SFTTrainer on chat-format data with a LoRA config, watching train and eval loss, then evaluate the result against the base model on my eval set.
+CK: Train loss keeps falling, eval loss starts rising after epoch 1. What do you do? || Stop earlier (fewer epochs, keep the epoch-1 checkpoint), or add more varied data: the model is overfitting.
+X: SFTTrainer(model, train_dataset, eval_dataset, args=SFTConfig(…), peft_config=LoraConfig) → train() → save_model. Watch eval loss.
+R: trl
+
+## QLoRA and DPO
+TAG: core
+L: S
+K: **QLoRA** loads the frozen base model in 4-bit with bitsandbytes, so larger models fit on small GPUs. **DPO** (with TRL's DPOTrainer) then tunes preferences from chosen-versus-rejected pairs. Concepts: AI with Java chapter 17.
+EX:
+```
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+bnb = BitsAndBytesConfig(
+    load_in_4bit=True,
+    bnb_4bit_quant_type="nf4",
+    bnb_4bit_compute_dtype=torch.bfloat16,
+)
+model_id = "Qwen/Qwen2.5-7B-Instruct"
+model = AutoModelForCausalLM.from_pretrained(model_id, quantization_config=bnb, device_map="auto")
+tokenizer = AutoTokenizer.from_pretrained(model_id)
+# then train LoRA adapters on top exactly as with SFTTrainer (peft_config=…)
+```
+XE: DPO
+```
+from datasets import load_dataset
+from trl import DPOConfig, DPOTrainer
+
+pairs = load_dataset("json", data_files="prefs.jsonl", split="train")   # prompt, chosen, rejected
+trainer = DPOTrainer(
+    model=model,
+    args=DPOConfig(output_dir="support-dpo", beta=0.1, learning_rate=5e-6, num_train_epochs=1),
+    train_dataset=pairs,
+    processing_class=tokenizer,
+)
+trainer.train()
+```
+H: Memory: a 7B model in 4-bit is about 3.5 GB of weights, which fits a free Colab GPU with room for LoRA training.
+H: DPO's beta controls how far the model may move from the reference model; small learning rates are usual.
+H: Typical order: SFT first (format and skills), then DPO (preferences) if needed.
+S: I use QLoRA (4-bit base via bitsandbytes plus LoRA) to fine-tune larger models on small GPUs, and DPO on chosen and rejected pairs after SFT when preferences matter.
+CK: What does QLoRA change compared with LoRA? || The frozen base model is loaded in 4-bit, cutting memory so bigger models fit; the LoRA adapters are trained the same way.
+X: BitsAndBytesConfig(load_in_4bit, nf4, compute bf16) → from_pretrained(quantization_config) + LoRA. DPOTrainer(model, DPOConfig(beta), prompt/chosen/rejected).
+R: trl, peft
+
+## Evaluating, merging and shipping a fine-tune
+TAG: core
+L: S
+K: A fine-tune is done only when it beats the base model (with a good prompt) on your eval set. Then merge or keep the adapter, version it, and serve it. Concepts: AI with Java chapters 16 and 17.
+EX:
+```
+from peft import AutoPeftModelForCausalLM
+
+model = AutoPeftModelForCausalLM.from_pretrained("support-sft/final", torch_dtype="auto")
+merged = model.merge_and_unload()          # adapter folded into the base weights
+merged.save_pretrained("support-merged", safe_serialization=True)
+# serve the adapter on a shared base:  vllm serve Qwen/Qwen2.5-0.5B-Instruct --enable-lora --lora-modules support=support-sft/final
+# or serve the merged model:          vllm serve ./support-merged
+```
+T: Check | Pass when
+T: Golden set pass rate | Higher than the base model with the best prompt
+T: Format and style rules | Followed in nearly every case
+T: Regression set | General skills not damaged (catastrophic forgetting)
+T: Safety set | No new unsafe or off-policy answers
+T: Latency and cost | Meet the target that justified fine-tuning
+H: Merge for a single dedicated model; keep adapters to share one base across many variants.
+H: Version: adapter or model files, base model id, data version, training config and eval results (MLflow, chapter 17).
+H: Re-check when the base model is updated; keep the data and recipe to retrain.
+S: I ship a fine-tune only if it beats the prompted base model on the golden, regression and safety sets, then serve it merged or as a LoRA adapter on vLLM, versioned with its data and config.
+CK: Why compare against the base model with a good prompt, not with a bare prompt? || The fine-tune must justify its cost against the cheapest strong alternative; a well-prompted base model is that alternative.
+X: Eval vs prompted base (golden, regression, safety, latency/cost). merge_and_unload or keep adapter. vLLM --enable-lora. Version everything.
+R: peft, vllm
+
+IQ: often : S : Walk me through fine-tuning a small open model for support replies.
+IA: Confirm prompting and RAG are not enough; collect a few hundred to thousands of clean chat-format examples with the production system prompt and an eval split; train LoRA adapters with TRL's SFTTrainer (QLoRA if the model is large) on a GPU such as Colab; watch train and eval loss; compare with the prompted base on golden, regression and safety sets; then serve the adapter on vLLM and version everything.
+IN: When would you add DPO?
+
+IQ: follow : M : What is QLoRA and why does it matter?
+IA: LoRA training on a base model loaded in 4-bit precision. It cuts weight memory about four times versus 16-bit, so 7B-class models can be fine-tuned on one modest GPU with quality close to standard LoRA.
+IN: What is NF4?
+
+QZ: pick : often : In chat fine-tuning data, which message is the target to learn?
+QO: The assistant message || The system message || The user message || The tool message
+QF: The model learns to produce the assistant turn.
+QP: 1
+QZ: pick : often : What does LoraConfig's r control?
+QO: The rank (size) of the adapter matrices || The learning rate || The number of epochs || The context length
+QF: Higher rank, more capacity and memory.
+QP: 2
+QZ: pick : follow : Eval loss rises while train loss falls. What is happening?
+QO: Overfitting || Underfitting || The data is too clean || The GPU is too slow
+QF: Stop earlier or add varied data.
+QP: 3
+QZ: explain : often : When is a fine-tune ready to ship?
+QK: It beats the prompted base model on the golden set || General skills did not regress || No new safety problems || Latency and cost meet the goal, and everything is versioned
+QP: 5
+
+LA: list || tuple
+LD: Mutable, growable sequence: Python's ArrayList. || Immutable fixed group; can be a dict key; used for multiple return values.
+LH: List changes; tuple is fixed.
+LQ: Returning (min, max) from a function || tuple || list
+
+LA: == || is
+LD: Compares values, like Java's equals(). || Compares identity, like Java's == on references. Use for None.
+LH: == same value; is same object.
+LQ: Checking `x ___ None` || is || ==
+
+LA: Shallow copy || Deep copy
+LD: New outer container; nested objects are shared. || Copies everything recursively; fully independent.
+LH: Shallow shares the insides.
+LQ: A copied list of lists changes when the original's inner list changes || Shallow copy || Deep copy
+
+LA: Generator || List
+LD: Lazy; produces values one at a time; one pass; little memory. || All values in memory; reusable; has len().
+LH: Generator streams; list stores.
+LQ: Reading a 20 GB log file line by line || Generator || List
+
+LA: Threads || Processes
+LD: Share memory; with the GIL, help I/O-bound work only. || Separate interpreters and memory; real parallelism for CPU-bound Python.
+LH: Threads wait together; processes compute together.
+LQ: Speeding up pure-Python number crunching on 8 cores || Processes || Threads
+
+LA: asyncio || Threads
+LD: One thread, many coroutines; explicit await; scales to thousands of I/O waits. || OS threads; works with blocking libraries; heavier per task.
+LH: asyncio for many async calls; threads for a few blocking ones.
+LQ: 2,000 concurrent model API calls with an async SDK || asyncio || Threads
+
+LA: dataclass || pydantic BaseModel
+LD: Generates __init__, __repr__, __eq__; no run-time validation. || Validates and converts data at run time; JSON parsing and schema.
+LH: Dataclass for your own objects; pydantic at the boundaries.
+LQ: Parsing JSON returned by an LLM || pydantic BaseModel || dataclass
+
+LA: loc || iloc
+LD: Selects by labels (index labels, column names) and boolean masks. || Selects by integer positions.
+LH: loc = label; iloc = integer.
+LQ: `df.___[0, 1]` for the first row, second column by position || iloc || loc
+
+LA: axis=0 || axis=1
+LD: Works down the rows: one result per column. || Works across the columns: one result per row.
+LH: The axis you name disappears.
+LQ: Mean of each feature in an (n_samples, n_features) array || axis=0 || axis=1
+
+LA: fit || predict
+LD: Learns from training data (and for transformers, learns scaling or encoding). || Uses what was learned on new data; never learns.
+LH: Fit on train only; predict anywhere.
+LQ: Which one must never see the test set? || fit || predict
+
+LA: model.train() || model.eval()
+LD: Training behaviour: dropout on, batch norm updates statistics. || Inference behaviour: dropout off, batch norm uses stored statistics.
+LH: eval() before predicting, train() before training.
+LQ: Call before serving predictions || model.eval() || model.train()
+
+LA: joblib file || ONNX file
+LD: Pickled Python object; Python only, same library versions, trusted sources only. || Portable model graph; runs in ONNX Runtime from Java, C#, C++ and more.
+LH: joblib for Python services; ONNX to cross languages.
+LQ: Running a scikit-learn model inside a Spring Boot service || ONNX file || joblib file

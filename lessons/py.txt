@@ -1,0 +1,936 @@
+// AI with Python deck, part 1 (2026-11-26): Part A chapters 1-4. Written for a Java developer: each point says what is
+// different from Java, and many have a Java tab. Every stated output was run on Python 3.13 (and Java on JDK 21).
+
+@ 0
+## Why Python, and how it differs from Java
+Q: What changes when a Java developer starts writing Python?
+TAG: core
+L: M
+K: Python is the main language of AI and data work because its libraries (NumPy, pandas, PyTorch, Hugging Face) are there first. It is interpreted and dynamically typed, uses indentation for blocks, and favours short, readable code.
+T: Topic | Java | Python
+T: Running | Compile with javac, run on the JVM | Run the source with `python3 file.py`
+T: Types | Static, checked by the compiler | Dynamic, checked at run time; optional type hints
+T: Blocks | Braces `{ }` | Indentation (4 spaces)
+T: Statements | End with `;` | End at the line break
+T: Everything in a class? | Yes | No: functions and scripts at top level are normal
+T: Naming | camelCase | snake_case for functions and variables, PascalCase for classes
+T: Null | null | None
+EX:
+```
+def greet(name):
+    return f"Hello, {name}"
+
+print(greet("Soup"))
+# Hello, Soup
+```
+XE: Java
+```
+public class Hello
+{
+    static String greet(String name)
+    {
+        return "Hello, " + name;
+    }
+
+    public static void main(String[] args)
+    {
+        System.out.println(greet("Soup"));
+    }
+}
+```
+H: Speed: plain Python is slower than Java, but AI libraries do the heavy maths in C, C++ or CUDA. Python is the "glue".
+H: Mindset: less ceremony, more conventions. Read PEP 8 (the style guide) once.
+S: Python is dynamic, interpreted and indentation-based; I use it for AI because the libraries live there, and keep Java for the long-running services.
+CK: Why is Python fast enough for deep learning when the language itself is slow? || The heavy maths runs inside compiled libraries (C, C++, CUDA); Python only orchestrates the calls.
+X: Interpreted, dynamic types, indentation, no `;`, snake_case, None. Libraries do the heavy lifting.
+R: py
+
+## Running Python: REPL, scripts and the tablet
+TAG: core
+L: M
+K: Python runs in two ways: the interactive **REPL** (type a line, see the result) and **scripts** (`python3 app.py`). On the tablet, Termux gives a real Python; Google Colab gives notebooks with a free GPU in the browser.
+EX:
+```
+$ pkg install python        # Termux, once
+$ python3 --version
+Python 3.13.x
+$ python3                   # the REPL; exit() or Ctrl+D to leave
+>>> 2 ** 10
+1024
+$ python3 hello.py          # run a script
+```
+H: REPL: like jshell, but every expression's value is printed automatically. Great for trying an API.
+H: Scripts: a `.py` file runs top to bottom; there is no required `main` method (see chapter 6 for `if __name__ == "__main__"`).
+H: Versions: use Python 3.12 or newer. "python" may mean Python 2 on old systems, so type `python3`.
+I: Tablet: install Python in Termux and run `python3`; try `import this`.
+I: Colab: open colab.research.google.com, create a notebook, run `print("hi")`.
+S: I explore in the REPL or a notebook and keep real code in scripts and modules run with python3.
+CK: What is the Python equivalent of jshell? || The REPL: run `python3` with no arguments.
+X: REPL (`python3`) for trying; scripts (`python3 app.py`) for real code. Termux or Colab on the tablet.
+R: py
+
+## Virtual environments and pip
+Q: Where do Python libraries get installed, and why not globally?
+TAG: often
+L: M
+K: Each project gets its own **virtual environment** (venv): a folder with its own Python and its own installed packages. Install packages with **pip** inside it. This is Python's answer to per-project Maven dependencies.
+EX:
+```
+$ python3 -m venv .venv                 # create once per project
+$ source .venv/bin/activate             # Windows: .venv\Scripts\activate
+(.venv) $ pip install requests pandas
+(.venv) $ pip freeze > requirements.txt  # pin exact versions
+(.venv) $ pip install -r requirements.txt   # on another machine
+(.venv) $ deactivate
+```
+H: Why: two projects can need different versions of the same library. Installed globally, they would break each other.
+H: Activate: changes `python` and `pip` in this shell to the venv's copies. Forgetting to activate is the most common "module not found" cause.
+H: Do not commit `.venv`; commit `requirements.txt` (or `pyproject.toml`, next point).
+W: Never `sudo pip install`. It can break the operating system's own Python tools.
+S: Every project gets its own venv; I install with pip inside it and pin versions in a requirements file or pyproject.toml.
+CK: `import pandas` fails although you installed it yesterday. Most likely cause? || The project's venv is not activated (or pandas was installed into a different environment).
+X: python3 -m venv .venv → activate → pip install → pip freeze > requirements.txt. Never commit .venv.
+R: venv
+
+## Modern project setup: pyproject.toml and uv
+TAG: core
+L: M
+K: `pyproject.toml` is the standard project file: name, Python version, dependencies and tool settings in one place, like a `pom.xml`. **uv** is a fast tool that creates the venv, installs packages and locks versions with one command.
+EX:
+```
+[project]
+name = "support-bot"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.27",
+    "pydantic>=2",
+]
+
+[tool.ruff]
+line-length = 100
+```
+XE: uv
+```
+$ uv init support-bot        # creates pyproject.toml
+$ cd support-bot
+$ uv add httpx pydantic      # adds to pyproject.toml, updates uv.lock, syncs .venv
+$ uv run python main.py      # runs inside the project's venv
+```
+H: Layout: `src/support_bot/` for the package, `tests/` for tests, `pyproject.toml` at the root.
+H: Lock file: `uv.lock` pins exact versions for repeatable installs, like a resolved dependency tree.
+H: pip still works with pyproject.toml (`pip install -e .`); uv is a faster, all-in-one alternative.
+S: New projects use pyproject.toml for metadata and dependencies; I use uv to create the venv, add packages and lock versions.
+CK: What is the Python counterpart of pom.xml? || pyproject.toml (with a lock file such as uv.lock for exact versions).
+X: pyproject.toml = project + deps + tool config. uv init / add / run. src/ layout. Lock file.
+R: uv
+
+## Notebooks: Jupyter and Colab
+TAG: often
+L: M
+K: A **notebook** mixes code cells, output (tables, charts) and notes. It is the standard place to explore data and models. Colab runs notebooks in the browser with free GPUs, which suits a tablet.
+H: Cells share one live program state: running cells out of order can use variables that no longer match the code you see.
+H: Habit: before trusting a result, use "Restart and run all".
+H: Install in Colab: `!pip install package` in a cell (the `!` runs a shell command).
+H: Move to modules: when code works, put it in `.py` files with tests; import them in the notebook.
+W: Notebooks are hard to review in git and easy to leak secrets in (outputs are saved in the file). Clear outputs before committing and never print API keys.
+S: I explore in notebooks, restart and run all before trusting a result, and move working code into tested modules.
+CK: A notebook works for you but fails for a colleague. Classic cause? || Cells were run out of order or a deleted cell defined a variable; "Restart and run all" reveals it.
+X: Cells + output + notes. Shared state: restart and run all. !pip in Colab. Move code to modules.
+R: colab
+
+## Reading tracebacks and finding help
+TAG: core
+L: M
+K: Python errors print a **traceback**: the call chain, **most recent call last**, so the actual error is at the bottom (the opposite of a Java stack trace). The REPL's `help()`, `dir()` and `type()` answer most "what is this?" questions.
+EX:
+```
+def average(xs):
+    return sum(xs) / len(xs)
+
+average([])
+# Traceback (most recent call last):
+#   File "app.py", line 4, in <module>
+#     average([])
+#   File "app.py", line 2, in average
+#     return sum(xs) / len(xs)
+# ZeroDivisionError: division by zero
+```
+H: Read: the last line is the exception type and message; the line just above it is where it happened in your code.
+H: type(x): the class of a value. dir(x): its attributes and methods. help(x): its documentation.
+H: Debugger: `breakpoint()` in the code stops there and opens pdb (`n` next, `s` step, `p x` print, `c` continue).
+S: I read tracebacks from the bottom, use type, dir and help in the REPL, and drop breakpoint() into code to inspect it.
+CK: Where in a Python traceback is the exception message? || On the last line; the most recent call is printed last.
+X: Traceback: most recent call LAST; error on the bottom line. type(), dir(), help(), breakpoint().
+R: py
+
+IQ: often : M : How do you manage dependencies in a Python project?
+IA: One virtual environment per project, dependencies declared in pyproject.toml (or requirements.txt) and pinned with a lock file; uv or pip installs them. The venv is never committed and the same lock file is used in CI and production.
+IN: How is this different from Maven?
+
+QZ: pick : often : Which file plays the role of pom.xml in a modern Python project?
+QO: pyproject.toml || requirements.txt only || setup.cfg || __init__.py
+QF: pyproject.toml holds metadata, dependencies and tool configuration.
+QP: 4
+QZ: pick : often : Where is the actual error in a Python traceback?
+QO: The last line || The first line || The middle || It is not printed
+QF: Most recent call last: the exception is at the bottom.
+QP: 6
+QZ: pick : follow : Why use a virtual environment per project?
+QO: Projects can need different versions of the same package || It makes Python faster || It is required to run scripts || It replaces pip
+QF: Isolation avoids version conflicts between projects.
+QP: 3
+QZ: explain : often : How should you work with notebooks so results can be trusted?
+QK: Restart and run all before trusting a result || Avoid out-of-order cell state || Move working code into tested modules || Clear outputs and keep secrets out before committing
+QP: 5
+
+@ 1
+## Indentation, statements and naming
+TAG: core
+L: M
+K: Indentation is syntax: a colon `:` opens a block and the indented lines below belong to it. A statement ends at the end of the line. Comments start with `#`.
+EX:
+```
+total = 0
+for price in [100, 250, 40]:
+    if price > 50:
+        total += price
+    else:
+        print("skipped", price)
+print(total)
+# skipped 40
+# 350
+```
+H: Use 4 spaces, never tabs. Mixing them is an error.
+H: Long lines: break inside brackets `( ) [ ] { }` without any special character.
+H: Naming (PEP 8): `snake_case` for functions and variables, `PascalCase` for classes, `UPPER_CASE` for constants, a leading `_` for "internal".
+H: Empty block: write `pass` where Java would write `{ }`.
+W: There is no `++`. Write `i += 1`.
+S: Blocks are defined by a colon and 4-space indentation; names follow PEP 8: snake_case, PascalCase for classes, UPPER_CASE for constants.
+CK: How do you write an empty method body in Python? || With `pass`.
+X: `:` + 4-space indent = block. No `;`, no `++`. `pass` for empty. snake_case / PascalCase / UPPER_CASE.
+R: pep8
+
+## Variables are names, not boxes
+TAG: often
+L: M
+K: A Python variable is a name bound to an object. There are no declarations and no fixed types: the name can later point to an object of another type. Every value is an object, even numbers; like Java reference variables, assignment copies the reference, not the object.
+EX:
+```
+a = [1, 2]
+b = a              # b and a name the SAME list
+b.append(3)
+print(a)
+x = 10
+x = "ten"          # allowed: x now names a str
+print(type(x).__name__)
+# [1, 2, 3]
+# str
+```
+H: Multiple assignment: `a, b = 1, 2`; swap with `a, b = b, a`.
+H: Constants are a convention only (UPPER_CASE); nothing stops reassignment.
+H: id(x) shows an object's identity (like comparing references with `==` in Java).
+S: Variables are names bound to objects; assignment shares the object, and a name can be rebound to a value of another type.
+CK: After `b = a` with a list, why does `b.append(3)` change `a`? || Both names refer to the same list object; assignment copied the reference.
+X: Names → objects. Assignment shares. No declarations. a, b = b, a swaps.
+R: py
+
+## Numbers
+TAG: often
+L: M
+K: Python `int` has no size limit (no overflow), `float` is a 64-bit double like Java's, and division `/` always returns a float. `//` is floor division and `%` follows the sign of the divisor.
+EX:
+```
+print(7 / 2)
+print(7 // 2)
+print(-7 // 2)
+print(-7 % 3)
+print(2 ** 100)
+print(0.1 + 0.2)
+print(round(2.5), round(3.5))
+# 3.5
+# 3
+# -4
+# 2
+# 1267650600228229401496703205376
+# 0.30000000000000004
+# 2 4
+```
+H: `//` floors toward minus infinity (`-7 // 2` is -4), while Java's integer division truncates toward zero (-3).
+H: `round()` uses banker's rounding: halves go to the even number.
+H: Money: use `decimal.Decimal("0.10")` (from a string), like BigDecimal.
+H: Underscores in literals: `1_000_000`.
+W: `int("3.5")` raises ValueError; use `float("3.5")` or `Decimal`.
+S: Python ints never overflow, / always gives a float, // floors and % follows the divisor; I use Decimal for money.
+CK: What do `7 / 2` and `-7 // 2` give? || 3.5 and -4 (floor division rounds toward minus infinity).
+X: int unlimited. / → float. // floors (−7//2 = −4). ** power. round() to even. Decimal for money.
+R: py
+DR: out : What does this print?
+DC:
+```
+print(10 / 5, 10 // 4, 2 ** 3)
+```
+DO: 2.0 2 8 || 2 2 8 || 2.0 2.5 8 || 2 2.5 6
+DF: `/` always returns a float (2.0), `//` floors (2), `**` is power (8).
+
+## Strings and f-strings
+TAG: often
+L: M
+K: Strings are immutable sequences of Unicode characters. Single and double quotes are the same. **f-strings** put expressions in braces and format them, replacing String.format and concatenation.
+EX:
+```
+name = "Soup"
+price = 1234.5
+print(f"{name} owes {price:,.2f}")
+s = "hello world"
+print(s.upper(), s.split(), s[0:5], s[-5:])
+print(" | ".join(["a", "b", "c"]))
+print("abc" * 2, len("abc"), "ll" in s)
+# Soup owes 1,234.50
+# HELLO WORLD ['hello', 'world'] hello world
+# a | b | c
+# abcabc 3 True
+```
+H: Multi-line: triple quotes `"""..."""` (like Java text blocks).
+H: Raw strings: `r"C:\new"` keeps backslashes, useful for regex.
+H: Debug format: `f"{x=}"` prints `x=` and the value.
+H: Building in a loop: collect parts in a list and `"".join(parts)`, like StringBuilder.
+S: Strings are immutable; I format with f-strings, split and join for lists, and triple quotes for multi-line text such as prompts.
+CK: How do you print a float with two decimals and thousands separators? || With an f-string format spec: `f"{x:,.2f}"`.
+X: f"{x:,.2f}", f"{x=}", .split(), "sep".join(list), s[a:b], """multi-line""", r"raw".
+R: py
+
+## None and truthiness
+TAG: core
+L: M
+K: `None` is Python's null. In an `if`, any value counts as true or false: `0`, `0.0`, `""`, empty collections and `None` are false; almost everything else is true.
+EX:
+```
+for value in [0, "", [], None, "0", [0], -1]:
+    print(repr(value), bool(value))
+name = None
+print(name or "guest")
+# 0 False
+# '' False
+# [] False
+# None False
+# '0' True
+# [0] True
+# -1 True
+# guest
+```
+H: `if items:` means "if the list is not empty"; no `.isEmpty()` needed.
+H: `and` / `or` return one of their operands, not just True or False: `x or default` is a common fallback.
+H: Check for None with `is None`, not `== None`.
+W: `x or default` also replaces 0 and "". If 0 is a valid value, write `default if x is None else x`.
+S: None is null; empty and zero values are falsy; I test emptiness with `if items:` and None with `is None`.
+CK: Why can `count or 10` be a bug? || If count is 0 (a valid value), `or` treats it as false and returns 10.
+X: Falsy: 0, 0.0, "", [], {}, set(), None. `x or default`. `is None`.
+R: py
+
+## Comparisons: == versus is
+TAG: often
+L: M
+K: `==` compares values (like Java's `equals`); `is` compares identity (like Java's `==` on references). Use `is` only for `None` and a few singletons.
+EX:
+```
+a = [1, 2]
+b = [1, 2]
+print(a == b, a is b)
+print(1 < 3 < 5)
+print("apple" < "banana")
+# True False
+# True
+# True
+```
+H: Chained comparisons: `0 <= x < 10` works as in maths.
+H: Strings compare by value with `==`; no `.equals()` needed.
+H: Your classes: define `__eq__` to control `==` (chapter 5).
+W: `x is 5` or `s is "text"` may seem to work because of internal caching. Never rely on it; Python warns about it.
+S: I use == for values and `is` only for None and singletons; chained comparisons express ranges.
+CK: Which operator is Python's equivalent of Java's `a.equals(b)`? || `==` (and `is` is the equivalent of Java's reference `==`).
+X: == value (equals). is identity (Java ==). is None. 0 <= x < 10.
+R: py
+
+## Control flow: if, for, while, match
+TAG: core
+L: M
+K: `for` always loops over an iterable (there is no C-style `for (i = 0; …)`); use `range`, `enumerate` and `zip` for indexes and parallel lists. `match` is structural pattern matching.
+EX:
+```
+names = ["Ana", "Ben"]
+scores = [90, 75]
+for i, (name, score) in enumerate(zip(names, scores), start=1):
+    print(i, name, score)
+for n in range(3):
+    print(n, end=" ")
+print()
+command = ("move", 3)
+match command:
+    case ("move", steps):
+        print("moving", steps)
+    case ("stop",):
+        print("stop")
+    case _:
+        print("unknown")
+# 1 Ana 90
+# 2 Ben 75
+# 0 1 2
+# moving 3
+```
+H: `range(start, stop, step)` excludes stop, like `i < stop`.
+H: `while` works as in Java; there is no `do while`.
+H: `for … else`: the else runs when the loop finished without `break` (useful for searches).
+H: Conditional expression: `a if cond else b` (Java's `cond ? a : b`).
+S: I loop over items directly, use enumerate for indexes and zip for parallel lists, `x if c else y` for ternaries, and match for structured cases.
+CK: How do you loop over a list with its index? || `for i, item in enumerate(items):`
+X: for x in iterable; range(a, b, step); enumerate; zip; `a if c else b`; match/case; for…else.
+R: py
+
+IQ: often : M : What surprised you most moving from Java to Python?
+IA: Dynamic typing and indentation-based blocks, plus semantics like `/` always returning a float, `//` flooring, truthiness of empty values, `==` meaning equals and `is` meaning identity, and that variables are names bound to shared objects.
+IN: How do you keep large Python code bases safe without static types? (chapter 7)
+
+QZ: out : code : What does this print?
+QC:
+```
+print(-7 // 2, -7 % 2)
+```
+QO: -4 1 || -3 -1 || -3 1 || -4 -1
+QF: `//` floors to -4, and `%` takes the sign of the divisor: -7 = -4 × 2 + 1.
+QP: 3
+QZ: out : code : What does this print?
+QC:
+```
+items = []
+print("empty" if not items else "has items")
+```
+QO: empty || has items || None || An error
+QF: An empty list is falsy.
+QP: 5
+QZ: pick : often : Which is Python's equivalent of Java's `a.equals(b)`?
+QO: a == b || a is b || a.equals(b) || id(a) == id(b)
+QF: `==` compares values; `is` compares identity.
+QP: 6
+QZ: out : code : What does this print?
+QC:
+```
+for i, c in enumerate("ab"):
+    print(i, c, end="; ")
+```
+QO: 0 a; 1 b; || 1 a; 2 b; || a 0; b 1; || 0 1; a b;
+QF: enumerate yields (index, item) pairs starting at 0.
+QP: 7
+
+@ 2
+## Lists
+TAG: often
+L: M
+K: A `list` is an ordered, growable, mixed-type sequence: Python's ArrayList, written with square brackets.
+EX:
+```
+nums = [3, 1, 2]
+nums.append(5)
+nums.insert(0, 9)
+nums.remove(1)
+last = nums.pop()
+print(nums, last, len(nums))
+nums.sort()
+print(nums, sorted(nums, reverse=True), nums.index(3))
+print([0] * 3, [1, 2] + [3])
+# [9, 3, 2] 5 3
+# [2, 3, 9] [9, 3, 2] 1
+# [0, 0, 0] [1, 2, 3]
+```
+H: `list.sort()` sorts in place and returns None; `sorted(x)` returns a new list.
+H: Negative indexes count from the end: `nums[-1]` is the last item.
+H: Membership: `3 in nums` (a linear scan, like `contains`).
+W: `nums = nums.sort()` sets nums to None. A classic bug.
+S: Lists are dynamic arrays; I use append, pop, sorted() and negative indexes, and remember sort() works in place and returns None.
+CK: What is wrong with `nums = nums.sort()`? || sort() returns None, so nums becomes None; use `nums.sort()` alone or `nums = sorted(nums)`.
+X: [ ], append, insert, pop, remove, sort() in place (returns None), sorted() new, x[-1].
+R: py
+
+## Tuples and unpacking
+TAG: often
+L: M
+K: A `tuple` is an immutable sequence, written with commas (usually in brackets). It is used for fixed groups of values: coordinates, return values, dictionary keys. **Unpacking** assigns its parts to names.
+EX:
+```
+point = (3, 4)
+x, y = point
+print(x + y)
+def min_max(xs):
+    return min(xs), max(xs)          # returns one tuple
+lo, hi = min_max([4, 1, 7])
+first, *rest = [1, 2, 3, 4]
+print(lo, hi, first, rest)
+single = (5,)
+print(type(single).__name__, type((5)).__name__)
+# 7
+# 1 7 1 [2, 3, 4]
+# tuple int
+```
+H: Returning several values is just returning a tuple; no wrapper class needed.
+H: One-element tuple needs a trailing comma: `(5,)`.
+H: Named tuples or dataclasses (chapter 5) give names to the fields when meaning matters.
+S: Tuples are immutable fixed groups; I return several values as a tuple and unpack them, with *rest for the remainder.
+CK: Why does `(5)` not create a tuple? || Brackets alone are grouping; the comma makes the tuple: `(5,)`.
+X: (a, b) immutable. x, y = point. first, *rest = seq. (5,) for one item. Return many values.
+R: py
+
+## Dictionaries
+TAG: often
+L: M
+K: A `dict` maps keys to values, like HashMap, and keeps insertion order. Keys must be immutable (hashable): strings, numbers, tuples.
+EX:
+```
+stock = {"apple": 3, "pear": 0}
+stock["kiwi"] = 5
+print(stock.get("mango"), stock.get("mango", 0))
+for name, qty in stock.items():
+    print(name, qty)
+counts = {}
+for word in "a b a c a".split():
+    counts[word] = counts.get(word, 0) + 1
+print(counts)
+# None 0
+# apple 3
+# pear 0
+# kiwi 5
+# {'a': 3, 'b': 1, 'c': 1}
+```
+H: `d[key]` raises KeyError if missing; `d.get(key, default)` does not.
+H: Helpers: `collections.Counter` counts, `collections.defaultdict(list)` groups.
+H: Merge: `{**a, **b}` or `a | b` (later wins).
+H: JSON objects load into dicts (chapter 6), so dicts are everywhere in AI code.
+S: Dicts are ordered hash maps; I use get with a default, items() to iterate, and Counter or defaultdict for counting and grouping.
+CK: What is the difference between `d["x"]` and `d.get("x")` when "x" is missing? || d["x"] raises KeyError; d.get("x") returns None (or the given default).
+X: {k: v}, d.get(k, default), d.items(), Counter, defaultdict, a | b. Keys hashable. Insertion ordered.
+R: py
+
+## Sets
+TAG: core
+L: M
+K: A `set` holds unique, hashable values with fast membership tests, like HashSet, and supports set algebra with operators.
+EX:
+```
+a = {1, 2, 3}
+b = {3, 4}
+print(a | b, a & b, a - b)
+print(2 in a)
+print(sorted(set([3, 1, 3, 2, 1])))
+empty = set()
+print(type({}).__name__, type(empty).__name__)
+# {1, 2, 3, 4} {3} {1, 2}
+# True
+# [1, 2, 3]
+# dict set
+```
+H: De-duplicate a list: `list(set(items))` (order is lost) or `list(dict.fromkeys(items))` (order kept).
+H: `frozenset` is an immutable set that can be a dict key.
+W: `{}` is an empty dict, not an empty set. Use `set()`.
+S: Sets give unique values and fast `in` checks; I use | & - for union, intersection and difference.
+CK: How do you create an empty set? || `set()`; `{}` creates an empty dict.
+X: {1, 2}, set(), | & -, fast `in`. dict.fromkeys() de-dupes keeping order.
+R: py
+
+## Slicing
+TAG: often
+L: M
+K: `seq[start:stop:step]` takes part of any sequence (list, tuple, string) and returns a new one. Start is included, stop excluded, negatives count from the end, and missing values mean "from the start" or "to the end".
+EX:
+```
+s = [0, 1, 2, 3, 4, 5]
+print(s[1:4], s[:2], s[-2:], s[::2], s[::-1])
+print("python"[1:3])
+copy = s[:]
+copy[0] = 99
+print(s[0])
+# [1, 2, 3] [0, 1] [4, 5] [0, 2, 4] [5, 4, 3, 2, 1, 0]
+# yt
+# 0
+```
+H: `s[::-1]` reverses; `s[:]` makes a shallow copy.
+H: Slices never raise IndexError: `s[10:20]` is just empty.
+H: NumPy and pandas extend slicing to many dimensions (chapter 9), so it is worth learning well.
+S: Slicing with start:stop:step works on every sequence; stop is excluded, negatives count from the end, [::-1] reverses and [:] copies.
+CK: What is `s[-3:]`? || The last three items.
+X: s[a:b] (b excluded), s[-n:], s[::2], s[::-1] reverse, s[:] copy. No IndexError.
+R: py
+
+## Comprehensions
+TAG: often
+L: M
+K: A **comprehension** builds a list, dict or set from an iterable in one expression, with an optional filter. It is the Pythonic replacement for most `stream().filter().map().collect()` chains.
+EX:
+```
+nums = [1, 2, 3, 4, 5, 6]
+squares = [n * n for n in nums if n % 2 == 0]
+by_len = {w: len(w) for w in ["ai", "java", "py"]}
+initials = {w[0] for w in ["ant", "bee", "ape"]}
+total = sum(n * n for n in nums)       # generator expression: no list built
+print(squares, by_len, sorted(initials), total)
+# [4, 16, 36] {'ai': 2, 'java': 4, 'py': 2} ['a', 'b'] 91
+```
+XE: Java
+```
+List<Integer> squares = nums.stream()
+    .filter(n -> n % 2 == 0)
+    .map(n -> n * n)
+    .toList();
+```
+H: Read it as: [result for item in source if condition].
+H: Generator expression `( … )` produces values lazily; ideal inside sum, max, any, all.
+H: Nested loops work (`[x * y for x in a for y in b]`) but stop at two levels; use a normal loop for anything complex.
+S: I use comprehensions for map-and-filter, generator expressions inside sum or any, and plain loops when the logic gets complex.
+CK: Rewrite `stream().filter(s -> s.length() > 3).map(String::toUpperCase).toList()` in Python. || `[s.upper() for s in items if len(s) > 3]`
+X: [f(x) for x in xs if c], {k: v for …}, {x for …}, (x for …) lazy.
+R: py
+
+## Mutability and copies
+TAG: often
+L: S
+K: Lists, dicts and sets are **mutable**; numbers, strings and tuples are **immutable**. Copies are **shallow** by default: the outer container is new, but nested objects are shared. `copy.deepcopy` copies everything.
+EX:
+```
+import copy
+grid = [[0, 0], [0, 0]]
+shallow = grid.copy()
+deep = copy.deepcopy(grid)
+grid[0][0] = 1
+print(shallow[0][0], deep[0][0])
+bad = [[0] * 2] * 2                   # the SAME inner list twice
+bad[0][0] = 7
+print(bad)
+# 1 0
+# [[7, 0], [7, 0]]
+```
+T: Java | Python
+T: ArrayList | list
+T: HashMap / LinkedHashMap | dict (ordered)
+T: HashSet | set
+T: record / immutable List.of | tuple, frozenset
+T: ArrayDeque | collections.deque
+T: PriorityQueue | heapq (functions on a list)
+H: Build a grid with a comprehension: `[[0] * cols for _ in range(rows)]`.
+H: Passing a list to a function lets the function change it, as with Java objects.
+S: I know which types are mutable, copy nested data with deepcopy when it must be independent, and build 2-D lists with comprehensions.
+CK: Why does `[[0] * 2] * 2` produce a surprising grid? || The outer `* 2` repeats a reference to one inner list, so changing one row changes both.
+X: Mutable: list, dict, set. Immutable: int, str, tuple. .copy() shallow; deepcopy() full. Grid via comprehension.
+R: py
+
+IQ: often : M : Explain list versus tuple versus set versus dict.
+IA: list is an ordered mutable sequence; tuple an ordered immutable one for fixed groups and dict keys; set an unordered collection of unique hashable values with fast membership; dict an insertion-ordered key-value map with hashable keys.
+IN: When would you use a tuple as a dict key?
+
+IQ: follow : M : What is the difference between a shallow and a deep copy?
+IA: A shallow copy creates a new outer container that still shares the nested objects; a deep copy (copy.deepcopy) recursively copies everything, so changes to nested items do not affect the original.
+IN: Show a bug caused by a shallow copy.
+
+QZ: out : code : What does this print?
+QC:
+```
+xs = [3, 1, 2]
+ys = xs.sort()
+print(ys)
+```
+QO: None || [1, 2, 3] || [3, 1, 2] || An error
+QF: list.sort() sorts in place and returns None.
+QP: 1
+QZ: pick : often : Which creates an empty set?
+QO: set() || {} || [] || set[]
+QF: {} is an empty dict.
+QP: 4
+QZ: out : code : What does this print?
+QC:
+```
+print("abcdef"[::2], "abcdef"[-2:])
+```
+QO: ace ef || bdf ef || ace fe || abc def
+QF: step 2 takes every other character; -2: takes the last two.
+QP: 5
+QZ: out : code : What does this print?
+QC:
+```
+print([n * 10 for n in range(5) if n % 2])
+```
+QO: [10, 30] || [0, 20, 40] || [0, 10, 20, 30, 40] || [1, 3]
+QF: n % 2 is truthy for odd n (1 and 3), each times 10.
+QP: 6
+QZ: explain : follow : When is a shallow copy not enough?
+QK: When the container holds mutable objects such as nested lists or dicts || The copy shares those inner objects || Changing an inner object shows in both || Use copy.deepcopy for independent nested data
+QP: 7
+
+@ 3
+## Defining functions
+TAG: core
+L: M
+K: `def` defines a function. Parameters can have **default values**, and callers can pass arguments **by name**, which makes long argument lists readable without builders or overloads.
+EX:
+```
+def price(amount, tax=0.12, discount=0.0):
+    """Return the final price."""
+    return round(amount * (1 + tax) - discount, 2)
+
+print(price(100))
+print(price(100, discount=5))
+print(price(amount=50, tax=0))
+# 112.0
+# 107.0
+# 50.0
+```
+H: No overloading: one function with defaults and keyword arguments replaces several Java overloads.
+H: A function without `return` returns None.
+H: The string right under `def` is the **docstring**; help() shows it.
+H: Functions are objects: you can store them in variables and pass them around.
+S: I write one function with defaults and keyword arguments instead of overloads, document it with a docstring, and call long signatures by name.
+CK: What does a function without a return statement return? || None.
+X: def f(a, b=1): … ; call by name f(a=1, b=2); docstring; no overloads; no return → None.
+R: py
+
+## The mutable default trap
+TAG: often
+L: S
+K: Default values are evaluated **once**, when `def` runs, not on every call. A mutable default (a list or dict) is shared between all calls and keeps growing.
+EX:
+```
+def add_bad(item, bag=[]):
+    bag.append(item)
+    return bag
+
+print(add_bad("a"), add_bad("b"))
+
+def add_good(item, bag=None):
+    if bag is None:
+        bag = []
+    bag.append(item)
+    return bag
+
+print(add_good("a"), add_good("b"))
+# ['a', 'b'] ['a', 'b']
+# ['a'] ['b']
+```
+H: Fix: default to None and create the list inside.
+H: Linters (ruff rule B006) flag this pattern.
+S: Defaults are evaluated once at definition time, so I never use a mutable default; I use None and create the object inside the function.
+CK: Why does `def f(x, seen=[])` remember values between calls? || The default list is created once when the function is defined and shared by every call that does not pass `seen`.
+X: Defaults evaluated once. Never `=[]` or `={}`; use `=None` then create inside.
+R: py
+DR: bug : Fix the function so each call starts with an empty dict.
+DC:
+```
+def tally(word, counts={}):
+    counts[word] = counts.get(word, 0) + 1
+    return counts
+```
+DS:
+```
+def tally(word, counts=None):
+    if counts is None:
+        counts = {}
+    counts[word] = counts.get(word, 0) + 1
+    return counts
+```
+DF: The dict default was created once and shared. Default to None and create a new dict inside.
+
+## *args, **kwargs and keyword-only parameters
+TAG: core
+L: S
+K: `*args` collects extra positional arguments into a tuple; `**kwargs` collects extra keyword arguments into a dict. Parameters after a bare `*` must be passed by name. The same `*` and `**` unpack sequences and dicts into a call.
+EX:
+```
+def log(level, *parts, sep=" ", **fields):
+    line = sep.join(str(p) for p in parts)
+    extra = " ".join(f"{k}={v}" for k, v in fields.items())
+    print(f"[{level}] {line} {extra}".strip())
+
+log("INFO", "order", 42, "saved", user="ana", ms=12)
+args = ["WARN", "disk", "low"]
+log(*args, sep="-")
+# [INFO] order 42 saved user=ana ms=12
+# [WARN] disk-low
+```
+H: Keyword-only: in `def f(a, *, verbose=False)`, `verbose` cannot be passed by position. Good for flags.
+H: Positional-only: parameters before `/` (`def f(x, /)`) cannot be passed by name.
+H: Library APIs (pandas, PyTorch, Hugging Face) use `**kwargs` a lot to pass options through layers.
+S: I use *args and **kwargs for flexible or pass-through APIs, keyword-only parameters for flags, and * / ** to unpack arguments into calls.
+CK: What types do *args and **kwargs hold inside the function? || args is a tuple; kwargs is a dict.
+X: *args tuple, **kwargs dict. After bare * = keyword-only. f(*list, **dict) unpacks.
+R: py
+
+## Lambdas and functions as values
+TAG: core
+L: M
+K: Functions are ordinary values: pass them as arguments, return them, store them in dicts. A `lambda` is a one-expression anonymous function, used mainly as a `key` for sorting and similar calls.
+EX:
+```
+people = [("Ana", 31), ("Ben", 25), ("Cy", 31)]
+by_age = sorted(people, key=lambda p: (-p[1], p[0]))
+print(by_age)
+ops = {"add": lambda a, b: a + b, "mul": lambda a, b: a * b}
+print(ops["mul"](3, 4))
+print(max(["kiwi", "banana", "fig"], key=len))
+# [('Ana', 31), ('Cy', 31), ('Ben', 25)]
+# 12
+# banana
+```
+XE: Java
+```
+people.sort(Comparator.comparing((Person p) -> p.age()).reversed()
+    .thenComparing(Person::name));
+```
+H: `key=` takes a function that returns the value to compare; a tuple key sorts by several fields.
+H: `operator.itemgetter` and `operator.attrgetter` are fast ready-made key functions.
+H: Lambdas are limited to one expression; use def for anything longer.
+S: I pass functions as values, use key functions for sorting and max/min, and keep lambdas to one short expression.
+CK: Sort words by length, longest first, then alphabetically. || `sorted(words, key=lambda w: (-len(w), w))`
+X: Functions are values. lambda args: expr. sorted/min/max(key=…). Tuple keys for multi-field sorts.
+R: py
+
+## Scope and closures
+TAG: core
+L: S
+K: Names are looked up in order: Local, Enclosing function, Global (module), Built-in (**LEGB**). Assigning to a name inside a function makes it local unless you declare it `global` or `nonlocal`. Inner functions that use outer variables are **closures**.
+EX:
+```
+def make_counter():
+    count = 0
+    def next_value():
+        nonlocal count            # without this: UnboundLocalError
+        count += 1
+        return count
+    return next_value
+
+counter = make_counter()
+counter()
+counter()
+print(counter())
+# 3
+```
+H: Unlike Java lambdas, Python closures can change captured variables (with nonlocal); Java requires effectively final.
+H: Loops do not create a new scope: a variable set inside a `for` is still visible after it.
+W: Closures in a loop capture the variable, not its value: `[lambda: i for i in range(3)]` all return 2. Bind with a default: `lambda i=i: i`.
+S: Python resolves names by LEGB; I use nonlocal to update an enclosing variable and watch for late binding when creating closures in loops.
+CK: Why does `count += 1` in an inner function fail without nonlocal? || Assignment makes count local to the inner function, so it is read before it has a value (UnboundLocalError).
+X: LEGB. Assignment = local. nonlocal / global. Closures capture variables (late binding). No block scope.
+R: py
+
+## Decorators
+TAG: often
+L: S
+K: A **decorator** is a function that takes a function and returns a replacement, usually a wrapper that adds behaviour (timing, logging, retries, caching). `@name` above a def applies it. It is how Python does what Java does with annotations plus proxies.
+EX:
+```
+import functools
+import time
+
+def timed(fn):
+    @functools.wraps(fn)                # keep the original name and docstring
+    def wrapper(*args, **kwargs):
+        start = time.perf_counter()
+        result = fn(*args, **kwargs)
+        print(f"{fn.__name__} took {time.perf_counter() - start:.1f}s")
+        return result
+    return wrapper
+
+@timed
+def slow_add(a, b):
+    time.sleep(0.1)
+    return a + b
+
+print(slow_add(1, 2))
+# slow_add took 0.1s
+# 3
+```
+H: Built-ins you will meet: `@functools.cache` (memoise), `@property`, `@staticmethod`, `@classmethod`, `@dataclass`.
+H: Frameworks: FastAPI's `@app.get("/path")` registers a route, like `@GetMapping`.
+H: Decorators with arguments (`@retry(times=3)`) are functions that return a decorator.
+S: A decorator wraps a function to add behaviour; I write them with functools.wraps and use built-ins like cache, property and dataclass.
+CK: What does `@timed` above `def f` do? || It runs `f = timed(f)`: the name f now refers to the wrapper returned by timed.
+X: @deco ≡ f = deco(f). Wrapper(*args, **kwargs) + functools.wraps. @cache, @property, @dataclass, @app.get.
+R: py
+
+## Generators and iterators
+TAG: often
+L: S
+K: A function with `yield` is a **generator**: calling it returns an iterator that produces values one at a time, on demand. It processes huge files or streams with little memory, like a lazy Java Stream.
+EX:
+```
+def batches(items, size):
+    batch = []
+    for item in items:
+        batch.append(item)
+        if len(batch) == size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+for b in batches(range(7), 3):
+    print(b)
+gen = (n * n for n in range(3))
+print(next(gen), next(gen), list(gen), list(gen))
+# [0, 1, 2]
+# [3, 4, 5]
+# [6]
+# 0 1 [4] []
+```
+H: Lazy: nothing runs until you iterate; each `yield` pauses the function until the next value is requested.
+H: One pass only: a used-up generator yields nothing more (the last `list(gen)` above is empty).
+H: AI uses: reading a big file line by line, streaming model tokens, batching texts for embedding.
+H: Iterator protocol: `iter(x)` and `next(it)`; a `for` loop calls them for you.
+S: I use generators to stream and batch large data lazily, remembering that they can be consumed only once.
+CK: Why might `len(gen)` or a second loop over a generator fail? || Generators have no length and are consumed once; convert to a list if you need to reuse the values.
+X: yield → lazy iterator. One pass. (x for x in …). next(). Stream big files and batches.
+R: py
+
+IQ: often : S : What is a decorator and when would you write one?
+IA: A function that takes a function and returns a wrapped replacement, applied with @. I write one for cross-cutting behaviour such as timing, logging, retries, caching or auth checks, using functools.wraps to keep the original's metadata.
+IN: How would you write a retry decorator that takes the number of attempts?
+
+IQ: often : M : What is the mutable default argument problem?
+IA: Default values are evaluated once when the function is defined, so a list or dict default is shared across calls and accumulates data. Use None as the default and create the object inside the function.
+IN: How would a linter catch it?
+
+IQ: follow : M : What is a generator and why use one?
+IA: A function using yield that returns a lazy iterator; it produces values one at a time and keeps only its current state, so it handles large or infinite data with little memory. It can be iterated only once.
+IN: How do generators relate to streaming LLM responses?
+
+QZ: out : code : What does this print?
+QC:
+```
+def f(x, acc=[]):
+    acc.append(x)
+    return len(acc)
+
+f(1)
+print(f(2))
+```
+QO: 2 || 1 || 0 || An error
+QF: The default list is shared between calls, so it already holds 1.
+QP: 2
+QZ: pick : often : Inside `def f(*args, **kwargs)`, what is kwargs?
+QO: A dict of the extra keyword arguments || A tuple || A list of names || A set
+QF: *args is a tuple, **kwargs is a dict.
+QP: 3
+QZ: out : code : What does this print?
+QC:
+```
+print(sorted(["bb", "a", "ccc"], key=len, reverse=True))
+```
+QO: ['ccc', 'bb', 'a'] || ['a', 'bb', 'ccc'] || ['ccc', 'a', 'bb'] || ['bb', 'a', 'ccc']
+QF: Sorted by length, longest first.
+QP: 4
+QZ: out : code : What does this print?
+QC:
+```
+fs = [lambda: i for i in range(3)]
+print([f() for f in fs])
+```
+QO: [2, 2, 2] || [0, 1, 2] || [0, 0, 0] || An error
+QF: Closures capture the variable i, which is 2 after the loop. Bind with `lambda i=i: i`.
+QP: 5
+QZ: explain : often : What does a generator give you compared with returning a list?
+QK: Values are produced lazily, one at a time || Low memory for big or endless data || Works naturally for streaming and batching || It can be iterated only once
+QP: 7

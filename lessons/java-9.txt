@@ -1,0 +1,102 @@
+// Java deck additions, round 3 (2026-11-12): drills and questions for the chapters that had none. Java snippets run on JDK 21.
+
+@ 10
+AT: 3
+DR: bug : This service slowly runs out of heap. Find the leak and fix it.
+DC:
+```
+public class SessionStats {
+    private static final Map<String, Map<String, Long>> BY_SESSION = new HashMap<>();
+
+    public void record(String sessionId, String page) {
+        BY_SESSION.computeIfAbsent(sessionId, k -> new HashMap<>()).merge(page, 1L, Long::sum);
+    }
+}
+```
+DS:
+```
+public class SessionStats {
+    private final Cache<String, Map<String, Long>> bySession = Caffeine.newBuilder()
+            .maximumSize(10_000)
+            .expireAfterAccess(Duration.ofMinutes(30))
+            .build();
+
+    public void record(String sessionId, String page) {
+        bySession.get(sessionId, k -> new ConcurrentHashMap<>()).merge(page, 1L, Long::sum);
+    }
+}
+```
+DF: A static map that only grows keeps every session for ever. Bound it by size and time (or remove entries when the session ends). The original was also not thread-safe.
+
+AT: 4
+DR: write : A JVM with pid 4242 is hung. Write the commands to capture three thread dumps ten seconds apart, a heap dump, and a 60-second flight recording.
+DS:
+```
+for i in 1 2 3; do
+  jcmd 4242 Thread.print > threads-$i.txt
+  sleep 10
+done
+
+jcmd 4242 GC.heap_dump /tmp/heap.hprof
+
+jcmd 4242 JFR.start duration=60s filename=/tmp/rec.jfr
+```
+DF: Several thread dumps show which threads are stuck rather than merely busy. A heap dump pauses the JVM, so take it last. `jstack` and `jmap` do the first two as well; `jcmd` is the single modern tool.
+
+@ 11
+AT: 1
+DR: bug : This compiled on Java 8 and fails on Java 17 with `package javax.xml.bind does not exist`. What changed and what is the fix?
+DC:
+```
+import javax.xml.bind.JAXBContext;
+import javax.xml.bind.Marshaller;
+```
+DS:
+```
+<!-- JAXB left the JDK in Java 11 (JEP 320). Add it as a dependency: -->
+<dependency>
+    <groupId>jakarta.xml.bind</groupId>
+    <artifactId>jakarta.xml.bind-api</artifactId>
+    <version>4.0.2</version>
+</dependency>
+<dependency>
+    <groupId>org.glassfish.jaxb</groupId>
+    <artifactId>jaxb-runtime</artifactId>
+    <version>4.0.5</version>
+</dependency>
+
+// and change the imports to jakarta.xml.bind.JAXBContext / Marshaller
+```
+DF: The Java EE modules (JAXB, JAX-WS, JAF, CORBA) were removed from the JDK. Version 4 of the API uses the `jakarta` namespace; version 2.3 keeps `javax` if you cannot change imports yet.
+
+AT: 2
+IQ: follow : S : What is strong encapsulation, and what broke for libraries in Java 16 and 17?
+IA: JDK internal packages are no longer reachable by reflection unless explicitly opened. Code that called `setAccessible(true)` on JDK internals, common in old versions of frameworks and mocking tools, fails with InaccessibleObjectException.
+IE: Fix by upgrading the library; the escape hatch is `--add-opens module/package=ALL-UNNAMED` on the command line.
+IE: `--illegal-access=permit` was the default in 9 to 15, then removed in 17.
+IE: `jdeps --jdk-internals` lists the offenders before you upgrade.
+IN: Why is `--add-opens` a stopgap and not a fix?
+
+@ 14
+AT: 1
+IQ: follow : S : What problem does the module system solve, and do applications need it?
+IA: Reliable configuration and strong encapsulation: a module declares what it needs and what it exposes, so missing dependencies fail at start-up and internal packages stay internal. Most business applications still run on the class path and do not need `module-info`.
+IE: The JDK itself is modular, which is what enables `jlink` runtime images and hid the internal APIs.
+IE: Libraries benefit most. For applications, the practical effects are the `--add-opens` flags and the `opens` needs of frameworks.
+IN: Automatic module vs unnamed module?
+
+AT: 3
+IQ: follow : M : java.io.File or java.nio.file.Path?
+IA: `Path` and `Files` for new code: clearer errors (exceptions instead of boolean results), symbolic links, file attributes, directory walking, and streams of lines.
+IE: `File.delete()` returns false without saying why; `Files.delete` throws an exception that names the reason.
+IE: Convert with `file.toPath()` and `path.toFile()` for old APIs.
+IE: Close the streams returned by `Files.lines`, `list` and `walk`.
+IN: How do you read a 10 GB file?
+
+AT: 7
+IQ: follow : M : When would you still write plain JDBC instead of JPA?
+IA: For bulk operations, reports, stored procedure calls and performance-critical queries where you want exact control of the SQL and no persistence context overhead.
+IE: `JdbcTemplate` or `JdbcClient` removes the boilerplate while keeping the SQL.
+IE: Batch with `addBatch` / `executeBatch`; stream large results with a fetch size.
+IE: Mixing is fine: JPA for the domain model, JDBC for the heavy paths; mind the persistence context when both touch the same rows.
+IN: What does a connection pool do for you?

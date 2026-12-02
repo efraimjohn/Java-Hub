@@ -1,0 +1,902 @@
+// SQL deck — Oracle first, with MySQL / SQL Server / Postgres notes.
+
+@ 0
+## Join types
+TAG: often
+L: M
+K: INNER keeps matches only; LEFT keeps every left row with NULLs where nothing matches; FULL keeps both sides; CROSS pairs every row with every row.
+T: Join | Keeps
+T: INNER | matching rows only
+T: LEFT | all left rows + matches
+T: FULL OUTER | all rows from both sides
+T: CROSS | every combination
+W: MySQL has no FULL OUTER JOIN — emulate with LEFT JOIN UNION RIGHT JOIN.
+CK: Which join lists every customer, including those without orders? || LEFT JOIN from customer to orders.
+X: INNER = matches · LEFT = all left · FULL = both · CROSS = all pairs.
+R: ora, pg
+
+## NULL and three-valued logic
+TAG: often
+L: S
+K: Any comparison with NULL is unknown, never true — and WHERE keeps only true rows. Use `IS NULL` / `IS NOT NULL` and `COALESCE`.
+PC:
+```
+SELECT * FROM users
+WHERE id NOT IN (SELECT user_id FROM blocked);
+-- blocked.user_id contains one NULL
+```
+PO: No rows || All unblocked users || All users || An error
+PF: `x NOT IN (…, NULL)` means `… AND x <> NULL`, which is unknown for every row.
+EX:
+```
+SELECT * FROM users u
+WHERE NOT EXISTS (SELECT 1 FROM blocked b WHERE b.user_id = u.id);
+```
+W: `COUNT(col)`, `SUM` and `AVG` skip NULLs; `AVG` divides by non-NULL rows only.
+S: I use NOT EXISTS instead of NOT IN, because one NULL in the subquery makes NOT IN return nothing.
+CK: Why does `WHERE col = NULL` return nothing? || Comparisons with NULL are unknown; use IS NULL.
+X: NULL compares as unknown · IS NULL · NOT EXISTS over NOT IN.
+R: ora, pg
+
+## Anti-joins and semi-joins
+TAG: often
+L: S
+K: An anti-join finds rows with no match (NOT EXISTS or LEFT JOIN … IS NULL). A semi-join finds rows with at least one match, without duplicating them (EXISTS).
+EX:
+```
+SELECT c.* FROM customer c
+LEFT JOIN orders o ON o.customer_id = c.id
+WHERE o.id IS NULL;
+```
+CK: Customers who placed at least one order, each listed once? || EXISTS (semi-join), not a plain JOIN.
+X: Anti = NOT EXISTS / LEFT … IS NULL · Semi = EXISTS.
+R: util
+
+## ON vs WHERE in outer joins
+TAG: often
+L: S
+K: A filter on the right table belongs in ON. In WHERE it throws away the NULL rows and turns the LEFT JOIN into an INNER JOIN.
+PC:
+```
+SELECT c.name, o.id FROM customer c
+LEFT JOIN orders o ON o.customer_id = c.id
+WHERE o.status = 'PAID';
+```
+PO: Customers without orders disappear || Every customer appears || It errors || Only unpaid orders appear
+PF: `o.status = 'PAID'` is unknown for the NULL rows. Move it into ON.
+CK: Where should `o.status = 'PAID'` go to keep customers with no paid orders? || In the ON clause.
+X: Right-table filters in ON, or the LEFT JOIN becomes INNER.
+R: util
+
+## Join row multiplication
+TAG: core
+L: S
+K: Joining two one-to-many children to the same parent produces children₁ × children₂ rows, so sums double.
+S: I aggregate each child in a subquery first, then join the results.
+CK: An order joined to its items and its payments gives inflated totals. Why? || Items × payments rows per order; aggregate each first.
+X: Two child joins multiply rows — pre-aggregate.
+R: util
+
+QZ: out : often : `blocked.user_id` contains a NULL. What does this return?
+QC:
+```
+SELECT COUNT(*) FROM users
+WHERE id NOT IN (SELECT user_id FROM blocked);
+```
+QO: 0 || The number of unblocked users || The number of all users || An error
+QF: NOT IN with a NULL is never true.
+QP: 2
+QZ: bug : code : Why are customers without paid orders missing?
+QC:
+```
+SELECT c.name, COUNT(o.id)
+FROM customer c LEFT JOIN orders o ON o.customer_id = c.id
+WHERE o.status = 'PAID'
+GROUP BY c.name;
+```
+QO: The WHERE on o turns it into an inner join || COUNT ignores LEFT JOIN || GROUP BY drops NULLs || Nothing
+QF: Move the filter to ON.
+QP: 4
+QZ: pick : code : Which finds customers with no orders?
+QO: WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id) || WHERE c.id NOT IN (SELECT customer_id FROM orders) when customer_id can be NULL || INNER JOIN orders || WHERE orders IS NULL
+QF: NOT EXISTS is NULL-safe.
+QP: 3
+QZ: pick : often : INNER vs LEFT JOIN?
+QO: LEFT also keeps left rows with no match || They're the same || INNER keeps all rows || LEFT keeps right rows only
+QF: Unmatched rows get NULLs on the right.
+QP: 1
+QZ: explain : follow : Why can joining orders to items and to payments double the totals?
+QK: Two one-to-many joins multiply rows || Each item row repeats per payment || Aggregate each child in a subquery, then join
+QP: 5
+
+@ 1
+## Logical query order
+TAG: often
+L: M
+K: FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → FETCH/LIMIT. That's why a SELECT alias can't be used in WHERE.
+H: FROM/JOIN: build rows.
+H: WHERE: filter rows.
+H: GROUP BY / HAVING: group, then filter groups.
+H: SELECT / ORDER BY / LIMIT: compute columns, sort, cut.
+CK: Why can't you write `WHERE total > 100` when total is a SELECT alias? || WHERE runs before SELECT, so the alias doesn't exist yet.
+X: FROM · WHERE · GROUP BY · HAVING · SELECT · ORDER BY · LIMIT.
+R: pg
+
+## WHERE vs HAVING, COUNT variants
+TAG: often
+L: M
+K: WHERE filters rows before grouping; HAVING filters groups after. `COUNT(*)` counts rows, `COUNT(col)` counts non-NULLs, `COUNT(DISTINCT col)` counts unique non-NULLs.
+EX:
+```
+SELECT dept, COUNT(*) staff
+FROM emp
+WHERE active = 1
+GROUP BY dept
+HAVING COUNT(*) > 10;
+```
+CK: Filter departments with more than 10 staff — WHERE or HAVING? || HAVING (it filters groups).
+X: WHERE rows · HAVING groups · COUNT(*) vs COUNT(col).
+R: ora
+
+## Non-grouped columns
+TAG: core
+L: M
+K: Every SELECT column must be grouped or aggregated. Oracle, SQL Server and Postgres reject the rest.
+W: MySQL with ONLY_FULL_GROUP_BY off returns an arbitrary value — a silent bug. To get "the top earner's name", use a window function.
+CK: Why is `SELECT dept, name, MAX(salary) … GROUP BY dept` wrong? || name isn't grouped or aggregated; MAX doesn't pick the matching name.
+X: Grouped or aggregated — nothing else.
+R: ora, my
+
+## Conditional aggregation and string aggregation
+TAG: core
+L: S
+K: `SUM(CASE WHEN … THEN 1 ELSE 0 END)` counts by condition in one pass. LISTAGG / STRING_AGG / GROUP_CONCAT join values per group.
+EX:
+```
+SELECT dept,
+       SUM(CASE WHEN status = 'ACTIVE' THEN 1 ELSE 0 END) active,
+       LISTAGG(name, ', ') WITHIN GROUP (ORDER BY name) names
+FROM emp GROUP BY dept;
+```
+T: DB | Join strings per group
+T: Oracle | `LISTAGG`
+T: SQL Server / Postgres | `STRING_AGG`
+T: MySQL | `GROUP_CONCAT`
+CK: Count active and inactive staff per department in one query. || SUM(CASE WHEN …) for each status, grouped by dept.
+X: SUM(CASE …) for counts by condition; LISTAGG/STRING_AGG/GROUP_CONCAT.
+R: ora, ms, my, pg
+
+QZ: pick : often : Which runs first?
+QO: WHERE || SELECT || HAVING || ORDER BY
+QF: FROM, then WHERE, then GROUP BY…
+QP: 1
+QZ: pick : code : Departments with average salary over 50k?
+QO: GROUP BY dept HAVING AVG(salary) > 50000 || WHERE AVG(salary) > 50000 || ORDER BY AVG(salary) > 50000 || GROUP BY dept WHERE AVG(salary) > 50000
+QF: Aggregates are filtered in HAVING.
+QP: 2
+QZ: out : code : A table has 5 rows; `email` is NULL in 2. What does this return?
+QC:
+```
+SELECT COUNT(*), COUNT(email) FROM users;
+```
+QO: 5, 3 || 5, 5 || 3, 3 || 3, 5
+QF: COUNT(col) skips NULLs.
+QP: 2
+QZ: bug : code : What's wrong?
+QC:
+```
+SELECT dept, name, MAX(salary)
+FROM emp GROUP BY dept;
+```
+QO: name isn't grouped or aggregated || MAX can't be used with GROUP BY || GROUP BY needs salary || Nothing
+QF: Use a window function to get the top earner per dept.
+QP: 3
+
+@ 2
+## Window functions
+TAG: often
+L: S
+K: A window function computes over related rows (`OVER (PARTITION BY … ORDER BY …)`) without collapsing them like GROUP BY.
+EX:
+```
+SELECT name, dept, salary,
+       AVG(salary) OVER (PARTITION BY dept) dept_avg
+FROM emp;
+```
+S: Window functions let me keep each row and still compare it with its group.
+CK: GROUP BY or a window function to show each employee next to their department average? || A window function.
+X: OVER(PARTITION BY … ORDER BY …) keeps rows.
+R: ora, pg
+
+## ROW_NUMBER, RANK, DENSE_RANK
+TAG: often
+L: S
+K: On ties ROW_NUMBER gives 1,2,3; RANK gives 1,1,3; DENSE_RANK gives 1,1,2.
+T: Salaries 900, 900, 800 | Result
+T: `ROW_NUMBER()` | 1, 2, 3
+T: `RANK()` | 1, 1, 3
+T: `DENSE_RANK()` | 1, 1, 2
+EX:
+```
+SELECT * FROM (
+  SELECT e.*, ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC) rn
+  FROM emp e
+) WHERE rn = 1;
+```
+CK: Which function finds the second-highest distinct salary? || DENSE_RANK = 2.
+X: ROW_NUMBER unique · RANK gaps · DENSE_RANK no gaps.
+R: ora
+
+## Running totals and moving averages
+TAG: core
+L: S
+K: An aggregate with ORDER BY in OVER gives a running total; a ROWS frame gives a moving window.
+EX:
+```
+SELECT day, amount,
+       SUM(amount) OVER (ORDER BY day ROWS UNBOUNDED PRECEDING) running,
+       AVG(amount) OVER (ORDER BY day ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) ma7
+FROM sales;
+```
+W: The default frame with ORDER BY is RANGE, so rows tied on the ORDER BY value share a running total. Use ROWS for row-by-row.
+CK: Write a 7-day moving average frame. || ROWS BETWEEN 6 PRECEDING AND CURRENT ROW.
+X: SUM OVER(ORDER BY) = running; ROWS frame for moving windows.
+R: ora, pg
+
+## LAG, LEAD and filtering windows
+TAG: core
+L: S
+K: LAG/LEAD read the previous or next row's value. You can't filter on a window function in WHERE — wrap the query.
+EX:
+```
+SELECT day, amount, amount - LAG(amount) OVER (ORDER BY day) diff
+FROM sales;
+```
+CK: Why can't you write `WHERE ROW_NUMBER() OVER (...) = 1`? || Window functions run after WHERE; filter in an outer query.
+X: LAG/LEAD for prev/next; filter windows in an outer query.
+R: ora
+
+QZ: pick : often : Salaries 900, 900, 800. What does RANK give?
+QO: 1, 1, 3 || 1, 2, 3 || 1, 1, 2 || 1, 2, 2
+QF: RANK leaves a gap after ties.
+QP: 2
+QZ: explain : often : How do you get the top earner in each department?
+QK: ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC) || In a subquery / CTE || Filter rn = 1 outside
+QP: 2
+QZ: pick : code : Compare each day's sales with the previous day.
+QO: LAG(amount) OVER (ORDER BY day) || LEAD(amount) OVER (ORDER BY day DESC) only || MAX(amount) GROUP BY day || ROW_NUMBER()
+QF: LAG reads the prior row.
+QP: 4
+QZ: bug : code : Why does this fail?
+QC:
+```
+SELECT name FROM emp
+WHERE RANK() OVER (ORDER BY salary DESC) <= 3;
+```
+QO: Window functions aren't allowed in WHERE || RANK needs PARTITION BY || <= isn't allowed || Nothing
+QF: Compute the rank in a subquery and filter outside.
+QP: 4
+
+@ 3
+## CTEs
+TAG: core
+L: M
+K: `WITH name AS (…)` names a subquery so the main query reads top-down.
+EX:
+```
+WITH paid AS (
+  SELECT customer_id, SUM(total) amt FROM orders WHERE status = 'PAID' GROUP BY customer_id
+)
+SELECT c.name, p.amt FROM customer c JOIN paid p ON p.customer_id = c.id;
+```
+CK: What does a CTE give you over a nested subquery? || Readability and reuse within the same query.
+X: WITH = named subquery.
+R: ora, pg
+
+## Recursive CTEs
+TAG: often
+L: S
+K: An anchor query plus a part that joins back to the CTE walks hierarchies like org charts or category trees.
+EX:
+```
+WITH tree (id, name, lvl) AS (
+  SELECT id, name, 1 FROM emp WHERE manager_id IS NULL
+  UNION ALL
+  SELECT e.id, e.name, t.lvl + 1
+  FROM emp e JOIN tree t ON e.manager_id = t.id
+)
+SELECT * FROM tree;
+```
+LG: Oracle before 11gR2: `START WITH manager_id IS NULL CONNECT BY PRIOR id = manager_id`.
+CK: What are the two parts of a recursive CTE? || An anchor member and a recursive member joined with UNION ALL.
+X: Anchor UNION ALL recursive join; Oracle legacy CONNECT BY.
+R: ora, pg
+
+## Subqueries: scalar, correlated, EXISTS vs IN
+TAG: core
+L: S
+K: A scalar subquery returns one value; a correlated one references the outer row. EXISTS stops at the first match and is NULL-safe.
+CK: Why prefer NOT EXISTS over NOT IN? || NOT IN returns nothing if the subquery has a NULL.
+X: Correlated = per outer row; prefer (NOT) EXISTS.
+R: ora, util
+
+## MERGE and upserts
+TAG: often
+L: S
+K: Insert-or-update in one statement: MERGE in Oracle and SQL Server, `ON DUPLICATE KEY UPDATE` in MySQL, `ON CONFLICT` in Postgres.
+EX:
+```
+MERGE INTO price p
+USING staging s ON (p.sku = s.sku)
+WHEN MATCHED THEN UPDATE SET p.amount = s.amount
+WHEN NOT MATCHED THEN INSERT (sku, amount) VALUES (s.sku, s.amount);
+```
+T: DB | Upsert
+T: Oracle / SQL Server | `MERGE`
+T: MySQL | `INSERT … ON DUPLICATE KEY UPDATE`
+T: Postgres | `INSERT … ON CONFLICT DO UPDATE`
+CK: Upsert in MySQL? || INSERT … ON DUPLICATE KEY UPDATE.
+X: MERGE / ON DUPLICATE KEY / ON CONFLICT.
+R: ora, ms, my, pg
+
+QZ: pick : code : Which walks an org chart of any depth?
+QO: A recursive CTE || A self-join once || GROUP BY manager_id || A window function
+QF: One self-join only goes one level.
+QP: 2
+QZ: pick : often : Upsert syntax in Postgres?
+QO: INSERT … ON CONFLICT DO UPDATE || MERGE only || REPLACE INTO || UPSERT TABLE
+QF: MySQL uses ON DUPLICATE KEY UPDATE.
+QP: 4
+QZ: explain : follow : EXISTS vs IN — when does it matter?
+QK: NOT IN breaks on NULLs; NOT EXISTS doesn't || EXISTS can stop at the first match || Modern optimizers often plan IN/EXISTS the same
+QP: 3
+
+@ 4
+## How B-tree indexes help
+TAG: often
+L: M
+K: A B-tree index speeds up equality and range lookups, sorting and joins on its columns — at the cost of slower writes and extra space.
+H: Seek: walk the tree to the first matching key.
+H: Scan: read the leaf entries in order for a range.
+H: Fetch: look up each table row (unless the index covers the query).
+S: Every index speeds some reads and slows every write, so I index for the real query patterns.
+CK: What's the cost of adding an index? || Slower INSERT/UPDATE/DELETE and extra storage.
+X: Seek → range scan → table fetch; writes pay.
+R: util
+
+## Composite index column order
+TAG: often
+L: S
+K: An index on (a, b) serves filters on a, or a + b — not b alone (leftmost prefix). Put equality columns first and the range column last.
+T: Index (last_name, first_name) | Uses it?
+T: `WHERE last_name = 'Cruz'` | yes
+T: `WHERE last_name = 'Cruz' AND first_name = 'Ana'` | yes
+T: `WHERE first_name = 'Ana'` | no
+T: `WHERE last_name LIKE 'Cr%'` | yes (prefix)
+CK: Index (status, created_at). Query filters `created_at > ?` only. Can it seek? || No — the leading column status isn't constrained.
+X: Leftmost prefix; equality first, range last.
+R: util
+
+## Why an index is skipped
+TAG: often
+L: S
+K: Functions on the column, leading wildcards, implicit type conversion, OR across columns, or low selectivity can make the optimizer skip an index.
+PC:
+```
+SELECT * FROM orders
+WHERE TRUNC(created_at) = DATE '2026-11-05';
+```
+PO: Full scan — TRUNC hides the column || Uses the created_at index || Error || Uses a bitmap index
+PF: Rewrite as a range, or create a function-based index.
+EX:
+```
+WHERE created_at >= DATE '2026-11-05' AND created_at < DATE '2026-11-06'
+```
+T: Pattern | Fix
+T: `UPPER(email) = ?` | function-based index or store normalized
+T: `LIKE '%cruz'` | full-text / reverse index
+T: `phone = 9171234567` (VARCHAR col) | compare as a string
+T: `a = 1 OR b = 2` | UNION ALL or index both
+CK: Why doesn't `LIKE '%cruz'` use the index? || There's no known prefix to seek on.
+X: No functions on columns · no leading % · matching types · watch OR.
+R: util, ora
+
+## Covering and special indexes
+TAG: core
+L: S
+K: A covering index holds every column the query needs, so the table is never read. Function-based (Oracle) and partial/filtered indexes (Postgres, SQL Server) target specific patterns.
+T: Kind | Use
+T: Covering | hot queries reading a few columns
+T: Function-based | `UPPER(email)`, `TRUNC(date)`
+T: Partial / filtered | only `status = 'OPEN'` rows
+T: Bitmap (Oracle) | low-cardinality data warehouse columns
+W: Bitmap indexes lock badly under concurrent OLTP writes.
+CK: What makes an index "covering"? || It contains every column the query selects and filters on.
+X: Covering avoids table reads; function/partial for patterns.
+R: util, ora, pg, ms
+
+## Reading an execution plan
+TAG: often
+L: S
+K: Look for full scans on big tables, nested loops over many rows, big sorts, and estimates far from actual rows.
+EX:
+```
+EXPLAIN PLAN FOR SELECT * FROM orders WHERE customer_id = :id;
+SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY);
+```
+T: DB | Plan command
+T: Oracle | `EXPLAIN PLAN FOR` + `DBMS_XPLAN.DISPLAY`
+T: MySQL / Postgres | `EXPLAIN ANALYZE`
+T: SQL Server | actual execution plan / `SET STATISTICS PROFILE ON`
+W: `EXPLAIN ANALYZE` actually runs the statement — wrap DML in a rolled-back transaction.
+S: A big gap between estimated and actual rows usually means stale statistics.
+CK: Estimated 10 rows, actual 2 million. Likely cause? || Stale or missing statistics.
+X: Full scans, bad estimates, big sorts; refresh stats.
+R: ora, util
+
+## Bind variables and stats
+TAG: core
+L: S
+K: Bind variables (`:id`, JDBC `?`) let Oracle reuse the parsed plan and block SQL injection. Fresh statistics keep plans good.
+LG: Gathering stats: Oracle `DBMS_STATS.GATHER_TABLE_STATS`; Postgres `ANALYZE`.
+CK: Why do literals in SQL hurt Oracle at scale? || Every distinct literal is a hard parse; binds reuse the plan (and prevent injection).
+X: Always bind; keep stats fresh.
+R: ora
+
+QZ: pick : often : Index on (last_name, first_name). Which WHERE can seek on it?
+QO: last_name = 'Cruz' || first_name = 'Ana' || UPPER(last_name) = 'CRUZ' || first_name LIKE 'A%'
+QF: Leftmost prefix rule.
+QP: 2
+QZ: bug : code : Why is this slow on a big table with an index on created_at?
+QC:
+```
+SELECT * FROM orders WHERE TRUNC(created_at) = TRUNC(SYSDATE);
+```
+QO: TRUNC on the column prevents index use || SYSDATE isn't indexable || TRUNC is slow on its own || Nothing
+QF: Use a range on the raw column.
+QP: 3
+QZ: explain : often : A query got slow in production. How do you investigate?
+QK: Get the actual execution plan || Compare estimated vs actual rows (stale stats?) || Check for full scans, missing or unusable indexes
+QP: 5
+QZ: pick : follow : What is a covering index?
+QO: An index with every column the query needs || An index on every column || A unique index || A clustered primary key only
+QF: The table rows never need to be read.
+QP: 4
+QZ: pick : code : Why might Oracle hard-parse thousands of statements per minute?
+QO: SQL built with literals instead of bind variables || Too many indexes || Stale stats || Too few CPUs
+QF: Each distinct literal looks like a new statement.
+QP: 6
+
+@ 5
+## ACID and isolation anomalies
+TAG: often
+L: S
+K: Isolation levels trade anomalies for concurrency.
+T: Level | Dirty read | Non-repeatable | Phantom
+T: READ UNCOMMITTED | possible | possible | possible
+T: READ COMMITTED | no | possible | possible
+T: REPEATABLE READ | no | no | possible*
+T: SERIALIZABLE | no | no | no
+W: *MySQL InnoDB's REPEATABLE READ also prevents most phantoms with gap locks.
+S: Most systems run READ COMMITTED and handle the rest with explicit locks or version columns.
+CK: Which anomaly does READ COMMITTED still allow? || Non-repeatable reads and phantoms.
+X: RU · RC · RR · SERIALIZABLE — fewer anomalies, more blocking.
+R: pg
+
+## Defaults per database
+TAG: often
+L: S
+K: Oracle, SQL Server and Postgres default to READ COMMITTED; MySQL InnoDB defaults to REPEATABLE READ.
+T: DB | Default | Notes
+T: Oracle | READ COMMITTED | only RC and SERIALIZABLE offered
+T: SQL Server | READ COMMITTED | locking unless READ_COMMITTED_SNAPSHOT
+T: MySQL InnoDB | REPEATABLE READ | gap locks
+T: Postgres | READ COMMITTED | MVCC snapshots
+CK: Default isolation in MySQL InnoDB? || REPEATABLE READ.
+X: RC everywhere except MySQL (RR).
+R: ora, ms, my, pg
+
+## Lost updates and write skew
+TAG: often
+L: S
+K: A lost update is two read-modify-writes where the second overwrites the first. Write skew is two transactions each writing different rows that together break a rule.
+H: Atomic: `UPDATE stock SET qty = qty - 1 WHERE id = ? AND qty > 0`.
+H: Lock: `SELECT … FOR UPDATE` before changing.
+H: Version: optimistic `WHERE version = ?`.
+EX:
+```
+SELECT balance FROM account WHERE id = :id FOR UPDATE;
+```
+S: I prefer atomic UPDATEs; otherwise lock the row or use a version column.
+CK: Two cashiers decrement the same stock count read earlier. How do you prevent the lost update? || Atomic UPDATE qty = qty - 1, or SELECT FOR UPDATE, or a version check.
+X: Atomic update · FOR UPDATE · version column.
+R: pg, ora
+
+## MVCC, locks and deadlocks
+TAG: core
+L: S
+K: MVCC gives readers a snapshot, so reads don't block writes. Writers still lock rows; when two wait on each other the DB kills one (deadlock).
+H: Short: keep transactions short so locks are held briefly.
+H: Order: touch rows in a consistent order.
+H: Retry: catch the deadlock error and retry the transaction.
+W: SQL Server without READ_COMMITTED_SNAPSHOT lets readers block writers.
+CK: What do you do when the DB reports a deadlock? || Retry the victim transaction and make lock order consistent.
+X: MVCC readers don't block; deadlock → retry + consistent order.
+R: ora, pg, ms
+
+## Job queues in a table
+TAG: core
+L: X
+K: `SELECT … FOR UPDATE SKIP LOCKED` lets several workers pull different rows from a jobs table without blocking each other.
+EX:
+```
+SELECT id FROM jobs WHERE status = 'NEW'
+ORDER BY id FETCH FIRST 10 ROWS ONLY
+FOR UPDATE SKIP LOCKED;
+```
+CK: What does SKIP LOCKED change? || Rows locked by other workers are skipped instead of waited on.
+X: FOR UPDATE SKIP LOCKED = simple work queue.
+R: ora, pg
+
+QZ: pick : often : Default isolation level in Oracle?
+QO: READ COMMITTED || REPEATABLE READ || SERIALIZABLE || READ UNCOMMITTED
+QF: MySQL InnoDB is the odd one out (REPEATABLE READ).
+QP: 2
+QZ: explain : often : How do you prevent a lost update on an account balance?
+QK: Atomic UPDATE (balance = balance - :amt) with a condition || Or SELECT … FOR UPDATE || Or an optimistic version column
+QP: 3
+QZ: pick : code : Which anomaly is a row changing between two reads in one transaction?
+QO: Non-repeatable read || Dirty read || Phantom read || Write skew
+QF: Phantoms are new rows appearing.
+QP: 1
+QZ: pick : follow : The DB throws a deadlock error. Best response?
+QO: Retry the transaction and fix lock ordering || Raise the isolation level || Add more indexes || Ignore it
+QF: The DB already rolled back one participant.
+QP: 4
+
+@ 6
+## Procedures, functions, packages
+TAG: core
+L: M
+K: A function returns a value and can be used in SQL; a procedure doesn't (it uses OUT parameters). Packages group them with a spec and a body.
+H: Spec: the public API callers compile against.
+H: Body: the implementation; changing it doesn't invalidate callers.
+H: State: package variables live for the session.
+CK: Can you call a PL/SQL procedure inside a SELECT? || No — only functions can be used in SQL.
+X: Function returns + usable in SQL; procedure OUT params; package = spec + body.
+R: plsql
+
+## Calling PL/SQL from Java
+TAG: often
+L: M
+K: JDBC `CallableStatement` with `{call …}` and registered OUT parameters. A `SYS_REFCURSOR` OUT parameter comes back as a ResultSet.
+EX:
+```
+try (CallableStatement cs = con.prepareCall("{call pay(?, ?)}")) {
+  cs.setLong(1, orderId);
+  cs.registerOutParameter(2, Types.VARCHAR);
+  cs.execute();
+  String status = cs.getString(2);
+}
+```
+CK: How do you read an OUT parameter in JDBC? || registerOutParameter before execute, then getXxx after.
+X: CallableStatement {call …} + registerOutParameter.
+R: plsql
+
+## BULK COLLECT and FORALL
+TAG: often
+L: X
+K: Row-by-row loops switch between PL/SQL and SQL engines for every row. BULK COLLECT and FORALL move whole collections in one switch.
+EX:
+```
+SELECT id BULK COLLECT INTO ids FROM orders WHERE status = 'NEW';
+FORALL i IN 1 .. ids.COUNT
+  UPDATE orders SET status = 'SENT' WHERE id = ids(i);
+```
+S: Even better is one set-based UPDATE when the logic allows it.
+CK: What problem do BULK COLLECT and FORALL solve? || Per-row context switches between the PL/SQL and SQL engines.
+X: Bulk = fewer context switches; set-based SQL best.
+R: plsql
+
+## Errors, triggers and autonomous transactions
+TAG: core
+L: S
+K: Handle errors in an EXCEPTION block and re-raise; triggers run hidden logic on DML; `PRAGMA AUTONOMOUS_TRANSACTION` commits independently (typical for error logs).
+W: `WHEN OTHERS THEN NULL;` hides every error. ORA-04091 (mutating table) means a row trigger touched its own table.
+EX:
+```
+EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+    RAISE_APPLICATION_ERROR(-20001, 'Order not found');
+```
+CK: What's wrong with `WHEN OTHERS THEN NULL`? || It silently swallows every error.
+X: Log and re-raise · triggers sparingly · autonomous tx for logs.
+R: plsql
+
+## Logic in the DB or in Java?
+TAG: often
+L: S
+K: Stored procedures are fast near the data and shared by every client, but they're harder to test, version and scale, and lock you to one vendor.
+S: I keep set-based data work in SQL and PL/SQL, and business rules in the Java service where they're tested and deployed with the code.
+CK: Give two downsides of business logic in stored procedures. || Harder to test/version, vendor lock-in, scaling only the DB.
+X: Data-heavy set work → DB; business rules → Java.
+R: plsql
+
+QZ: pick : code : Which can be used inside a SELECT?
+QO: A PL/SQL function || A PL/SQL procedure || A package body || A trigger
+QF: Procedures can't return a value into SQL.
+QP: 1
+QZ: bug : code : What's wrong?
+QC:
+```
+BEGIN
+  pay_order(:id);
+EXCEPTION
+  WHEN OTHERS THEN NULL;
+END;
+```
+QO: Every error is silently swallowed || WHEN OTHERS isn't valid || :id can't be bound || Nothing
+QF: Log the error and re-raise.
+QP: 4
+QZ: explain : often : Why is a row-by-row PL/SQL loop slow and how do you fix it?
+QK: Context switch between PL/SQL and SQL per row || Use BULK COLLECT + FORALL || Or a single set-based SQL statement
+QP: 3
+QZ: explain : follow : Should business logic live in stored procedures?
+QK: Pro: fast, close to data, shared || Con: hard to test/version, vendor lock-in || Keep business rules in the service; set-based data work in SQL
+QP: 5
+
+@ 7
+## Normal forms
+TAG: often
+L: M
+K: 1NF: atomic values, no repeating groups. 2NF: no column depends on part of a composite key. 3NF: non-key columns depend only on the key.
+S: Every non-key column depends on the key, the whole key, and nothing but the key.
+CK: `phone1, phone2, phone3` columns break which normal form? || 1NF (repeating group).
+X: 1NF atomic · 2NF whole key · 3NF only the key.
+R: pg
+
+## Keys and constraints
+TAG: often
+L: M
+K: Use a surrogate primary key plus unique constraints on natural keys; add NOT NULL, CHECK and foreign keys so every write path is protected.
+T: Constraint | Protects
+T: PRIMARY KEY | identity
+T: UNIQUE | natural keys (TIN, email)
+T: FOREIGN KEY | references (index it!)
+T: CHECK | rules like `amount >= 0`
+W: Unindexed foreign keys make joins and parent deletes slow and can lock more rows.
+CK: Why add constraints if the app already validates? || Scripts, other apps and bugs also write data; the DB is the last line.
+X: Surrogate PK + UNIQUE natural key; index FKs; CHECKs.
+R: pg, ora
+
+## Data types for money, text, time
+TAG: core
+L: M
+K: Money in DECIMAL/NUMBER, text in VARCHAR (VARCHAR2 in Oracle), timestamps in UTC.
+W: FLOAT for money gives rounding errors; CHAR pads with spaces.
+CK: Which type for an amount in pesos? || DECIMAL / NUMBER with a fixed scale (e.g. NUMBER(15,2)).
+X: DECIMAL money · VARCHAR text · UTC timestamps.
+R: ora, pg
+
+## Denormalization and soft deletes
+TAG: core
+L: S
+K: Denormalize read-heavy paths when joins are the bottleneck, accepting duplicated data to keep in sync. Soft deletes (`deleted_at`) keep history but every query must filter them.
+CK: What's the cost of soft deletes? || Every query must filter them, and unique constraints get tricky.
+X: Denormalize deliberately; soft delete = filter everywhere.
+R: pg
+
+QZ: pick : often : Columns phone1, phone2, phone3 violate which normal form?
+QO: 1NF || 2NF || 3NF || BCNF
+QF: A repeating group belongs in a child table.
+QP: 1
+QZ: pick : code : Best column type for money?
+QO: DECIMAL / NUMBER with fixed scale || FLOAT || VARCHAR || DOUBLE
+QF: Exact decimal storage.
+QP: 3
+QZ: explain : follow : Surrogate or natural primary key?
+QK: Surrogate: stable, meaningless id || Natural keys (TIN, email) can change || Use a surrogate PK plus a UNIQUE constraint on the natural key
+QP: 2
+
+@ 8
+## Pagination and top-N
+TAG: often
+L: M
+K: Standard `OFFSET … FETCH` works in Oracle 12c+, SQL Server 2012+ and Postgres; MySQL uses LIMIT.
+T: DB | Top 10 | Page 3 of 20
+T: Oracle 12c+ | `FETCH FIRST 10 ROWS ONLY` | `OFFSET 40 ROWS FETCH NEXT 20 ROWS ONLY`
+T: SQL Server | `TOP 10` | `OFFSET 40 ROWS FETCH NEXT 20 ROWS ONLY`
+T: MySQL | `LIMIT 10` | `LIMIT 20 OFFSET 40`
+T: Postgres | `LIMIT 10` / FETCH | `LIMIT 20 OFFSET 40`
+LG: Oracle 11g: nested query with `ROWNUM` — and ROWNUM is assigned before ORDER BY.
+CK: Why is `WHERE ROWNUM <= 5 ORDER BY salary DESC` not the top 5? || ROWNUM is applied before the sort.
+X: OFFSET/FETCH standard; MySQL LIMIT; ROWNUM before ORDER BY.
+R: ora, ms, my, pg
+
+## NULL helpers and Oracle's empty string
+TAG: core
+L: S
+K: `COALESCE` works everywhere; vendors add NVL (Oracle), ISNULL (SQL Server), IFNULL (MySQL). Oracle treats `''` as NULL.
+W: In Oracle, `WHERE name = ''` never matches anything.
+CK: What does Oracle store when you insert an empty string? || NULL.
+X: COALESCE everywhere; Oracle '' = NULL.
+R: ora, ms, my
+
+## Ids, strings and dates by vendor
+TAG: core
+L: M
+K: Identity and sequences, string concatenation and current time differ by vendor.
+T: | Oracle | SQL Server | MySQL | Postgres
+T: Ids | SEQUENCE / IDENTITY (12c) | IDENTITY / SEQUENCE | AUTO_INCREMENT | IDENTITY / SEQUENCE
+T: Concat | double pipe | `+` / CONCAT | CONCAT | double pipe
+T: Now | SYSDATE / SYSTIMESTAMP | GETDATE() | NOW() | now()
+T: Dummy table | DUAL | none | optional DUAL | none
+W: In MySQL the double pipe means OR by default.
+CK: How do you concatenate strings in SQL Server? || + or CONCAT().
+X: Know ids, concat, now() and DUAL per vendor.
+R: ora, ms, my, pg
+
+## Case sensitivity and date literals
+TAG: core
+L: S
+K: Oracle upper-cases unquoted names, Postgres lower-cases them, MySQL table names follow the OS. Use ISO date literals and explicit format masks.
+W: `TO_DATE('05/11/26')` without a mask depends on session settings.
+CK: Safe Oracle date literal for 5 Nov 2026? || DATE '2026-11-05'.
+X: Don't quote identifiers; ISO dates with masks.
+R: ora, pg, my
+
+QZ: pick : often : Top 5 rows in SQL Server?
+QO: SELECT TOP 5 … || LIMIT 5 || FETCH 5 || ROWNUM <= 5
+QF: SQL Server 2012+ also supports OFFSET/FETCH.
+QP: 1
+QZ: bug : code : Why aren't these the five top earners (Oracle)?
+QC:
+```
+SELECT * FROM emp WHERE ROWNUM <= 5 ORDER BY salary DESC;
+```
+QO: ROWNUM is assigned before ORDER BY || ROWNUM can't be used with ORDER BY || DESC is ignored || Nothing
+QF: Sort in a subquery first, or use FETCH FIRST.
+QP: 1
+QZ: out : code : In Oracle, how many rows match?
+QC:
+```
+INSERT INTO t(name) VALUES ('');
+SELECT COUNT(*) FROM t WHERE name = '';
+```
+QO: 0 || 1 || Error || NULL
+QF: Oracle stores '' as NULL, and = NULL is never true.
+QP: 2
+QZ: pick : code : Concatenate in MySQL?
+QO: CONCAT(a, b) || The double-pipe operator || a + b || a & b
+QF: The double pipe means OR in MySQL unless PIPES_AS_CONCAT is set.
+QP: 3
+
+@ 9
+## Nth highest salary
+TAG: often
+L: M
+K: DENSE_RANK handles ties: rank salaries and keep rank N.
+EX:
+```
+SELECT DISTINCT salary FROM (
+  SELECT salary, DENSE_RANK() OVER (ORDER BY salary DESC) r FROM emp
+) WHERE r = :n;
+```
+CK: Why DENSE_RANK and not ROW_NUMBER? || Ties share a rank, so the Nth distinct salary is found.
+X: DENSE_RANK() = N.
+R: ora
+
+## Duplicates: find and delete
+TAG: often
+L: M
+K: GROUP BY … HAVING COUNT(*) > 1 finds duplicates; ROW_NUMBER per key deletes all but one.
+EX:
+```
+DELETE FROM users WHERE id IN (
+  SELECT id FROM (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY email ORDER BY id) rn FROM users
+  ) WHERE rn > 1
+);
+```
+CK: Find duplicate emails. || SELECT email, COUNT(*) FROM users GROUP BY email HAVING COUNT(*) > 1.
+X: HAVING COUNT(*)>1 to find; ROW_NUMBER>1 to delete.
+R: ora
+
+## Self-join classics
+TAG: often
+L: M
+K: Join a table to itself with two aliases: employees earning more than their manager, pairs in the same city.
+EX:
+```
+SELECT e.name FROM emp e
+JOIN emp m ON e.manager_id = m.id
+WHERE e.salary > m.salary;
+```
+CK: How do you compare a row with its manager row? || Self-join on manager_id with two aliases.
+X: Two aliases, one table.
+R: ora
+
+## Keyset pagination
+TAG: often
+L: S
+K: OFFSET still reads every skipped row; keyset seeks to the last seen key with an index, so deep pages stay fast and stable.
+EX:
+```
+SELECT * FROM orders WHERE id > :last_id ORDER BY id FETCH FIRST 20 ROWS ONLY;
+```
+CK: Why does OFFSET 100000 get slow? || The DB still reads and throws away 100,000 rows.
+X: WHERE key > :last ORDER BY key — fast deep pages.
+R: util
+
+## Gaps and islands, relational division
+TAG: core
+L: X
+K:
+- Gaps and islands: subtract ROW_NUMBER from the value to group consecutive runs.
+- Relational division: count distinct matches per group and compare with the total.
+EX:
+```
+SELECT user_id, MIN(d) start_d, MAX(d) end_d FROM (
+  SELECT user_id, d, d - ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY d) grp
+  FROM logins
+) GROUP BY user_id, grp;
+```
+CK: How do you find customers who bought every product? || GROUP BY customer HAVING COUNT(DISTINCT product) = (SELECT COUNT(*) FROM product).
+X: value − ROW_NUMBER groups runs; division = count compare.
+R: ora
+
+QZ: explain : often : Find the second highest salary.
+QK: Rank salaries with DENSE_RANK descending || Keep rank 2 || Handles ties (unlike MAX < MAX tricks with duplicates)
+QP: 1
+QZ: explain : often : Delete duplicate rows, keeping one per email.
+QK: ROW_NUMBER() OVER (PARTITION BY email ORDER BY id) || Delete rows with rn > 1 || Keep the lowest id
+QP: 2
+QZ: pick : code : Employees who earn more than their manager?
+QO: Self-join emp e to emp m on e.manager_id = m.id, filter e.salary > m.salary || GROUP BY manager_id || A window MAX || UNION of two queries
+QF: Two aliases of the same table.
+QP: 3
+QZ: pick : follow : Why is keyset pagination faster than OFFSET on deep pages?
+QO: It seeks to the last key instead of reading skipped rows || It caches pages || It uses fewer columns || It disables sorting
+QF: OFFSET reads and discards every earlier row.
+QP: 4
+
+// ── look-alikes ──
+LA: WHERE || HAVING
+LD: Filters rows before grouping. || Filters groups after aggregation.
+LH: HAVING is WHERE for groups.
+LQ: Keep departments with more than 10 staff || HAVING || WHERE
+
+LA: UNION || UNION ALL
+LD: Removes duplicates (extra sort/hash). || Keeps every row; faster.
+LH: ALL = keep all.
+LQ: Combine two disjoint sets fast || UNION ALL || UNION
+
+LA: RANK || DENSE_RANK
+LD: Ties share a rank and leave a gap (1,1,3). || Ties share a rank, no gap (1,1,2).
+LH: Dense = no holes.
+LQ: The second-highest distinct salary || DENSE_RANK || RANK
+
+LA: NOT IN || NOT EXISTS
+LD: Returns nothing if the subquery has a NULL. || NULL-safe; stops at the first match.
+LH: NOT IN trips on NULLs.
+LQ: Users not in the blocked list (nullable column) || NOT EXISTS || NOT IN
+
+LA: COUNT(*) || COUNT(col)
+LD: Counts rows. || Counts non-NULL values in col.
+LH: The star counts everything.
+LQ: How many users have an email? || COUNT(email) || COUNT(*)
+
+LA: DELETE || TRUNCATE
+LD: Removes chosen rows; logged, fires triggers, can roll back. || Removes all rows fast; DDL in Oracle (implicit commit), resets storage.
+LH: TRUNCATE = wipe the table.
+LQ: Remove last month's rows only || DELETE || TRUNCATE
+
+LA: Clustered || non-clustered index
+LD: The table is stored in index order (SQL Server PK, InnoDB PK). || A separate structure pointing to rows.
+LH: Clustered = the table is the index.
+LQ: Only one per table || Clustered || non-clustered
+
+LA: OFFSET pagination || keyset pagination
+LD: Simple; reads and skips earlier rows; shifts when data changes. || Seeks after the last key; fast and stable.
+LH: Keyset remembers where you stopped.
+LQ: Infinite scroll over millions of rows || keyset pagination || OFFSET pagination

@@ -1,0 +1,956 @@
+// Spring deck — Boot 2.x (javax) and 3.x/4 (jakarta).
+
+@ 0
+## IoC and dependency injection
+TAG: often
+L: M
+K: The container creates objects (beans) and wires their dependencies, instead of your code calling `new`. Constructor injection is the default choice.
+EX:
+```
+@Service
+class PaymentService {
+  private final PaymentGateway gateway;
+  PaymentService(PaymentGateway gateway) {
+    this.gateway = gateway;
+  }
+}
+```
+H: Constructor: dependencies are final and required; tests pass mocks with `new`.
+H: Field `@Autowired`: hidden dependencies, needs reflection in tests.
+H: Setter: only for optional dependencies.
+S: I use constructor injection everywhere: immutable, explicit and easy to test without Spring.
+F: How does Spring resolve two beans of the same type?
+CK: Why prefer constructor injection? || Final fields, no half-built objects, explicit dependencies, easy unit tests.
+X: Constructor injection by default.
+R: sf
+
+## Bean scopes and lifecycle
+TAG: often
+L: M
+K:
+- Singleton is the default: one instance per container, shared by all threads.
+- Lifecycle: create → inject → `@PostConstruct` → use → `@PreDestroy`.
+T: Scope | Instances
+T: singleton (default) | one per container
+T: prototype | new on every injection/lookup
+T: request / session | per HTTP request / session
+W: Injecting a prototype into a singleton gives one instance forever — inject `ObjectProvider<T>` and call `getObject()`.
+CK: Why must singleton beans be stateless? || One instance is shared by every request thread.
+X: Singleton default, stateless; ObjectProvider for prototypes.
+R: sf
+
+## Choosing between beans
+TAG: core
+L: M
+K: Two beans of one type cause `NoUniqueBeanDefinitionException`. Fix with `@Primary`, `@Qualifier`, or inject a `List` / `Map` of all of them.
+EX:
+```
+PaymentService(Map<String, PaymentGateway> gateways) {
+    this.gateways = gateways;
+}
+// keys are bean names: "gcash", "card", "bank"
+```
+CK: How do you get every PaymentGateway bean keyed by name? || Inject Map<String, PaymentGateway>.
+X: @Primary · @Qualifier · List/Map injection.
+R: sf
+
+## Configuration, profiles, conditions
+TAG: core
+L: S
+K: `@Bean` methods build third-party objects; `@Profile` and `@Conditional` decide whether a bean exists. In a `@Configuration` class, calling one `@Bean` method from another returns the same singleton (proxied); in a plain `@Component` it doesn't.
+CK: What's different about @Bean methods in @Configuration vs @Component? || In @Configuration they're proxied, so inter-bean calls return the singleton.
+X: @Bean for third-party · @Profile/@Conditional · full vs lite config.
+R: sf
+
+## Circular dependencies and post-processors
+TAG: core
+L: S
+V: Boot 2.6
+K: Boot forbids circular references by default since 2.6 — two beans needing each other is a design smell. BeanPostProcessors wrap beans after creation; that's how proxies for `@Transactional` and `@Async` appear.
+S: I break cycles by extracting the shared logic into a third bean or publishing an event.
+CK: How do @Transactional proxies get created? || A BeanPostProcessor wraps the bean after it's created.
+X: No cycles (Boot 2.6+); BeanPostProcessor makes proxies.
+R: sb, sf
+
+## Application events
+TAG: core
+L: S
+K: Publish with `ApplicationEventPublisher`; handle with `@EventListener`. Listeners run synchronously in the same thread unless made async. `@TransactionalEventListener` runs after commit.
+EX:
+```
+@TransactionalEventListener
+void onPlaced(OrderPlaced e) {
+    mailer.sendReceipt(e.orderId());
+}
+```
+CK: Send the receipt email only if the order commits. Which listener? || @TransactionalEventListener (AFTER_COMMIT by default).
+X: @EventListener sync · @TransactionalEventListener after commit.
+R: sf
+
+QZ: pick : often : Default bean scope?
+QO: singleton || prototype || request || session
+QF: One instance per container, shared across threads.
+QP: 2
+QZ: pick : code : Two beans implement PaymentGateway. Injection fails. Which fixes it?
+QO: @Primary or @Qualifier || @Lazy || @DependsOn || Making one bean static
+QF: Spring needs to know which one to inject.
+QP: 3
+QZ: explain : often : Why prefer constructor injection?
+QK: Dependencies can be final and are required || Object is never half-built || Easy to unit test without Spring
+QP: 1
+QZ: bug : code : Why does every call get the same "prototype" Cart?
+QC:
+```
+@Service class CheckoutService {
+  @Autowired Cart cart;   // Cart is @Scope("prototype")
+}
+```
+QO: A singleton gets its prototype injected once || Prototype isn't supported || @Autowired ignores scopes || Nothing
+QF: Use ObjectProvider<Cart>.getObject() per use.
+QP: 2
+QZ: pick : follow : Send an email only after the order transaction commits.
+QO: @TransactionalEventListener || @EventListener || @Async alone || @PostConstruct
+QF: It defaults to AFTER_COMMIT.
+QP: 6
+
+@ 1
+## XML configuration
+TAG: core
+L: M
+K: Legacy apps declare beans in XML with `<bean>`, constructor args and properties, plus `<context:component-scan>` for annotated classes.
+EX:
+```
+<context:component-scan base-package="com.bank.app"/>
+<bean id="mailer" class="com.bank.app.SmtpMailer">
+  <constructor-arg ref="smtpConfig"/>
+</bean>
+```
+H: Mix: `@ImportResource("classpath:legacy-context.xml")` loads XML from Java config.
+H: Properties: `${...}` placeholders via `PropertySourcesPlaceholderConfigurer`.
+CK: How do you reuse an old XML context in a Java-config app? || @ImportResource on a @Configuration class.
+X: <bean>, component-scan, @ImportResource to mix.
+R: sf
+
+## Classic Spring MVC WAR
+TAG: core
+L: M
+K: `web.xml` registers `ContextLoaderListener` (root context: services, repositories) and `DispatcherServlet` (web context: controllers). The app server deploys the WAR.
+W: Controllers can see root beans, not the reverse — a service can't inject a controller-context bean.
+LG: Boot replaces this with an embedded server and `main()`.
+CK: Which context holds controllers in classic Spring MVC? || The DispatcherServlet (web) context.
+X: Root context = services; servlet context = controllers.
+R: sf
+
+## Moving a legacy app to Boot
+TAG: often
+L: X
+K: Go step by step: add Boot with `SpringBootServletInitializer` and keep the WAR, import the old XML, move config to Java piece by piece, then switch to an executable JAR.
+H: Wrap: Boot app class + `SpringBootServletInitializer`, still deployed as WAR.
+H: Import: `@ImportResource` the old XML so nothing breaks.
+H: Replace: move beans to Java config and starters one area at a time.
+H: Switch: JAR with embedded Tomcat when the platform allows.
+S: I migrate in releasable steps instead of a big-bang rewrite.
+CK: What lets a Boot app still deploy as a WAR on an external server? || Extending SpringBootServletInitializer (with provided-scope Tomcat).
+X: WAR first · import XML · move config · then JAR.
+R: sb
+
+QZ: pick : code : Load legacy beans.xml in a Boot app?
+QO: @ImportResource("classpath:beans.xml") || @Import(beans.xml) || spring.xml.enabled=true || It can't be done
+QF: Java and XML config can be mixed.
+QP: 1
+QZ: explain : often : How would you migrate a Spring MVC WAR to Spring Boot?
+QK: Add Boot with SpringBootServletInitializer, keep the WAR || Import the old XML, move config to Java gradually || Switch to an executable JAR at the end
+QP: 3
+QZ: pick : follow : A service can't inject a bean defined in the DispatcherServlet context. Why?
+QO: The root context can't see the child web context || Services can't inject anything || It needs @Lazy || XML beans can't be injected
+QF: Child contexts see parents, not the reverse.
+QP: 2
+
+@ 2
+## Self-invocation skips the proxy
+TAG: often
+L: S
+K: Spring's annotations work through a proxy around the bean. Calling an annotated method on `this` never reaches the proxy, so nothing happens.
+PC:
+```
+@Service class OrderService {
+  public void placeAll(List<Order> os) {
+    os.forEach(this::place);
+  }
+  @Transactional public void place(Order o) { ... }
+}
+```
+PO: No transaction starts for place() || Each place() gets a transaction || One transaction for all || It fails to compile
+PF: `this::place` calls the raw object, not the proxy.
+H: Move: put `place` in another bean and call that bean.
+H: Self-inject: inject the bean's own proxy lazily (last resort).
+H: Programmatic: use `TransactionTemplate`.
+W: Same trap for `@Async`, `@Cacheable`, `@Retryable` and `@PreAuthorize`.
+S: Proxy-based annotations only apply to calls coming from outside the bean.
+F: JDK proxy vs CGLIB?
+F: Does @Transactional work on private methods?
+CK: Why does @Transactional do nothing when called from the same class? || The call doesn't go through the proxy.
+X: Annotations work through proxies — external calls only.
+R: sf
+
+## JDK proxies vs CGLIB
+TAG: core
+L: S
+K: JDK dynamic proxies implement interfaces only; CGLIB subclasses the class. Spring Boot uses CGLIB by default.
+W: CGLIB can't proxy `final` classes or `final` / `private` methods — annotations there are ignored.
+CK: Why is @Transactional ignored on a final method? || CGLIB can't override it, so the proxy can't intercept it.
+X: JDK = interfaces; CGLIB = subclass (no final/private).
+R: sf
+
+## Writing an aspect
+TAG: core
+L: S
+K: An aspect bundles advice (what runs) with a pointcut (where). `@Around` wraps the call and decides whether to `proceed()`.
+EX:
+```
+@Aspect @Component
+class Timing {
+  @Around("@annotation(com.app.Timed)")
+  Object time(ProceedingJoinPoint pjp) throws Throwable {
+    long t = System.nanoTime();
+    try {
+      return pjp.proceed();
+    }
+    finally {
+      log.info("{} {} ns", pjp.getSignature(), System.nanoTime() - t);
+    }
+  }
+}
+```
+T: Advice | Runs
+T: `@Before` | before the method
+T: `@AfterReturning` / `@AfterThrowing` | on success / on exception
+T: `@After` | always (like finally)
+T: `@Around` | wraps everything
+CK: Which advice can skip calling the method? || @Around (by not calling proceed()).
+X: Aspect = advice + pointcut; @Around wraps.
+R: sf
+
+QZ: bug : often : Why is there no transaction?
+QC:
+```
+@Service class ReportService {
+  public void runAll() {
+    reports.forEach(r -> this.run(r));
+  }
+  @Transactional public void run(Report r) { ... }
+}
+```
+QO: Self-invocation bypasses the proxy || @Transactional must be on the class || forEach can't call methods || Nothing is wrong
+QF: Move run() to another bean or use TransactionTemplate.
+QP: 1
+QZ: pick : follow : Which Spring features share the self-invocation trap?
+QO: @Async, @Cacheable, @PreAuthorize || @Value, @Bean || @Autowired || @Component
+QF: All proxy-based.
+QP: 1
+QZ: pick : code : An @Transactional method is `final`. What happens?
+QO: The annotation is ignored || It works normally || It fails at startup always || The class can't be a bean
+QF: CGLIB can't override final methods.
+QP: 2
+QZ: explain : follow : How do you fix self-invocation?
+QK: Move the method to a separate bean || Or inject the bean's own proxy (@Lazy self-injection) || Or use TransactionTemplate programmatically
+QP: 1
+
+@ 3
+## Auto-configuration
+TAG: often
+L: S
+K: `@SpringBootApplication` = `@SpringBootConfiguration` + `@EnableAutoConfiguration` + `@ComponentScan`. Auto-config classes are listed in `AutoConfiguration.imports` and guarded by conditions.
+H: List: `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`.
+H: Guard: `@ConditionalOnClass`, `@ConditionalOnMissingBean`, `@ConditionalOnProperty`.
+H: Back off: define your own bean and Boot's default steps aside.
+H: Debug: run with `--debug` or check the Actuator `conditions` endpoint.
+LG: Boot 2.6 and older: auto-configs were listed in `META-INF/spring.factories`.
+S: Boot creates sensible beans when a library is on the classpath and backs off as soon as I define my own.
+F: How do you exclude an auto-configuration?
+F: How do you write your own starter?
+CK: How do you see why an auto-config didn't apply? || Run with --debug (conditions report) or the Actuator conditions endpoint.
+X: Conditional beans from AutoConfiguration.imports; your bean wins.
+R: sb
+
+## Externalized configuration
+TAG: often
+L: S
+K: Command-line args beat environment variables, which beat profile files, which beat `application.yml`. Bind groups of settings with `@ConfigurationProperties`.
+EX:
+```
+@ConfigurationProperties("partner")
+@Validated
+record PartnerProps(@NotBlank String url, Duration timeout) {}
+```
+T: Source | Priority
+T: Command line `--x=1` | highest
+T: Env vars `PARTNER_URL` | high
+T: `application-{profile}.yml` | medium
+T: `application.yml` | low
+W: Keep secrets out of YAML — read them from env vars or a secret store.
+CK: Why @ConfigurationProperties over @Value? || Type-safe binding of a whole prefix, validation, relaxed names.
+X: CLI > env > profile file > application.yml; @ConfigurationProperties.
+R: sb
+
+## Actuator, health and metrics
+TAG: often
+L: S
+K: Actuator exposes health, metrics, info, loggers and more. Liveness and readiness groups feed Kubernetes probes; Micrometer metrics go to Prometheus or similar.
+W: Exposing `env` or `heapdump` publicly leaks secrets — expose only health and info, protect the rest.
+EX:
+```
+management.endpoints.web.exposure.include=health,info,prometheus
+management.endpoint.health.probes.enabled=true
+```
+CK: Which Actuator endpoints are safe to expose publicly? || health and info (keep the rest behind auth or a separate port).
+X: health/info public; liveness/readiness; Micrometer metrics.
+R: sb
+
+## Starters, dependency management, packaging
+TAG: core
+L: M
+K: Starters pull a feature with compatible versions; the Boot BOM pins tested versions so you omit them. Layered JARs split dependencies from code for faster Docker builds.
+CK: Why don't you write versions for most dependencies in a Boot app? || The Boot parent/BOM manages tested versions.
+X: Starters + BOM; layered JARs for Docker.
+R: sb
+
+## Startup and shutdown hooks
+TAG: core
+L: M
+K: `CommandLineRunner` / `ApplicationRunner` run after startup. Graceful shutdown lets in-flight requests finish: on by default since Boot 3.4, `server.shutdown=graceful` before that.
+CK: How do you let in-flight requests finish on shutdown? || Graceful shutdown (default since Boot 3.4; `server.shutdown=graceful` before), with `spring.lifecycle.timeout-per-shutdown-phase` as the limit.
+X: Runners at startup; graceful shutdown.
+R: sb
+
+QZ: pick : often : What does @SpringBootApplication combine?
+QO: @SpringBootConfiguration, @EnableAutoConfiguration, @ComponentScan || @Configuration, @Bean, @Value || @Component, @Service, @Repository || @EnableWebMvc only
+QF: Configuration + auto-config + scanning.
+QP: 1
+QZ: pick : code : The same property is in application.yml and an env var. Which wins?
+QO: The environment variable || application.yml || Whichever loads last alphabetically || Startup fails
+QF: Env vars outrank config files.
+QP: 2
+QZ: explain : often : How does Spring Boot auto-configuration work?
+QK: Auto-config classes listed in AutoConfiguration.imports || Guarded by @Conditional annotations (class present, bean missing, property) || Your own bean makes Boot's default back off
+QP: 1
+QZ: pick : follow : Which Actuator endpoint should never be public?
+QO: env or heapdump || health || info || prometheus behind auth
+QF: They can leak secrets and memory contents.
+QP: 3
+
+@ 4
+## What changes in Boot 3
+TAG: often
+L: S
+V: Boot 3
+K: Java 17 minimum, `javax.*` → `jakarta.*`, Spring Framework 6, Hibernate 6, Micrometer Tracing instead of Sleuth, and native-image support.
+T: Area | Boot 2.x | Boot 3.x
+T: Java | 8+ | 17+
+T: Namespace | javax | jakarta
+T: Hibernate | 5 | 6
+T: Security config | WebSecurityConfigurerAdapter | SecurityFilterChain bean
+T: Tracing | Sleuth | Micrometer Tracing
+S: The upgrade is mostly mechanical — namespace, security config and property renames — but every library must have a jakarta version.
+CK: What's the minimum Java for Boot 3? || Java 17.
+X: Java 17 · jakarta · Spring 6 · Hibernate 6 · SecurityFilterChain.
+R: sb3m
+
+## Upgrade path to Boot 3
+TAG: often
+L: S
+V: Boot 3
+K: Go to the latest 2.7 first and clear deprecations, then upgrade with the properties migrator on the classpath.
+H: Step 1: Boot 2.7.x, Java 17, fix deprecation warnings.
+H: Step 2: switch to Boot 3; rename `javax` → `jakarta` (OpenRewrite helps).
+H: Step 3: run with `spring-boot-properties-migrator` to log renamed properties, then remove it.
+H: Step 4: replace Security adapters, check Hibernate 6 queries and ids.
+EX:
+```
+<dependency>
+  <groupId>org.springframework.boot</groupId>
+  <artifactId>spring-boot-properties-migrator</artifactId>
+  <scope>runtime</scope>
+</dependency>
+```
+CK: Which dependency reports renamed properties during the upgrade? || spring-boot-properties-migrator.
+X: 2.7 first · jakarta · properties migrator · security + Hibernate 6.
+R: sb3m
+
+## Surprises after upgrading
+TAG: core
+L: S
+V: Boot 3
+K: Trailing slashes no longer match (`/users/` ≠ `/users`), Hibernate 6 uses one sequence per entity with increment 50, some properties moved (`spring.redis.*` → `spring.data.redis.*`), and WARs need Tomcat 10+.
+W: A Boot 3 WAR can't run on javax servers like Tomcat 9 or WebLogic 14.
+CK: Can a Boot 3 WAR deploy to WebLogic 14? || No — WebLogic 14 is javax; Boot 3 needs a Jakarta EE 9+ container.
+X: No trailing-slash match · per-entity sequences · property renames · Tomcat 10+.
+R: sb3m
+
+## Boot 4
+TAG: core
+L: X
+V: Boot 4
+K: Built on Spring Framework 7 and Jakarta EE 11, with Jackson 3, JSpecify null-safety annotations, first-class API versioning and modular auto-configuration. Java 17 is still the minimum.
+CK: Which Jackson major version does Boot 4 use? || Jackson 3.
+X: Spring 7 · EE 11 · Jackson 3 · JSpecify · API versioning.
+R: sb
+
+QZ: pick : often : Minimum Java version for Spring Boot 3?
+QO: 17 || 8 || 11 || 21
+QF: Boot 4 keeps 17 as the baseline.
+QP: 1
+QZ: pick : code : After upgrading, `GET /users/` returns 404 but `/users` works. Why?
+QO: Spring 6 no longer matches trailing slashes by default || A security rule || Tomcat 10 bug || The controller is missing
+QF: Trailing-slash matching was turned off.
+QP: 3
+QZ: explain : often : How would you upgrade a Boot 2 app to Boot 3?
+QK: Move to Boot 2.7 and Java 17, fix deprecations || Switch javax → jakarta and upgrade libraries || Use the properties migrator; replace WebSecurityConfigurerAdapter
+QP: 2
+QZ: pick : follow : A Boot 3 WAR must run on the company's app server. What's required?
+QO: A Jakarta EE 9+ server such as Tomcat 10+ || Any servlet container || WebLogic 12 || Java 8
+QF: javax servers can't load jakarta classes.
+QP: 3
+
+@ 5
+## Request flow in Spring MVC
+TAG: often
+L: S
+K: DispatcherServlet receives the request, a HandlerMapping finds the controller method, a HandlerAdapter calls it with bound arguments, and message converters write the response (JSON via Jackson).
+H: Filter chain: servlet filters (incl. Spring Security) run first.
+H: Dispatch: DispatcherServlet → HandlerMapping → HandlerAdapter.
+H: Bind: path variables, params, `@RequestBody`, validation.
+H: Write: `HttpMessageConverter` serializes the return value.
+CK: Who turns the returned object into JSON? || An HttpMessageConverter (Jackson).
+X: Filters → DispatcherServlet → mapping → adapter → converters.
+R: sf
+
+## Controllers, binding, validation
+TAG: often
+L: M
+K: `@RestController` returns bodies; `@PathVariable`, `@RequestParam` and `@RequestBody` bind input; `@Valid` validates it and fails with 400.
+EX:
+```
+@PostMapping("/orders")
+ResponseEntity<OrderDto> create(@Valid @RequestBody NewOrder body) {
+  OrderDto dto = service.create(body);
+  return ResponseEntity.created(URI.create("/orders/" + dto.id())).body(dto);
+}
+```
+W: Returning JPA entities leaks fields and triggers lazy loading while JSON is written — return DTOs.
+CK: What status does a failed @Valid @RequestBody return? || 400 Bad Request (MethodArgumentNotValidException).
+X: @RestController + DTOs + @Valid; ResponseEntity for status.
+R: sf
+
+## Global error handling
+TAG: often
+L: S
+K: A `@RestControllerAdvice` with `@ExceptionHandler` methods turns exceptions into consistent responses; Spring 6 adds `ProblemDetail` (RFC 7807/9457).
+EX:
+```
+@RestControllerAdvice
+class ApiErrors {
+  @ExceptionHandler(NotFoundException.class)
+  ProblemDetail notFound(NotFoundException e) {
+    return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+  }
+}
+```
+CK: Where do you map exceptions to HTTP responses for all controllers? || A @RestControllerAdvice class.
+X: @RestControllerAdvice + ProblemDetail.
+R: sf
+
+## HTTP clients
+TAG: often
+L: S
+V: Boot 3.2
+K: RestTemplate is the old blocking client (maintenance only, and deprecated since Spring Framework 7); WebClient is reactive; RestClient (Spring 6.1) is the modern blocking client. HTTP interface clients generate a client from an annotated interface.
+T: Client | Style | Use
+T: RestTemplate | blocking, old | Boot 2 code
+T: WebClient | reactive | WebFlux / streaming
+T: RestClient | blocking, fluent | Boot 3.2+
+T: `@HttpExchange` interface | declarative | typed APIs
+W: Default clients may have no timeouts — set connect and read timeouts on every outbound call.
+S: On Boot 3.2+ I use RestClient or an HTTP interface; on Boot 2 RestTemplate with timeouts.
+CK: Why set timeouts on outbound HTTP calls? || A slow partner otherwise ties up threads until the pool is exhausted.
+X: RestClient (3.2+) · WebClient reactive · always set timeouts.
+R: sf
+
+## Filters, interceptors, CORS
+TAG: core
+L: S
+K: A servlet Filter runs for every request before Spring MVC; a HandlerInterceptor runs inside MVC and knows the handler. CORS is configured per controller or globally — and enabled in Security too.
+CK: Filter or interceptor to log which controller method handled a request? || HandlerInterceptor (it knows the handler).
+X: Filter = before MVC · Interceptor = inside MVC · CORS in MVC + Security.
+R: sf
+
+QZ: pick : often : What does @RestController add over @Controller?
+QO: @ResponseBody on every method || Security || Transactions || A base URL
+QF: Return values are written to the response body.
+QP: 2
+QZ: pick : code : Which client for new blocking code on Boot 3.2+?
+QO: RestClient || RestTemplate || HttpURLConnection || WebClient with block() everywhere
+QF: RestClient is the modern fluent blocking client.
+QP: 4
+QZ: explain : often : Walk through how Spring MVC handles a request.
+QK: Filters, then DispatcherServlet || HandlerMapping finds the method; HandlerAdapter binds args and calls it || Message converters write JSON
+QP: 1
+QZ: pick : follow : Why return DTOs instead of entities?
+QO: Entities leak fields and trigger lazy loading during serialization || DTOs are faster to compile || Entities can't be serialized || Spring forbids entities
+QF: DTOs decouple the API from the schema.
+QP: 2
+QZ: explain : follow : What can go wrong with a default HTTP client call to a slow partner?
+QK: No timeouts, so threads wait indefinitely || The thread pool fills and the whole app stalls || Set connect/read timeouts, consider circuit breakers
+QP: 4
+
+@ 6
+## @Transactional essentials
+TAG: often
+L: S
+K: Default propagation is REQUIRED; only RuntimeException and Error roll back; it only works through the proxy on public (or, in Spring 6 with CGLIB, non-private) methods.
+T: Setting | Default | Change with
+T: Propagation | REQUIRED | `propagation = REQUIRES_NEW`
+T: Rollback | unchecked only | `rollbackFor = Exception.class`
+T: Read-only | false | `readOnly = true`
+T: Isolation | DB default | `isolation = …`
+W: A checked exception commits the transaction.
+S: I put @Transactional on service methods, mark reads readOnly, and add rollbackFor when checked exceptions mean failure.
+F: REQUIRED vs REQUIRES_NEW?
+F: What does readOnly actually do?
+CK: Does a checked exception roll back by default? || No — it commits unless rollbackFor is set.
+X: REQUIRED · unchecked rollback · public via proxy · readOnly for reads.
+R: sf
+
+## Propagation in practice
+TAG: often
+L: X
+K: REQUIRES_NEW suspends the caller's transaction and uses a second connection; NESTED uses a savepoint. An inner REQUIRED method that throws marks the shared transaction rollback-only.
+W: "Transaction silently rolled back because it has been marked as rollback-only": an inner method threw and the outer caught it and tried to commit.
+W: REQUIRES_NEW needs a second DB connection — with a small pool under load it can deadlock waiting for connections.
+CK: Why does catching an inner exception still roll everything back? || The shared transaction was already marked rollback-only.
+X: REQUIRES_NEW = 2nd connection · NESTED = savepoint · rollback-only trap.
+R: sf
+
+## Spring Data repositories
+TAG: often
+L: M
+K: Interfaces get implementations generated: derived queries from method names, `@Query` for JPQL, projections for partial reads, `Pageable` for paging.
+EX:
+```
+interface OrderRepo extends JpaRepository<Order, Long> {
+  List<Order> findByStatusAndCustomerId(Status s, long customerId);
+  @Query("select o from Order o join fetch o.items where o.id = :id")
+  Optional<Order> findWithItems(@Param("id") long id);
+  Page<OrderRow> findByStatus(Status s, Pageable p);
+}
+```
+W: `findAll()` loads the whole table; `deleteBy…` loads and deletes rows one by one — use a `@Modifying @Query` for bulk.
+CK: Page<T> vs Slice<T>? || Page runs a count query for total pages; Slice only knows if there's a next page.
+X: Derived queries · @Query · projections · Pageable · watch findAll/deleteBy.
+R: sdj
+
+## Open-session-in-view
+TAG: often
+L: S
+K: `spring.jpa.open-in-view` is on by default: the persistence context stays open for the whole web request, so lazy loading works in controllers — hiding N+1 and holding connections longer.
+S: I turn it off and fetch what each endpoint needs inside the service.
+CK: Why disable open-in-view? || It hides N+1 queries and holds DB connections during view rendering.
+X: open-in-view=false; fetch in the service.
+R: sb, sdj
+
+## JdbcTemplate, pools, migrations
+TAG: core
+L: S
+K: JdbcTemplate runs plain SQL with no entity tracking — good for reports and batch. HikariCP is the default pool; Flyway or Liquibase manage schema changes.
+W: Bigger pools often make the database slower; size for the DB, shared across all instances.
+CK: Which tool for complex reporting SQL in a Spring app? || JdbcTemplate (or jOOQ) rather than JPA.
+X: JdbcTemplate for SQL-heavy work · Hikari · Flyway/Liquibase.
+R: sf, sb
+
+QZ: pick : often : A @Transactional method throws IOException. What happens?
+QO: The transaction commits || It rolls back || It retries || It's suspended
+QF: Checked exceptions commit unless rollbackFor is set.
+QP: 1
+QZ: explain : often : REQUIRED vs REQUIRES_NEW?
+QK: REQUIRED joins the existing transaction or starts one || REQUIRES_NEW suspends it and starts an independent one || REQUIRES_NEW uses a second connection
+QP: 2
+QZ: pick : follow : "Marked as rollback-only" appears at commit. Likely cause?
+QO: An inner @Transactional method threw and the outer caught it || The DB is read-only || readOnly = true || A missing index
+QF: The shared transaction was already doomed.
+QP: 2
+QZ: bug : code : Why are there 101 queries?
+QC:
+```
+// spring.jpa.open-in-view=true (default)
+@GetMapping("/orders")
+List<OrderDto> all() {
+  return repo.findAll().stream().map(o -> new OrderDto(o.getId(), o.getItems().size())).toList();
+}
+```
+QO: Lazy items load per order (N+1), allowed by open-in-view || findAll runs 101 times || DTOs trigger queries || Nothing
+QF: Fetch items with a join or a projection.
+QP: 4
+QZ: pick : code : Which return type avoids the count query when paging?
+QO: Slice<T> || Page<T> || List<T> with Pageable is impossible || Stream<T>
+QF: Slice only checks for a next page.
+QP: 3
+
+@ 7
+## The security filter chain
+TAG: often
+L: S
+K: Spring Security is a chain of servlet filters (`DelegatingFilterProxy` → `FilterChainProxy`) that authenticates the request and then authorizes it. Configure it with a `SecurityFilterChain` bean.
+EX:
+```
+@Bean SecurityFilterChain api(HttpSecurity http) throws Exception {
+  return http
+    .authorizeHttpRequests(a -> a
+        .requestMatchers("/actuator/health", "/public/**").permitAll()
+        .requestMatchers("/admin/**").hasRole("ADMIN")
+        .anyRequest().authenticated())
+    .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))
+    .build();
+}
+```
+LG: Boot 2 / Security 5: `extends WebSecurityConfigurerAdapter` with `configure(HttpSecurity)` — removed in Security 6.
+W: Order matters: specific matchers first, `anyRequest()` last.
+CK: What replaced WebSecurityConfigurerAdapter? || A SecurityFilterChain @Bean.
+X: Filters authenticate then authorize; SecurityFilterChain bean.
+R: ss
+
+## Authentication: sessions vs JWT
+TAG: often
+L: S
+K: Session login stores state on the server and sends a cookie; JWT bearer tokens are stateless and validated by signature on every call.
+T: | Session cookie | JWT bearer
+T: State | server-side | in the token
+T: Revocation | easy (invalidate) | hard (short expiry, deny list)
+T: CSRF protection | needed | not needed (no cookies)
+T: Scaling | sticky or shared sessions | any instance
+W: A JWT is only signed, not encrypted — never put secrets in it.
+CK: How does a resource server validate a JWT without a DB call? || Verify the signature with the issuer's public keys (JWKS) and check exp, iss, aud.
+X: Session = stateful cookie + CSRF; JWT = stateless, signed, short-lived.
+R: ss
+
+## Authorization and method security
+TAG: core
+L: S
+K: URL rules in the filter chain, and method rules with `@PreAuthorize` once `@EnableMethodSecurity` is on. `hasRole("ADMIN")` checks the authority `ROLE_ADMIN`.
+EX:
+```
+@PreAuthorize("hasRole('ADMIN') or #id == principal.id")
+public Account get(long id) { ... }
+```
+LG: Boot 2: `@EnableGlobalMethodSecurity(prePostEnabled = true)`.
+CK: hasRole("ADMIN") checks which authority string? || ROLE_ADMIN.
+X: URL rules + @PreAuthorize; hasRole adds ROLE_.
+R: ss
+
+## Passwords, CSRF, headers
+TAG: core
+L: M
+K: Store passwords with a slow adaptive hash (`BCryptPasswordEncoder`, Argon2). Keep CSRF on for cookie-based apps; it's safe to disable for stateless token APIs. Spring adds security headers by default.
+CK: When is it safe to disable CSRF? || For stateless APIs that authenticate with bearer tokens, not cookies.
+X: BCrypt/Argon2 · CSRF on for cookies · default headers.
+R: ss
+
+## Testing secured endpoints
+TAG: core
+L: S
+K: `@WithMockUser(roles = "ADMIN")` fakes a logged-in user; MockMvc's `.with(jwt())` fakes a token.
+CK: How do you test an endpoint that needs ROLE_ADMIN? || @WithMockUser(roles = "ADMIN") or .with(jwt().authorities(...)).
+X: @WithMockUser · jwt() post-processor.
+R: ss
+
+QZ: pick : often : What replaced WebSecurityConfigurerAdapter in Spring Security 6?
+QO: A SecurityFilterChain bean || @EnableWebSecurity alone || SecurityConfigurer interface || web.xml security-constraint
+QF: Config is now component-based.
+QP: 1
+QZ: explain : often : Session-based vs JWT authentication?
+QK: Session: server state + cookie; needs CSRF protection || JWT: stateless, signed, validated per request || JWT revocation is harder — keep tokens short-lived
+QP: 2
+QZ: pick : code : `hasRole("ADMIN")` fails though the user has authority "ADMIN". Why?
+QO: hasRole checks "ROLE_ADMIN" || hasRole is case-insensitive || Method security is off || JWT can't carry roles
+QF: Use hasAuthority("ADMIN") or prefix the role.
+QP: 3
+QZ: pick : follow : How should passwords be stored?
+QO: Hashed with BCrypt or Argon2 via PasswordEncoder || Encrypted with AES || As SHA-256 || Plain text in a protected table
+QF: Slow, salted, adaptive hashes.
+QP: 4
+
+@ 8
+## JUnit 5 essentials
+TAG: often
+L: M
+K: `@Test`, lifecycle hooks, parameterized tests and `assertThrows` cover most unit tests.
+T: JUnit 4 | JUnit 5
+T: `@Before` / `@After` | `@BeforeEach` / `@AfterEach`
+T: `@BeforeClass` | `@BeforeAll`
+T: `@Ignore` | `@Disabled`
+T: `@RunWith` | `@ExtendWith`
+EX:
+```
+@ParameterizedTest
+@CsvSource({"100,12", "250,30"})
+void vat(int price, int expected) {
+    assertEquals(expected, Vat.of(price));
+}
+
+var e = assertThrows(IllegalArgumentException.class, () -> svc.pay(-1));
+```
+CK: How do you assert an exception and inspect it? || var e = assertThrows(Type.class, () -> ...); then assert on e.
+X: @BeforeEach · @ParameterizedTest · assertThrows.
+R: junit
+
+## Mockito essentials
+TAG: often
+L: M
+K: Mocks fake dependencies; you stub with `when`, check calls with `verify`, and capture arguments with `ArgumentCaptor`.
+EX:
+```
+@ExtendWith(MockitoExtension.class)
+class DeactivateTest {
+  @Mock UserRepo repo;
+  @InjectMocks UserService service;
+
+  @Test void deactivates() {
+    when(repo.findById(1L)).thenReturn(Optional.of(user));
+    service.deactivate(1L);
+    verify(repo).save(argThat(u -> !u.active()));
+  }
+}
+```
+H: Spy: wraps a real object; stub spies with `doReturn(x).when(spy).m()`.
+H: Void: `doThrow(new X()).when(mock).m()`.
+H: Matchers: if one arg uses a matcher, all must (`eq`, `any`).
+W: Strict stubs: an unused stub fails the test with UnnecessaryStubbingException.
+CK: Mock vs spy? || A mock fakes every method; a spy calls real methods unless stubbed.
+X: when/verify · ArgumentCaptor · doReturn for spies · all-or-no matchers.
+R: mock
+
+## Good unit tests
+TAG: core
+L: M
+K: Arrange–Act–Assert, one behaviour per test, a name that states the expectation, and assertions on outcomes rather than internal calls.
+W: Tests that verify every internal call break on every refactor.
+CK: What makes a test brittle? || Asserting implementation details (internal calls) instead of behaviour.
+X: AAA · one behaviour · test outcomes · inject Clock for time.
+R: junit
+
+QZ: pick : often : JUnit 5 replacement for @Before?
+QO: @BeforeEach || @BeforeAll || @Setup || @Init
+QF: @BeforeAll replaces @BeforeClass.
+QP: 1
+QZ: pick : code : How do you check the email passed to a mocked mailer?
+QO: ArgumentCaptor with verify(mailer).send(captor.capture()) || when(mailer.send()) || assertEquals(mailer, email) || A spy on Email
+QF: Captors grab the actual argument.
+QP: 2
+QZ: bug : code : Why does this fail?
+QC:
+```
+when(repo.find(eq(1L), "active")).thenReturn(user);
+```
+QO: Mixing a matcher with a raw value || eq can't take longs || thenReturn needs a list || Nothing
+QF: Use eq("active") too.
+QP: 2
+QZ: explain : follow : What makes a unit test good?
+QK: Arrange–Act–Assert, one behaviour || Clear name stating the expectation || Asserts outcomes, not internal calls
+QP: 3
+
+@ 9
+## Test slices
+TAG: often
+L: S
+K: `@SpringBootTest` loads the whole app; slices load one layer: `@WebMvcTest` (controllers), `@DataJpaTest` (repositories, rolled back), `@JsonTest`, `@RestClientTest`.
+T: Annotation | Loads
+T: `@SpringBootTest` | everything
+T: `@WebMvcTest` | MVC layer + MockMvc
+T: `@DataJpaTest` | JPA + repositories, tx rollback
+T: `@RestClientTest` | REST clients + mock server
+EX:
+```
+@WebMvcTest(OrderController.class)
+class OrderControllerTest {
+  @Autowired MockMvc mvc;
+  @MockitoBean OrderService service;
+  @Test void get() throws Exception {
+    when(service.find(1)).thenReturn(new OrderDto(1));
+    mvc.perform(get("/orders/1")).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(1));
+  }
+}
+```
+LG: Before Boot 3.4: `@MockBean` (now deprecated) instead of `@MockitoBean`.
+CK: Which slice tests only controllers? || @WebMvcTest.
+X: SpringBootTest = all · WebMvcTest · DataJpaTest · @MockitoBean.
+R: sb
+
+## Testcontainers
+TAG: often
+L: S
+V: Boot 3.1
+K: Run the real database (Oracle, MySQL, Postgres) in Docker for tests, so SQL and dialect behave like production. `@ServiceConnection` wires the URL into Boot.
+EX:
+```
+@Testcontainers @DataJpaTest
+@AutoConfigureTestDatabase(replace = NONE)
+class OrderRepoTest {
+  @Container @ServiceConnection
+  static PostgreSQLContainer<?> db = new PostgreSQLContainer<>("postgres:16");
+}
+```
+LG: Boot < 3.1: `@DynamicPropertySource` to register the JDBC URL.
+CK: Why Testcontainers instead of H2? || You test the real DB dialect, SQL and constraints.
+X: Real DB in Docker; @ServiceConnection.
+R: tc, sb
+
+## Fast, reliable integration tests
+TAG: core
+L: X
+K: Each different test configuration builds a new Spring context. Keep configs consistent so the context cache is reused, and share containers across classes.
+W: Sprinkling different `@MockitoBean`s across many classes creates many contexts and slow builds.
+CK: Why do many @SpringBootTest classes slow the build? || Different configurations each start a new context.
+X: Reuse contexts; share containers; few full tests.
+R: sb, tc
+
+QZ: pick : often : What replaced @MockBean?
+QO: @MockitoBean || @Mock || @SpyBean only || @TestBean
+QF: @MockBean is deprecated since Boot 3.4.
+QP: 1
+QZ: pick : code : Test a repository against real MySQL in CI.
+QO: @DataJpaTest with Testcontainers and @ServiceConnection || @WebMvcTest || H2 in MySQL mode || Mockito
+QF: Real DB, real SQL.
+QP: 2
+QZ: explain : follow : How do you keep a Spring test suite fast?
+QK: Prefer slices and plain unit tests || Keep test configs consistent so contexts are cached || Share Testcontainers across classes
+QP: 3
+
+@ 10
+## Async, scheduling, caching
+TAG: often
+L: S
+K: `@Async`, `@Scheduled` and `@Cacheable` need `@EnableAsync`, `@EnableScheduling` and `@EnableCaching` — and all are proxy-based.
+T: Feature | Watch out
+T: `@Async` | self-invocation; set your own executor
+T: `@Scheduled` | runs on every instance — use ShedLock
+T: `@Cacheable` | self-invocation; evict on update
+EX:
+```
+@Cacheable(cacheNames = "rates", key = "#ccy")
+public Rate rate(String ccy) { ... }
+@CacheEvict(cacheNames = "rates", key = "#ccy")
+public void refresh(String ccy) { ... }
+```
+CK: A @Scheduled job runs 3 times with 3 pods. Fix? || A distributed lock such as ShedLock (or one scheduler instance).
+X: Enable* annotations · proxies · ShedLock for clusters · evict caches.
+R: sf
+
+## Resilience4j
+TAG: often
+L: S
+K: Circuit breaker, retry, rate limiter, bulkhead and time limiter for outbound calls, with Boot annotations and metrics.
+EX:
+```
+@CircuitBreaker(name = "partner", fallbackMethod = "cachedRate")
+@Retry(name = "partner")
+public Rate fetchRate(String ccy) { ... }
+```
+CK: Which Resilience4j module stops calling a failing partner for a while? || CircuitBreaker.
+X: CircuitBreaker · Retry · RateLimiter · Bulkhead · TimeLimiter.
+R: sb
+
+## WebFlux vs virtual threads
+TAG: often
+L: S
+K: WebFlux is non-blocking end to end (Mono = 0..1, Flux = 0..N). With Java 21, virtual threads give most of the scalability while keeping plain blocking code.
+W: Never block (JDBC, `.block()`) on WebFlux event-loop threads.
+EX:
+```
+spring.threads.virtual.enabled=true
+```
+S: For typical CRUD on Java 21 I keep Spring MVC and turn on virtual threads; WebFlux for streaming or an all-reactive stack.
+CK: Mono vs Flux? || Mono emits 0 or 1 value; Flux emits 0 to N.
+X: WebFlux = non-blocking; Java 21 + MVC + virtual threads for most apps.
+R: sf, sb
+
+## Kafka with Spring
+TAG: core
+L: S
+K: `KafkaTemplate.send(topic, key, value)` produces; `@KafkaListener` consumes in a group; `DefaultErrorHandler` retries with backoff and publishes failures to a dead-letter topic.
+CK: What decides the Kafka partition when sending? || The record key.
+X: KafkaTemplate(key) · @KafkaListener · DefaultErrorHandler + DLT.
+R: sf
+
+## Observability
+TAG: core
+L: S
+K: Micrometer metrics and Micrometer Tracing propagate trace ids across services and put them in the MDC for every log line.
+CK: How do you follow one request across five services? || Distributed tracing (Micrometer Tracing) with trace ids in headers and logs.
+X: Micrometer metrics + tracing; trace id in logs.
+R: sb
+
+QZ: pick : often : A @Scheduled nightly job runs once per pod. How do you run it once?
+QO: A distributed lock like ShedLock || @Async || fixedDelay instead of cron || @Transactional
+QF: Each instance has its own scheduler.
+QP: 1
+QZ: pick : code : Stop calling a failing partner API for 30 seconds.
+QO: A circuit breaker || A retry with no limit || A bigger thread pool || A longer timeout
+QF: Open state fails fast, then half-open tests recovery.
+QP: 2
+QZ: explain : follow : WebFlux or Spring MVC with virtual threads?
+QK: WebFlux: non-blocking end to end, good for streaming || Virtual threads: keep blocking code, scale I/O-heavy CRUD || Mixing blocking calls into WebFlux is a trap
+QP: 3
+QZ: pick : follow : What decides which partition a Kafka record goes to?
+QO: Its key || The topic name || The consumer group || The send order
+QF: Same key → same partition → order kept.
+QP: 4
+
+// ── look-alikes ──
+LA: @Component || @Bean
+LD: On your own class; found by component scanning. || On a method that builds an object — typically third-party.
+LH: Component = class you wrote; Bean = factory method.
+LQ: Register an ObjectMapper with custom settings || @Bean || @Component
+
+LA: @Controller || @RestController
+LD: Returns view names (unless @ResponseBody). || Writes return values to the response body (JSON).
+LH: Rest = @ResponseBody built in.
+LQ: A JSON API endpoint || @RestController || @Controller
+
+LA: REQUIRED || REQUIRES_NEW
+LD: Join the current transaction or start one. || Suspend it and start an independent one (second connection).
+LH: NEW = its own commit.
+LQ: Audit log that must survive a rollback || REQUIRES_NEW || REQUIRED
+
+LA: @MockBean || @MockitoBean
+LD: Old Spring Boot test annotation (deprecated since 3.4). || Spring Framework 6.2 replacement.
+LH: New name says Mockito.
+LQ: New tests on Boot 3.4+ || @MockitoBean || @MockBean
+
+LA: Filter || HandlerInterceptor
+LD: Servlet level, before Spring MVC, every request. || Inside MVC; knows the handler method.
+LH: Filters guard the door; interceptors stand at the desk.
+LQ: Log which controller method ran || HandlerInterceptor || Filter
+
+LA: RestTemplate || RestClient
+LD: Old blocking client, maintenance mode. || Modern fluent blocking client (Spring 6.1 / Boot 3.2).
+LH: Client is the new Template.
+LQ: New code on Boot 3.3 || RestClient || RestTemplate
+
+LA: Page || Slice
+LD: Content + total count (extra count query). || Content + "has next" only.
+LH: Page knows the total; Slice only peeks ahead.
+LQ: Infinite scroll on a huge table || Slice || Page
+
+LA: hasRole || hasAuthority
+LD: Adds the `ROLE_` prefix before checking. || Checks the exact authority string.
+LH: Role = ROLE_ + name.
+LQ: The token's authority is exactly "SCOPE_read" || hasAuthority || hasRole
+
+LA: Mono || Flux
+LD: 0 or 1 async value. || 0 to N async values.
+LH: Mono = one; Flux = flow.
+LQ: Streaming price updates || Flux || Mono
+
+LA: @SpringBootTest || @WebMvcTest
+LD: Starts the whole application context. || Starts only the web layer with MockMvc.
+LH: Full app vs one slice.
+LQ: Fast controller test with mocked services || @WebMvcTest || @SpringBootTest

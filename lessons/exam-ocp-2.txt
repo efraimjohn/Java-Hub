@@ -1,0 +1,923 @@
+// OCP practice bank, part 2 (2026-11-12). Same rules as exam-ocp.txt; outputs were run on JDK 21.
+
+@ 0
+MQ: What does this code print?
+MC:
+```
+char c = 'a';
+c++;
+int i = c + 1;
+System.out.println(c + " " + i);
+```
+MO: *b 99 || b c || 98 99 || The code does not compile
+MF: `c++` keeps the type char ('b'). `c + 1` promotes to int: 98 + 1. In the concatenation `c` is still a char.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println("b".compareTo("a") + " " + "A".compareTo("a") + " " + "ab".compareTo("abc"));
+```
+MO: *1 -32 -1 || 1 0 -1 || true false false || -1 32 1
+MF: `compareTo` returns the difference of the first differing characters ('A' is 65, 'a' is 97), or the difference in length when one string is a prefix of the other.
+
+MQ: What does this code print?
+MC:
+```
+long big = 1_000_000 * 1_000_000;
+System.out.println(big);
+```
+MO: *-727379968 || 1000000000000 || The code does not compile || An ArithmeticException is thrown
+MF: Both operands are ints, so the multiplication overflows as an int before it is widened to long. Write `1_000_000L * 1_000_000`.
+
+MQ: Which two declarations compile?
+MO: *float f = 3; || *double d = 3f; || float f = 3.0; || long l = 3.0f; || int i = 3L;
+MF: A decimal literal is a double; narrowing to float, long or int needs a cast or a suffix. Widening (int to float, float to double) is implicit.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(Period.ofMonths(1).plusDays(35) + " " + Duration.ofMinutes(90));
+```
+MO: *P1M35D PT1H30M || P2M5D PT90M || P1M35D PT90M || P2M5D PT1H30M
+MF: A Period is not normalised: days never roll into months. A Duration is stored as seconds and printed in hours, minutes and seconds.
+
+MQ: What does this code print?
+MC:
+```
+LocalDateTime t = LocalDateTime.of(2025, 1, 31, 23, 30).plusHours(1);
+long days = ChronoUnit.DAYS.between(LocalDate.of(2025, 1, 1), LocalDate.of(2025, 3, 1));
+System.out.println(t.getDayOfMonth() + " " + days);
+```
+MO: *1 59 || 31 59 || 1 60 || 32 58
+MF: Adding an hour rolls into 1 February. `between` excludes the end date: 31 days of January plus 28 of February.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println("a,b,,c,,".split(",").length);
+```
+MO: *4 || 6 || 3 || 5
+MF: `split` keeps empty strings in the middle but drops trailing ones: "a", "b", "", "c".
+
+MQ: Which two declarations are valid uses of `var`?
+MO: *var a = 1; || *var e = new int[] {1}; || var b; || var c = null; || var d = {1, 2};
+MF: `var` needs an initialiser whose type can be inferred. `null` and a bare array initialiser have no type. It is allowed only for local variables.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(Math.round(-2.5) + " " + Math.round(2.5) + " " + (int) 2.9 + " " + Math.floorMod(-7, 3));
+```
+MO: *-2 3 2 2 || -3 3 3 -1 || -3 2 2 2 || -2 3 2 -1
+MF: `round` adds 0.5 and takes the floor. A cast truncates. `floorMod` has the sign of the divisor, unlike `%` (which would give -1).
+
+MQ: What does this code print?
+MC:
+```
+var sb = new StringBuilder("a");
+System.out.println(sb.equals(new StringBuilder("a")) + " " + "a".contentEquals(sb)
+        + " " + sb.compareTo(new StringBuilder("a")));
+```
+MO: *false true 0 || true true 0 || false false 0 || The code does not compile
+MF: StringBuilder does not override `equals`, so it compares identity. Use `contentEquals` or `compareTo` (Comparable since Java 11).
+
+MQ: What does this code print?
+MC:
+```
+String s1 = "a";
+String s2 = s1;
+s1 += "b";
+System.out.println(s1 + " " + s2 + " " + (s1 == s2));
+```
+MO: *ab a false || ab ab true || ab a true || ab ab false
+MF: `+=` creates a new String and rebinds `s1`. `s2` still points at the original "a".
+
+MQ: What is the result?
+MC:
+```
+String s = "abc";
+System.out.println(s.substring(1, 1).isEmpty() + " " + s.charAt(2));
+System.out.println(s.substring(4));
+```
+MO: *It prints "true c", then throws StringIndexOutOfBoundsException || It prints "true c" and an empty line || It prints "false c" and an empty line || It throws on the first line
+MF: `substring(1, 1)` is the empty string. An index equal to the length (3) is allowed and gives ""; 4 is out of range.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(LocalTime.of(23, 0).plusHours(2) + " "
+        + Duration.between(LocalTime.of(10, 0), LocalTime.of(9, 0)));
+```
+MO: *01:00 PT-1H || 25:00 PT1H || 01:00 PT1H || A DateTimeException is thrown
+MF: LocalTime wraps around midnight. A duration from a later to an earlier time is negative.
+
+@ 1
+MQ: What does this code print?
+MC:
+```
+int cnt = 0;
+for (int a = 0, b = 5; a < b; a++, b--) cnt++;
+System.out.println(cnt);
+```
+MO: *3 || 5 || 2 || The code does not compile
+MF: A `for` header may declare several variables of one type and update several. Pairs: (0,5), (1,4), (2,3).
+
+MQ: What does this code print?
+MC:
+```
+int k = 0;
+String s = "";
+while (k < 5) {
+    if (k++ % 2 == 0) continue;
+    s += k;
+}
+System.out.println(s);
+```
+MO: *24 || 135 || 13 || 1234
+MF: The test uses the old value of `k` and then increments. Odd old values 1 and 3 fall through, when `k` is already 2 and 4.
+
+MQ: What is the result?
+MC:
+```
+int x = 1;
+int r = switch (x) {
+    case 1: yield 10;
+    default: yield 0;
+};
+System.out.println(r);
+```
+MO: *10 || 0 || It does not compile: yield needs the arrow form || It does not compile: a switch expression cannot use colons
+MF: A switch expression may use colon-style cases; each path must then `yield` a value.
+
+MQ: What does this code print?
+MC:
+```
+int q = 7;
+System.out.println(q > 5 ? q > 8 ? "A" : "B" : "C");
+```
+MO: *B || A || C || The code does not compile
+MF: The conditional operator associates to the right: `q > 5 ? (q > 8 ? "A" : "B") : "C"`.
+
+MQ: What is the result?
+MC:
+```
+boolean b = false;
+if (b = true) System.out.print("T");
+else System.out.print("F");
+```
+MO: *T || F || The code does not compile || Nothing is printed
+MF: `b = true` is an assignment whose value is true. It compiles because the type is boolean; `if (x = 5)` with an int would not.
+
+MQ: What does this code print?
+MC:
+```
+int[] arr = {1, 2, 3};
+for (int v : arr) v *= 2;
+System.out.println(Arrays.toString(arr));
+```
+MO: *[1, 2, 3] || [2, 4, 6] || [1, 4, 9] || The code does not compile
+MF: The loop variable is a copy of each element. Changing it does not write back to the array.
+
+MQ: What is the result?
+MC:
+```
+sealed interface Shape permits Circle, Square {}
+record Circle(double r) implements Shape {}
+record Square(double s) implements Shape {}
+
+static String area(Shape s) {
+    return switch (s) {
+        case Circle c -> "c" + c.r();
+        case Square q -> "s" + q.s();
+    };
+}
+// in main:
+System.out.println(area(new Circle(1)) + area(new Square(2)));
+```
+MO: *c1.0s2.0 || It does not compile because the switch has no default || c1s2 || A MatchException is thrown
+MF: The switch covers every permitted subtype of the sealed interface, so it is exhaustive without `default`.
+MV: 21
+
+MQ: What is the result?
+MC:
+```
+enum Level { LOW, MID, HIGH }
+
+static int weight(Level l) {
+    return switch (l) {
+        case LOW -> 1;
+        case HIGH -> 3;
+    };
+}
+```
+MO: *It does not compile || weight(Level.MID) returns 0 || weight(Level.MID) throws at run time || It compiles and always returns 1 or 3
+MF: A switch expression must be exhaustive. With an enum that means every constant or a `default`.
+
+MQ: Which statement compiles?
+MO: *if (false) { System.out.println("x"); } || while (false) { System.out.println("x"); } || for (;;) { } System.out.println("x"); || while (true) { } System.out.println("x");
+MF: Unreachable statements are compile errors, with one exception: `if (false)` is allowed so code can be switched off.
+
+MQ: What does this code print?
+MC:
+```
+Object o = List.of(1);
+System.out.println(o instanceof List<?> li && !li.isEmpty() ? "non-empty" : "other");
+```
+MO: *non-empty || other || The code does not compile || A ClassCastException is thrown
+MF: The pattern variable `li` is in scope on the right of `&&`, because that side only runs when the test succeeded.
+
+@ 2
+MQ: What does this code print?
+MC:
+```
+record P(int x, int y) {}
+// in main:
+System.out.println(new P(1, 2).equals(new P(1, 2)) + " " + (new P(1, 2) == new P(1, 2)) + " " + new P(1, 2));
+```
+MO: *true false P[x=1, y=2] || true true P[x=1, y=2] || false false P@1b6d3586 || true false P(1, 2)
+MF: Records get value-based `equals`, `hashCode` and `toString`. `==` still compares references.
+
+MQ: What does this code print?
+MC:
+```
+class Par {
+    Par() {
+        show();
+    }
+    void show() {
+        System.out.print("P");
+    }
+}
+class Chi extends Par {
+    String s = "x";
+    void show() {
+        System.out.print(s);
+    }
+}
+// in main:
+new Chi();
+```
+MO: *null || x || P || The code does not compile
+MF: The parent constructor calls the overridden method before the child's field initialisers have run, so `s` is still null.
+
+MQ: What is the result?
+MC:
+```
+enum Level { LOW, HIGH }
+// in main:
+System.out.println(Level.valueOf("low"));
+```
+MO: *An IllegalArgumentException is thrown || LOW || null || The code does not compile
+MF: `valueOf` needs the exact constant name, including case.
+
+MQ: What does this code print?
+MC:
+```
+class T {
+    int x = 1;
+    {
+        x = 2;
+    }
+    T() {
+        x = 3;
+    }
+    int y = x;
+}
+// in main:
+T t = new T();
+System.out.println(t.x + " " + t.y);
+```
+MO: *3 2 || 3 3 || 3 1 || 2 2
+MF: Field initialisers and instance blocks run in textual order before the constructor body: x = 1, x = 2, y = 2, then x = 3.
+
+MQ: What is the result?
+MC:
+```
+interface Util { static String name() { return "u"; } }
+class Impl implements Util { }
+// in main:
+System.out.println(Impl.name());
+```
+MO: *It does not compile || u || null || It throws at run time
+MF: Static interface methods are not inherited. Call it as `Util.name()`.
+
+MQ: Which statement about constructors is true?
+MO: *A constructor can call this(...) or super(...) but not both || this(...) may appear anywhere in the constructor body || A class without constructors cannot be instantiated || super() is inserted even when the first statement is this(...)
+MF: The explicit constructor call comes first, and there can be only one. The compiler adds `super()` only when neither is written.
+
+MQ: Given `class Outer { class Inner {} static class Nested {} }`, which two statements compile outside Outer?
+MO: *Outer.Inner i = new Outer().new Inner(); || *Outer.Nested n = new Outer.Nested(); || Outer.Inner i = new Outer.Inner(); || Outer.Nested n = new Outer().new Nested(); || Inner i = new Inner();
+MF: An inner (non-static) class needs an enclosing instance. A static nested class does not.
+
+MQ: A parent declares `protected Number get() throws IOException`. Which two overrides compile?
+MO: *public Integer get() || *protected Number get() throws FileNotFoundException || Number get() throws IOException || protected Object get() || private Number get()
+MF: An override may widen access, narrow the return type (covariant) and narrow the checked exceptions. It may not reduce access or widen the return type.
+
+MQ: What is the result?
+MC:
+```
+interface Config {
+    int MAX = 10;
+}
+class App implements Config {
+    void grow() {
+        MAX = 20;
+    }
+}
+```
+MO: *It does not compile || MAX becomes 20 for this object only || MAX becomes 20 for every implementor || It throws at run time
+MF: Interface fields are implicitly `public static final`.
+
+MQ: Which two statements are true?
+MO: *A record declared inside a class is implicitly static || *A final reference can point to an object whose state changes || An abstract class cannot have a constructor || A static nested class can read the outer class's instance fields without an instance || An interface can declare instance fields
+MF: `final` fixes the reference, not the object. Abstract classes have constructors, run through `super(...)`.
+
+MQ: What is the result?
+MC:
+```
+abstract class Shape {
+    abstract double area();
+}
+// in main:
+Shape s = new Shape();
+```
+MO: *It does not compile || s.area() returns 0.0 || It throws InstantiationException || It compiles; calling area() throws
+MF: An abstract class cannot be instantiated directly; an anonymous subclass `new Shape() { … }` could be.
+
+@ 3
+MQ: Which two are checked exceptions?
+MO: *IOException || *SQLException || NullPointerException || IllegalArgumentException || ArithmeticException
+MF: Checked exceptions extend `Exception` but not `RuntimeException`.
+
+MQ: What is the result?
+MC:
+```
+try {
+    risky();
+} catch (Exception e) {
+    System.out.print("E");
+} catch (IOException e) {
+    System.out.print("IO");
+}
+```
+MO: *It does not compile || It prints E || It prints IO || It prints EIO
+MF: A catch for a subclass after its superclass is unreachable, which is a compile error. Order catches from specific to general.
+
+MQ: What does this code print?
+MC:
+```
+static int f() {
+    try {
+        throw new RuntimeException();
+    } finally {
+        return 5;
+    }
+}
+// in main:
+System.out.println(f());
+```
+MO: *5 || A RuntimeException stack trace || 0 || The code does not compile
+MF: A `return` in `finally` discards the pending exception. It compiles (with a warning) and is a well-known trap.
+
+MQ: What is the result?
+MC:
+```
+class A {
+    static int x = 1 / 0;
+}
+// in main:
+System.out.println(A.x);
+```
+MO: *An ExceptionInInitializerError is thrown || An ArithmeticException is thrown || 0 || The code does not compile
+MF: An exception in a static initialiser is wrapped in ExceptionInInitializerError; later uses of the class give NoClassDefFoundError.
+
+MQ: What is the result?
+MC:
+```
+throw null;
+```
+MO: *A NullPointerException is thrown || The code does not compile || Nothing happens || A Throwable with a null message is thrown
+MF: `null` is a valid expression of type Throwable for the compiler; throwing it raises NullPointerException at run time.
+
+MQ: What does this code print?
+MC:
+```
+try {
+    try {
+        throw new RuntimeException("a");
+    } finally {
+        System.out.print("1");
+    }
+} catch (RuntimeException e) {
+    System.out.print("2");
+} finally {
+    System.out.print("3");
+}
+```
+MO: *123 || 213 || 12 || 132
+MF: The inner `finally` runs as the exception leaves the inner try; then the outer catch, then the outer `finally`.
+
+MQ: What does this code print?
+MC:
+```
+try {
+    Integer.parseInt("1.5");
+} catch (IllegalArgumentException e) {
+    System.out.print("IAE " + e.getClass().getSimpleName());
+}
+```
+MO: *IAE NumberFormatException || IAE IllegalArgumentException || Nothing: the exception is not caught || The code does not compile
+MF: NumberFormatException is a subclass of IllegalArgumentException, so the catch applies; `getClass()` reports the real type.
+
+MQ: What is the result?
+MC:
+```
+void save(String f) {
+    throw new IOException("disk");
+}
+```
+MO: *It does not compile || It compiles and throws IOException when called || It compiles and the exception is ignored || It throws at class-loading time
+MF: A checked exception must be caught or declared with `throws IOException`.
+
+MQ: Which statement about try-with-resources is true?
+MO: *A resource can be an existing effectively final variable: try (r) { } || Resources are closed after the finally block || The resource type only needs a close() method || A catch block is mandatory
+MF: Since Java 9 an effectively final variable can be named directly. The type must implement AutoCloseable, and resources close before `catch` and `finally` run.
+
+@ 4
+MQ: What does this code print?
+MC:
+```
+int[][] a = new int[2][];
+a[0] = new int[3];
+System.out.println(a[0].length + " " + a[1]);
+```
+MO: *3 null || 3 0 || 3 [I@… || A NullPointerException is thrown
+MF: Only the outer array is allocated; its elements are null references until an inner array is assigned.
+
+MQ: What is the result?
+MC:
+```
+Object[] o = new String[1];
+o[0] = 1;
+```
+MO: *An ArrayStoreException is thrown || It does not compile || The array holds 1 || A ClassCastException is thrown
+MF: Arrays are covariant, so the assignment compiles, but each array checks its element type at run time.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(Arrays.asList(new int[] {1, 2}).size() + " " + Arrays.asList(1, 2).size());
+```
+MO: *1 2 || 2 2 || 1 1 || The code does not compile
+MF: An `int[]` is a single object for the varargs parameter, giving a `List<int[]>` with one element.
+
+MQ: What is the result?
+MC:
+```
+Set<Object> ts = new TreeSet<>();
+ts.add(new Object());
+```
+MO: *A ClassCastException is thrown || The object is added || It does not compile || A NullPointerException is thrown
+MF: A TreeSet without a comparator requires Comparable elements, and it checks on the first add.
+
+MQ: What does this code print?
+MC:
+```
+var tm = new TreeMap<>(Map.of("b", 1, "a", 2, "c", 3));
+System.out.println(tm.firstKey() + " " + tm.headMap("b") + " " + tm.ceilingKey("bb"));
+```
+MO: *a {a=2} c || b {b=1} c || a {a=2, b=1} b || a {a=2} b
+MF: A TreeMap sorts by key. `headMap("b")` is strictly below "b"; `ceilingKey` is the smallest key greater than or equal to its argument.
+
+MQ: What does this code print?
+MC:
+```
+List<Integer> src = new ArrayList<>(List.of(1));
+var view = Collections.unmodifiableList(src);
+var copy = List.copyOf(src);
+src.add(2);
+System.out.println(view.size() + " " + copy.size());
+```
+MO: *2 1 || 1 1 || 2 2 || An UnsupportedOperationException is thrown
+MF: `unmodifiableList` is a read-only view of the live list. `List.copyOf` takes an independent snapshot.
+
+MQ: What is the result?
+MC:
+```
+Deque<Integer> d = new ArrayDeque<>();
+System.out.print(d.poll());
+System.out.print(d.remove());
+```
+MO: *It prints null, then throws NoSuchElementException || nullnull || It throws NoSuchElementException at once || It prints 0 twice
+MF: Queue methods come in pairs: `poll`, `peek`, `offer` return a special value; `remove`, `element`, `add` throw.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(List.of(1, 2).equals(Arrays.asList(1, 2)) + " "
+        + Set.of(1, 2).equals(new HashSet<>(List.of(2, 1))) + " "
+        + List.of(1, 2).equals(List.of(2, 1)));
+```
+MO: *true true false || false true false || true true true || false false false
+MF: Lists are equal when they hold equal elements in the same order, whatever the implementation. Sets ignore order.
+
+MQ: What does this code print?
+MC:
+```
+List<Integer> l = new ArrayList<>(List.of(1, 2, 3));
+l.replaceAll(v -> v * 2);
+l.removeIf(v -> v > 4);
+System.out.println(l);
+```
+MO: *[2, 4] || [2, 4, 6] || [1, 2] || An UnsupportedOperationException is thrown
+MF: The list is a mutable ArrayList copy, so both in-place operations work.
+
+MQ: What does this code print?
+MC:
+```
+Map<String, Integer> m = new LinkedHashMap<>();
+m.put("x", 1);
+m.put("y", 2);
+m.replaceAll((k, v) -> v * 10);
+m.entrySet().removeIf(e -> e.getValue() > 10);
+System.out.println(m + " " + m.getOrDefault("y", -1));
+```
+MO: *{x=10} -1 || {x=10, y=20} 20 || {x=1} -1 || {y=20} 20
+MF: The entry set is a live view, so removing from it removes from the map.
+
+@ 5
+MQ: What does this code print?
+MC:
+```
+System.out.println(Stream.of("a", "b").collect(Collectors.joining(",", "[", "]")));
+```
+MO: *[a,b] || a,b || [a],[b] || [a, b]
+MF: `joining(delimiter, prefix, suffix)`.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(Stream.iterate(1, v -> v * 2).limit(5).reduce(0, Integer::sum) + " "
+        + Stream.iterate(1, v -> v < 20, v -> v * 3).count());
+```
+MO: *31 3 || 15 3 || 31 4 || It never ends
+MF: 1 + 2 + 4 + 8 + 16 = 31. The three-argument `iterate` stops when the predicate fails: 1, 3, 9.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(Stream.empty().allMatch(v -> false) + " "
+        + Stream.empty().anyMatch(v -> true) + " "
+        + Stream.empty().noneMatch(v -> true));
+```
+MO: *true false true || false false true || true true true || false false false
+MF: On an empty stream `allMatch` and `noneMatch` are true and `anyMatch` is false; the predicate is never called.
+
+MQ: Which two declarations compile?
+MO: *BinaryOperator<String> a = String::concat; || *BiFunction<String, String, String> b = String::concat; || Function<String, String> c = String::concat; || Supplier<String> d = String::concat; || UnaryOperator<String> e = String::concat;
+MF: `String::concat` is an unbound instance method reference: the first argument is the receiver, the second the parameter, so it needs two inputs.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(Stream.of(1, 2, 3).collect(Collectors.partitioningBy(v -> v % 2 == 0)));
+```
+MO: *{false=[1, 3], true=[2]} || {true=[2], false=[1, 3]} || {odd=[1, 3], even=[2]} || {false=[1, 3]}
+MF: `partitioningBy` always returns both keys, false first.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(Stream.of(1, 2, 3, 4).collect(
+        Collectors.teeing(Collectors.counting(), Collectors.summingInt(v -> v), (c, s) -> s / c)));
+```
+MO: *2 || 2.5 || 10 || 4
+MF: `teeing` feeds two collectors and merges their results: sum 10, count 4, and integer (long) division gives 2.
+
+MQ: What does this code print?
+MC:
+```
+Function<Integer, Integer> f = v -> v + 1, g = v -> v * 2;
+System.out.println(f.andThen(g).apply(3) + " " + f.compose(g).apply(3));
+```
+MO: *8 7 || 7 8 || 8 8 || 7 7
+MF: `f.andThen(g)` runs f first: (3 + 1) × 2. `f.compose(g)` runs g first: 3 × 2 + 1.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(Stream.of(1, 2, 5, 1, 2).takeWhile(v -> v < 3).toList() + " "
+        + Stream.of(1, 2, 5, 1, 2).dropWhile(v -> v < 3).toList());
+```
+MO: *[1, 2] [5, 1, 2] || [1, 2, 1, 2] [5] || [1, 2] [5] || [1, 2, 1, 2] [5, 1, 2]
+MF: Both stop testing at the first element that fails the predicate; they are not filters.
+
+MQ: What is the result?
+MC:
+```
+int total = Stream.of(1, 2, 3).sum();
+```
+MO: *It does not compile || 6 || 0 || It throws at run time
+MF: `sum()` exists only on primitive streams. Use `mapToInt(Integer::intValue).sum()` or `reduce(0, Integer::sum)`.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(IntStream.rangeClosed(1, 4).mapToObj(Integer::toString).collect(Collectors.joining("+"))
+        + " " + Stream.of(3, 1, 2).sorted().skip(1).findFirst().get());
+```
+MO: *1+2+3+4 2 || 1+2+3 2 || 1+2+3+4 1 || 10 2
+MF: `mapToObj` turns the IntStream into a `Stream<String>`. Sorted gives 1, 2, 3; skipping one leaves 2 first.
+
+MQ: What is the result?
+MC:
+```
+Optional<String> o = Optional.empty();
+System.out.println(o.orElseThrow());
+```
+MO: *A NoSuchElementException is thrown || null || An empty line || A NullPointerException is thrown
+MF: `orElseThrow()` without a supplier behaves like `get()` on an empty Optional.
+
+@ 6
+MQ: Where must `module-info.java` be placed?
+MO: *In the root directory of the module's source || In META-INF || Next to the main class || In any package of the module
+MF: It compiles to `module-info.class` at the root of the modular JAR.
+
+MQ: What does `requires static com.lib;` mean?
+MO: *The module is needed at compile time and optional at run time || The module's static methods are imported || The dependency is passed on to dependants || The module is loaded eagerly
+MF: Use it for annotations or optional integrations. `requires transitive` is the one that passes a dependency on.
+
+MQ: Module `a` requires `b`, and module `b` requires `a`. What is the result?
+MO: *Compilation fails: cyclic dependencies between modules are not allowed || It works because modules are resolved lazily || It works only with requires transitive || It fails at run time only
+MF: The module graph must be acyclic at compile time.
+
+MQ: Which module does every module read without declaring it?
+MO: *java.base || java.se || java.lang || java.util
+MF: `java.base` (java.lang, java.util, java.io, java.time and more) is required implicitly.
+
+MQ: Which tool reports the module and package dependencies of a JAR?
+MO: *jdeps || jlink || jmod || javap
+MF: `jdeps -s app.jar` gives a summary; `--jdk-internals` flags uses of internal APIs.
+
+MQ: In a top-down migration, what happens to libraries that are not yet modular?
+MO: *They go on the module path and become automatic modules || They stay on the class path and the application requires the unnamed module || They must be rewritten first || They are merged into the application module
+MF: A named module cannot require the unnamed module, so unconverted JARs are used as automatic modules.
+
+MQ: Which two are valid ways for a class to act as a service provider?
+MO: *A public no-argument constructor || *A public static method named provider() that returns the service type || A private constructor with a factory field || Implementing java.util.ServiceLoader || An @Service annotation
+MF: `ServiceLoader` instantiates providers named in `provides … with` through one of these two forms.
+
+MQ: Two modules on the module path both contain the package `com.shop.util`. What is the result?
+MO: *An error: a package may belong to only one module (split package) || The first module on the path wins || Both are merged || It works if neither exports the package
+MF: Split packages are rejected when a module would read the same package from two modules.
+
+MQ: What is the command-line option `--add-opens` for?
+MO: *To open a package of a module for deep reflection without changing its module-info || To add a module to the module path || To export a package at compile time only || To list the open packages
+MF: Used during migrations when a library still reflects into JDK internals: `--add-opens java.base/java.lang=ALL-UNNAMED`.
+
+@ 7
+MQ: Which statement about `ExecutorService.invokeAll(tasks)` is true?
+MO: *It blocks until all tasks finish and returns Futures in the order of the task list || It returns as soon as the first task finishes || It returns Futures in completion order || It runs the tasks in the calling thread
+MF: `invokeAny` returns the result of one task that completed successfully and cancels the rest.
+
+MQ: Which two statements about Callable and Runnable are true?
+MO: *Callable.call() returns a value || *Callable.call() may throw a checked exception || Runnable.run() may throw a checked exception || Only Runnable can be submitted to an ExecutorService || Callable is not a functional interface
+MF: `submit` accepts both; a lambda that returns a value is treated as a Callable.
+
+MQ: What is the difference between scheduleAtFixedRate and scheduleWithFixedDelay?
+MO: *Fixed rate measures from the start of each run; fixed delay measures from the end of one run to the start of the next || Fixed rate runs once; fixed delay repeats || Fixed delay ignores exceptions || There is no difference
+MF: With a fixed rate, a slow task makes the next run start late but they never overlap.
+
+MQ: What does this code print?
+MC:
+```
+var ai = new AtomicInteger();
+System.out.println(ai.getAndIncrement() + ai.incrementAndGet() + " " + ai.get());
+```
+MO: *2 2 || 1 2 || 3 2 || 02 2
+MF: `getAndIncrement` returns 0 (value becomes 1); `incrementAndGet` returns 2. The ints are added before the string is appended.
+
+MQ: What is the result?
+MC:
+```
+Thread t = new Thread(() -> {});
+t.start();
+t.start();
+```
+MO: *An IllegalThreadStateException is thrown || The task runs twice || The second call is ignored || The code does not compile
+MF: A thread can be started only once, even after it has finished.
+
+MQ: What does this code print?
+MC:
+```
+Thread v = Thread.ofVirtual().unstarted(() -> {});
+System.out.println(v.isDaemon() + " " + v.isVirtual());
+```
+MO: *true true || false true || true false || The code does not compile
+MF: Virtual threads are always daemon threads and their priority is fixed.
+MV: 21
+
+MQ: What is the result?
+MC:
+```
+ReentrantLock lock = new ReentrantLock();
+lock.unlock();
+```
+MO: *An IllegalMonitorStateException is thrown || Nothing happens || The lock becomes locked || The code does not compile
+MF: Only the thread that holds the lock may unlock it.
+
+MQ: A static method is declared `synchronized`. Which lock does it take?
+MO: *The Class object of its class || The current instance (this) || No lock; static methods cannot be synchronized || A separate lock per thread
+MF: Instance synchronized methods lock `this`, so a static and an instance synchronized method do not exclude each other.
+
+MQ: What can happen here?
+MC:
+```
+List<Integer> out = new ArrayList<>();
+IntStream.range(0, 10_000).parallel().forEach(out::add);
+System.out.println(out.size());
+```
+MO: *The size may be less than 10000, or an exception may be thrown || It always prints 10000 || It does not compile || It always prints 0
+MF: ArrayList is not thread-safe. Collect instead: `boxed().toList()`.
+
+MQ: Which statement about this code is true?
+MC:
+```
+try (var ex = Executors.newVirtualThreadPerTaskExecutor()) {
+    ex.submit(() -> work());
+    ex.submit(() -> work());
+}
+System.out.println("done");
+```
+MO: *"done" is printed after both tasks have finished || "done" is printed at once and the tasks are cancelled || The code does not compile: an ExecutorService is not AutoCloseable || The tasks never run because the executor is closed
+MF: Since Java 19 `ExecutorService.close()` shuts down and waits for submitted tasks.
+MV: 21
+
+MQ: Which term describes threads that keep reacting to each other and make no progress, without being blocked?
+MO: *Livelock || Deadlock || Starvation || Race condition
+MF: Deadlock: threads blocked for ever waiting on each other. Starvation: a thread never gets the resource it needs.
+
+@ 8
+MQ: What does this code print?
+MC:
+```
+Path p = Path.of("a/b/c");
+System.out.println(p.subpath(1, 3) + " " + p.getName(0) + " " + p.getRoot() + " " + p.getNameCount());
+```
+MO: *b/c a null 3 || a/b a / 3 || b/c a / 2 || b a null 3
+MF: Name indexes start at 0 and `subpath` excludes the end index. A relative path has no root.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(Path.of("/a/x").resolveSibling("b") + " "
+        + Path.of("a/../b").equals(Path.of("b")) + " "
+        + Path.of("a/../b").normalize().equals(Path.of("b")));
+```
+MO: */a/b false true || /a/x/b false true || /a/b true true || /b false false
+MF: `resolveSibling` replaces the last name. `equals` compares the path text; it does not normalise or touch the file system.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(String.format("[%5.2f|%-4d|%s]", 3.14159, 7, true));
+```
+MO: *[ 3.14|7   |true] || [3.14|   7|true] || [3.14159|7|true] || [03.14|7   |true]
+MF: `%5.2f` is width 5 with two decimals (right-aligned); `%-4d` is left-aligned in width 4.
+
+MQ: The directory `dd` contains a sub-directory. What is the result?
+MC:
+```
+Files.delete(Path.of("dd"));
+```
+MO: *A DirectoryNotEmptyException is thrown || The directory and its contents are deleted || false is returned || A NoSuchFileException is thrown
+MF: `Files.delete` removes a file or an empty directory. To delete a tree, walk it in reverse order.
+
+MQ: Two files have identical contents. What does `Files.mismatch(p1, p2)` return?
+MO: *-1 || 0 || true || The file size
+MF: It returns the position of the first differing byte, or -1 when there is none.
+
+MQ: The file `m1.txt` exists. What is the result?
+MC:
+```
+Files.writeString(Path.of("m1.txt"), "x", StandardOpenOption.CREATE_NEW);
+```
+MO: *A FileAlreadyExistsException is thrown || The file is overwritten || The text is appended || Nothing happens
+MF: `CREATE_NEW` fails if the file exists. Without options `writeString` uses CREATE, TRUNCATE_EXISTING and WRITE.
+
+MQ: What is the result?
+MC:
+```
+try (var out = new ObjectOutputStream(new FileOutputStream("o.bin"))) {
+    out.writeObject(new Object());
+}
+```
+MO: *A NotSerializableException is thrown || The object is written || It does not compile || An InvalidClassException is thrown
+MF: Only classes that implement `Serializable` can be written.
+
+MQ: Which class is the best choice for reading a binary file efficiently?
+MO: *BufferedInputStream wrapping a FileInputStream || BufferedReader wrapping a FileReader || PrintWriter || Scanner
+MF: Readers and writers are for text and apply a character encoding; byte streams are for binary data.
+
+@ 9
+MQ: What does this code print?
+MC:
+```
+System.out.println(Locale.US + " " + Locale.US.toLanguageTag() + " " + Locale.of("EN", "us"));
+```
+MO: *en_US en-US en_US || en-US en_US EN_us || US en-US en_US || en_US en_US EN_us
+MF: `toString` uses an underscore, the language tag a hyphen. Locale normalises the language to lower case and the region to upper case.
+
+MQ: What is the result?
+MC:
+```
+Number n = NumberFormat.getInstance(Locale.US).parse("abc");
+```
+MO: *A ParseException is thrown || 0 || null || A NumberFormatException is thrown
+MF: `parse` throws the checked ParseException when the text does not start with a number. "12abc" would return 12.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(new DecimalFormat("#,##0.00").format(1234.5) + " "
+        + new DecimalFormat("000.#").format(5.25) + " "
+        + new DecimalFormat("#.##").format(2.0));
+```
+MO: *1,234.50 005.2 2 || 1,234.5 5.3 2.00 || 1,234.50 005.3 2.0 || 1234.50 005.25 2
+MF: `0` forces a digit, `#` shows one only if needed. The default rounding mode is HALF_EVEN, so 5.25 becomes 5.2.
+
+MQ: What does this code print?
+MC:
+```
+LocalDate d = LocalDate.of(2025, 1, 5);
+System.out.println(d.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).withLocale(Locale.US))
+        + " | " + d.format(DateTimeFormatter.ISO_LOCAL_DATE));
+```
+MO: *1/5/25 | 2025-01-05 || 01/05/2025 | 2025-01-05 || 5/1/25 | 2025-01-05 || Jan 5, 2025 | 20250105
+MF: Localised styles follow the locale's conventions; the ISO formatters are fixed.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(NumberFormat.getCompactNumberInstance(Locale.US, NumberFormat.Style.LONG).format(1_200_000)
+        + " | " + NumberFormat.getCompactNumberInstance(Locale.US, NumberFormat.Style.SHORT).format(1_200));
+```
+MO: *1 million | 1K || 1.2 million | 1.2K || 1M | 1 thousand || 1,200,000 | 1,200
+MF: Compact formats round to a whole number by default; set `setMaximumFractionDigits(1)` for 1.2.
+
+MQ: What does this code print?
+MC:
+```
+System.out.println(LocalDate.of(2025, 2, 5).format(DateTimeFormatter.ofPattern("'Q'Q yyyy")));
+```
+MO: *Q1 2025 || 'Q'1 2025 || QQ 2025 || An IllegalArgumentException is thrown
+MF: Text in single quotes is literal. The unquoted `Q` is the quarter of the year.
+
+MQ: What does this code print?
+MC:
+```
+var p = new Properties();
+p.setProperty("a", "1");
+System.out.println(p.getProperty("a") + " " + p.getProperty("b") + " " + p.getProperty("b", "def"));
+```
+MO: *1 null def || 1 def def || 1 null null || A MissingResourceException is thrown
+MF: Unlike a ResourceBundle, `Properties.getProperty` returns null for a missing key, or the default you pass.
+
+MQ: Which `Locale.Category` controls how dates and numbers are formatted?
+MO: *FORMAT || DISPLAY || NUMBER || DEFAULT
+MF: `Locale.setDefault(Locale.Category.FORMAT, locale)` changes formatting; `DISPLAY` changes the language of user-interface text.
+
+@ 10
+MQ: Which is a correctly formed JDBC URL?
+MO: *jdbc:postgresql://localhost:5432/shop || postgresql://localhost:5432/shop || jdbc//postgresql:localhost/shop || http://localhost:5432/jdbc/shop
+MF: The form is `jdbc:<subprotocol>:<subname>`. `DriverManager.getConnection(url, user, password)` opens the connection.
+
+MQ: A column value is SQL NULL. What does `rs.getInt("qty")` return?
+MO: *0; call rs.wasNull() to tell it from a real zero || null || It throws SQLException || -1
+MF: Primitive getters cannot return null. `rs.getObject("qty", Integer.class)` returns null instead.
+
+MQ: What is the result?
+MC:
+```
+PreparedStatement ps = conn.prepareStatement("UPDATE emp SET name = ? WHERE id = ?");
+ps.setString(1, "Ana");
+ps.executeUpdate();
+```
+MO: *A SQLException is thrown || All rows are updated || No rows are updated || It does not compile
+MF: Every `?` must be bound before the statement is executed.
+
+MQ: What does `executeBatch()` return?
+MO: *An int array with the update count of each statement || The total number of rows || A ResultSet || A boolean
+MF: Add statements with `addBatch()`; batching cuts network round trips for bulk inserts.
+
+MQ: Which two statements are true?
+MO: *A new connection is in auto-commit mode by default || *Closing a Statement closes its ResultSet || A ResultSet stays usable after its Connection is closed || rollback() works in auto-commit mode || A PreparedStatement can be executed only once
+MF: With auto-commit on, every statement is its own transaction. Close resources in reverse order with try-with-resources.
+
+MQ: How do you undo part of a transaction?
+MO: *Create a Savepoint and call conn.rollback(savepoint) || Call conn.rollback() twice || Call stmt.cancel() || Set auto-commit to true
+MF: `Savepoint sp = conn.setSavepoint();` Work done before the savepoint is kept and can still be committed.
+
+MQ: How do you read the key generated by an INSERT?
+MO: *Prepare with Statement.RETURN_GENERATED_KEYS and read ps.getGeneratedKeys() || Call ps.getLastId() || Run SELECT MAX(id) in a second statement || executeUpdate() returns it
+MF: `getGeneratedKeys()` returns a ResultSet; `SELECT MAX(id)` is wrong under concurrency.

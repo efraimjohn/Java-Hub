@@ -1,0 +1,533 @@
+<!-- ============ HOME ============ -->
+<div class="screen active" id="home">
+  <div class="tbar">
+    <button class="icon-btn" onclick="toHub()" aria-label="All decks"><svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></button>
+    <h1 id="hTitle"></h1>
+    <button class="icon-btn" onclick="sheet('gSheet',true)" aria-label="Study settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+  </div>
+  <div class="body">
+    <!-- single column at every width (owner, 2026-11-19: "like the N4 Grammar hub"):
+         Daily → 30-day strip → Review (Mastery + Daily Review, Weak spots) → Quick reference → Chapters -->
+    <div class="d-lbl">Daily</div>
+    <div class="d-box"><div class="rings" id="rings"></div></div>
+    <div class="lx-striprow"><div class="strip-cap">Last 30 days · <b id="sDays">0</b> of 30 days studied · streak <b id="sStreak">0</b></div>
+    <div class="strip" id="strip" aria-hidden="true"></div></div>
+
+    <div class="d-lbl">Review</div>
+    <div class="lx-rvrow">
+    <button class="d-box" onclick="openMastery()" id="msRow"><span class="d-row">
+      <span class="lx-mring" id="msRing"></span>
+      <span class="d-grow"><span class="d-t">Mastery</span><span class="d-s" id="msSub"></span><span class="bar"><i id="msBar" style="width:0"></i></span><span class="d-s" id="msSlip"></span></span>
+      <span class="d-chev">›</span></span></button>
+    <button class="d-box" onclick="openReview()"><span class="d-row">
+      <span class="lx-ico"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M9 12l2 2 4-4"/></svg></span>
+      <span class="d-grow"><span class="d-t">Daily Review</span><span class="d-s" id="rvSub"></span></span>
+      <span class="pill off" id="duePill">0 due</span><span class="d-chev">›</span></span></button>
+    </div>
+    <button class="d-box" onclick="openWeak()" id="wkRow" style="display:none"><span class="d-row">
+      <span class="lx-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg></span>
+      <span class="d-grow"><span class="d-t">Weak spots</span><span class="d-s" id="wkSub"></span></span>
+      <span class="pill on" id="wkPill">0</span><span class="d-chev">›</span></span></button>
+
+    <div class="d-lbl">Quick reference</div>
+    <div class="lx-qr">
+    <button class="d-box lx-gold" onclick="openCheat()"><span class="d-row">
+      <span class="lx-ico"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg></span>
+      <span class="d-grow"><span class="d-t">Cheat sheet</span><span class="d-s" id="csSub"></span><span class="bar"><i id="csBar" style="width:0"></i></span></span>
+      <span class="d-chev">›</span></span></button>
+    <button class="d-box" onclick="openLook(0)" id="lookRow"><span class="d-row">
+      <span class="lx-ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="8" height="14" rx="2"/><rect x="13" y="5" width="8" height="14" rx="2"/></svg></span>
+      <span class="d-grow"><span class="d-t">Look-alikes</span><span class="d-s" id="lkSub"></span></span>
+      <span class="d-chev">›</span></span></button>
+    </div>
+
+    <div class="d-lbl" id="chLbl">Chapters</div>
+    <div class="lx-sub"><span id="chSub"></span><b id="chPct"></b></div>
+    <div id="chList"></div>
+
+    <div class="foot"><a href="#" onclick="go('refs');return false">References</a></div>
+  </div>
+</div>
+
+<!-- ============ CHAPTER ============ -->
+<div class="screen" id="chapter">
+  <div class="tbar"><button class="icon-btn" onclick="go('home')" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></button><h1 id="chTitle"></h1><span class="sp"></span></div>
+  <div class="body"><div id="ptList"></div><div id="chQuiz"></div></div>
+</div>
+
+<!-- ============ LESSON ============ -->
+<div class="screen" id="lesson">
+  <div class="tbar"><button class="icon-btn" onclick="lsBack()" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></button><h1 id="lsTitle"></h1><span class="sp"></span></div>
+  <div class="body" id="lsBody"></div>
+</div>
+
+<!-- ============ CHEAT SHEET ============ -->
+<div class="screen" id="cheat">
+  <div class="tbar"><button class="icon-btn" onclick="go('home')" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></button><h1>Cheat sheet</h1><span class="sp"></span></div>
+  <div class="body"><div class="seg" id="csSeg"></div><div id="csBody"></div></div>
+</div>
+
+<!-- ============ LOOK-ALIKES ============ -->
+<div class="screen" id="look">
+  <div class="tbar"><button class="icon-btn" onclick="go('home')" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></button><h1>Look-alikes</h1><span class="sp"></span></div>
+  <div class="body"><div class="counter" id="lkCount"></div><div id="lkBody"></div></div>
+</div>
+
+<!-- ============ CHAPTER QUIZ (full-screen: X exit) ============ -->
+<div class="screen" id="quiz">
+  <div class="tbar"><button class="icon-btn" onclick="quitQuiz()" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button><h1>Chapter quiz</h1><span class="sp"></span></div>
+  <div class="body"><div class="lx-qtop"><span id="qzN"></span><span id="qzR"></span></div><div class="qprog" id="qzProg"></div><div id="qzBody"></div></div>
+</div>
+
+<!-- ============ DAILY REVIEW ============ -->
+<div class="screen" id="review">
+  <div class="tbar"><button class="icon-btn" onclick="go('home')" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></button><h1>Daily Review</h1><button class="icon-btn" onclick="sheet('rvInfo',true)" aria-label="How review works"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></button></div>
+  <div class="body"><div class="counter" id="rvCount"></div><div id="rvCard"></div></div>
+</div>
+
+<!-- ============ REFERENCES — §7 ============ -->
+<div class="screen" id="refs">
+  <div class="tbar"><button class="icon-btn" onclick="go('home')" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></button><h1>References</h1><span class="sp"></span></div>
+  <div class="body refs" id="refBody"></div>
+</div>
+
+<!-- ============ SHEETS ============ -->
+<div class="sheet-bg" id="gSheet" onclick="if(event.target===this)sheet('gSheet',false)">
+  <div class="sheet" role="dialog" aria-label="Study settings">
+    <h3>Study settings</h3>
+    <div class="g-row"><div><b>Study goal</b><span>New points each day</span></div>
+      <div class="step"><button onclick="goal(-1)" aria-label="Lower">&minus;</button><span class="n" id="gNum">5</span><button onclick="goal(1)" aria-label="Raise">+</button></div></div>
+    <button class="ok-btn" onclick="sheet('gSheet',false)">OK</button>
+  </div>
+</div>
+<div class="sheet-bg" id="rvInfo" onclick="if(event.target===this)sheet('rvInfo',false)">
+  <div class="sheet refs" role="dialog" aria-label="How review works">
+    <h3>How Daily Review works</h3>
+    <div id="rvInfoBody"></div>
+    <button class="ok-btn" style="margin-top:14px" onclick="sheet('rvInfo',false)">OK</button>
+  </div>
+</div>
+
+<script>
+const D = "__DECK__";            /* DECKS entry + lesson data, injected by the hub */
+const P = "jh_" + D.key + "_";   /* storage prefix — §10 */
+const ls = {
+  get(k, d){ try{ const v = localStorage.getItem(P + k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(P + k, JSON.stringify(v)); }catch(e){} }
+};
+const PTS = (D.data && D.data.pts) || [], QUIZ = (D.data && D.data.quiz) || [], LOOK = (D.data && D.data.look) || [];
+const BY = {}; PTS.forEach(p => BY[p.id] = p);
+const IQS = (D.data && D.data.iq) || [];
+const LEVEL = { M:"Mid", S:"Senior", X:"Staff" };
+const TAGS = { often:"Asked often", core:"Core", write:"Write it", follow:"Senior follow-up", code:"Code reading" };
+const STEPS = [1, 3, 7, 14, 30, 60];      /* SRS day ladder — §11. Change rvInfoHtml with it. */
+const KNOWN_STEP = 2, MASTER_STEP = 4;
+
+/* ---------- dates (local) ---------- */
+const dstr = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const today = () => dstr(new Date());
+const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return dstr(d); };
+
+/* ---------- text + code ---------- */
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const md1 = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+/* text with "\n- item" lines (build.py "- item" continuation, 2026-11-26): lead text, then one item per line */
+const mdl = (s, f) => { const parts = String(s == null ? "" : s).split("\n- "); return parts.length < 2 ? f(parts[0]) : (parts[0].trim() ? f(parts[0]) : "") + `<ul class="lx-ul">${parts.slice(1).map(x => `<li>${f(x)}</li>`).join("")}</ul>`; };
+const md = s => mdl(s, md1);
+const KW = "abstract|boolean|break|case|catch|char|class|default|do|double|else|enum|extends|final|finally|float|for|if|implements|import|instanceof|int|interface|long|new|null|package|permits|private|protected|public|record|return|sealed|short|static|super|switch|synchronized|this|throw|throws|try|var|void|volatile|while|yield|true|false|SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|OUTER|FULL|CROSS|ON|GROUP|BY|HAVING|ORDER|AS|AND|OR|NOT|IN|IS|NULL|EXISTS|UNION|ALL|DISTINCT|INSERT|INTO|VALUES|UPDATE|SET|DELETE|WITH|RECURSIVE|OVER|PARTITION|CASE|WHEN|THEN|ELSE|END|LIMIT|OFFSET|FETCH|NEXT|FIRST|ROWS|ONLY|CREATE|TABLE|INDEX|BEGIN|COMMIT|ROLLBACK|FOR|PROCEDURE|FUNCTION|RETURN|DECLARE|CURSOR|LOOP|IF|BETWEEN|LIKE|PRIMARY|KEY|FOREIGN|REFERENCES|DESC|ASC|TOP|EXCEPTION|BULK|COLLECT|FORALL|MERGE|USING|MATCHED";
+/*@CODE-JS@*/
+/* code boxes come from src/code.js (codeCard); hint = an example tab's label such as "Python" */
+/* AI with Python deck: unlabelled code is Python unless it is clearly a shell session (2026-11-26) */
+const pyHint = s => /^\s*FROM\s+\S+/m.test(s) && /^\s*(RUN|COPY|CMD)\s/m.test(s) ? "docker" : /^\s*(\$ |pip |python3? |uv |ruff |mypy |pytest |source |\.venv|ollama |vllm |docker |curl )/m.test(s) ? "bash" : /^\s*\[(project|tool|build-system)/m.test(s) ? "text" : "python";
+const codeBlock = (s, hint) => codeCard(s, hint || (D.key === "py" ? pyHint(s) : ""), D.key === "sql" ? "sql" : D.key === "py" ? "python" : "java");
+
+/* ---------- state ---------- */
+const getTags = () => ls.get("tags", {});
+const tagOf = id => getTags()[id] || "new";
+const isStudied = id => tagOf(id) !== "new";
+const isKnown = id => { const t = tagOf(id); return t === "known" || t === "mastered"; };
+function setTag(id, t){
+  const tags = getTags(), sc = ls.get("srs_sched", {});
+  if (t === "new"){ delete tags[id]; delete sc[id]; }
+  else { tags[id] = t; if (!sc[id]) sc[id] = { s: 0, d: addDays(STEPS[0]) }; }
+  ls.set("tags", tags); ls.set("srs_sched", sc);
+}
+function studyDay(){ const h = ls.get("study_days", []); const t = today(); if (!h.includes(t)){ h.push(t); ls.set("study_days", h.slice(-120)); } }
+function markStudied(id){
+  let g = ls.get("goal", {}); if (g.date !== today()) g = { date: today(), ids: [] };
+  if (!g.ids.includes(id)) g.ids.push(id); ls.set("goal", g);
+}
+const dueIds = () => { const sc = ls.get("srs_sched", {}), t = today(); return Object.keys(sc).filter(id => BY[id] && sc[id].d <= t); };
+function reviewedToday(){ const t = today(); return new Set(ls.get("srs_history", []).filter(h => h.d === t && h.src === "review").map(h => h.i)).size; }
+function grade(p, g){
+  const sc = ls.get("srs_sched", {}), tags = getTags(); const cur = sc[p.id] || { s: 0 };
+  if (g === "again"){ cur.s = 0; cur.d = addDays(STEPS[0]); tags[p.id] = "learning"; }
+  else {
+    cur.s = Math.min(STEPS.length - 1, cur.s + (g === "easy" ? 2 : 1)); cur.d = addDays(STEPS[cur.s]);
+    tags[p.id] = cur.s >= MASTER_STEP ? "mastered" : cur.s >= KNOWN_STEP ? "known" : "learning";
+  }
+  sc[p.id] = cur; ls.set("srs_sched", sc); ls.set("tags", tags);
+  const h = ls.get("srs_history", []); h.push({ i: p.id, d: today(), src: "review", g }); ls.set("srs_history", h.slice(-3000));
+  studyDay();
+}
+function workSet(){ try{ return JSON.parse(localStorage.getItem("jh_settings")) || {}; }catch(e){ return {}; } }
+function newer(p){
+  const m = /^(Java|Boot) ([\d.]+)/.exec(p.v || ""); if (!m) return false;
+  const w = workSet()[m[1] === "Java" ? "java" : "boot"]; return w ? parseFloat(m[2]) > parseFloat(w) : false;
+}
+
+/* ---------- screens ---------- */
+document.documentElement.style.setProperty("--accent", D.color);
+document.title = D.name;
+document.getElementById("hTitle").innerHTML = `<span class="lx-acc">${esc(D.name)}</span>`;
+const wide = () => window.matchMedia("(min-width: 900px)").matches;   /* tablet: two-pane chapter + lesson (§5) */
+function show(id){
+  const pair = wide() && id === "lesson";
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("active", s.id === id || (pair && s.id === "chapter")));
+  document.body.classList.toggle("lx-pair", pair);
+  window.scrollTo(0, 0);
+}
+function go(id){
+  if (id === "home"){ renderHome(); show("home"); }
+  else if (id === "refs"){ renderRefs(); show("refs"); }
+}
+function sheet(id, on){
+  if (id === "gSheet") document.getElementById("gNum").textContent = ls.get("daily", D.goalDefault);
+  if (id === "rvInfo") document.getElementById("rvInfoBody").innerHTML = rvInfoHtml();
+  document.getElementById(id).classList.toggle("show", on);
+}
+function goal(d){ const v = Math.max(1, Math.min(20, ls.get("daily", D.goalDefault) + d)); ls.set("daily", v); document.getElementById("gNum").textContent = v; renderHome(); }
+function toHub(){ try{ parent.postMessage("javahub:close", "*"); }catch(e){} }
+function ring(num, lbl, pct){
+  const off = 113.1 * (1 - Math.max(0, Math.min(1, pct || 0)));
+  return `<div class="ring-cell"><svg class="ring" viewBox="0 0 44 44"><circle class="track" cx="22" cy="22" r="18"/><circle class="fill" cx="22" cy="22" r="18" style="stroke-dashoffset:${off}"/></svg><span><span class="ring-num">${num}</span><span class="ring-lbl">${lbl}</span></span></div>`;
+}
+const chPts = c => PTS.filter(p => p.c === c);
+const chQuiz = c => QUIZ.filter(q => q.c === c);
+const quizBest = () => ls.get("quiz_best", {});
+const ICONS = ["M4 6h16M4 12h16M4 18h10", "M5 5h14v14H5zM9 9h6v6H9z", "M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5", "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", "M6 3v18M18 3v18M6 8h12M6 16h12", "M12 2v20M2 12h20"];
+
+function renderHome(){
+  document.getElementById("chLbl").textContent = D.chName || "Chapters";
+  const g = ls.get("daily", D.goalDefault), gl = ls.get("goal", {});
+  const studied = gl.date === today() ? (gl.ids || []).length : 0;
+  const due = dueIds().length, rv = reviewedToday();
+  const all = PTS.length > 0 && PTS.every(p => isKnown(p.id));
+  const rings = [];
+  if (!all) rings.push(ring(studied + "/" + g, "Points studied", g ? studied / g : 0));
+  if (due || rv) rings.push(ring(rv + "/" + (rv + due), "Reviewed", rv / (rv + due)));
+  const rb = document.getElementById("rings"); rb.className = "rings" + (rings.length === 1 ? " one" : "");
+  rb.innerHTML = rings.length ? rings.join("") : `<div class="ring-cell"><span class="ring-lbl">All learned · nothing due today</span></div>`;
+  const hist = ls.get("study_days", []); const days = []; for (let i = 29; i >= 0; i--) days.push(addDays(-i));
+  document.getElementById("strip").innerHTML = days.map((d, i) => `<i class="${hist.includes(d) ? "on" : ""} ${i === 29 ? "today" : ""}"></i>`).join("");
+  document.getElementById("sDays").textContent = days.filter(d => hist.includes(d)).length;
+  let s = 0; for (let i = days.length - 1; i >= 0 && hist.includes(days[i]); i--) s++;
+  document.getElementById("sStreak").textContent = s;
+  const ms = mastery();
+  document.getElementById("msRing").innerHTML = `<svg class="ring" viewBox="0 0 44 44"><circle class="track" cx="22" cy="22" r="18"/><circle class="fill" cx="22" cy="22" r="18" style="stroke-dashoffset:${113.1 * (1 - ms.pct / 100)}"/></svg><span><b>${ms.pct}%</b>Known+</span>`;
+  document.getElementById("msSub").textContent = ms.n ? `${ms.n} in review · ${ms.pct}% Known or higher · ${ms.mastered} mastered` : "Nothing in review yet · mark points Studied";
+  document.getElementById("msBar").style.width = ms.pct + "%";
+  document.getElementById("msSlip").textContent = ms.n ? (ms.slip ? `${ms.slip} slipping this week` : "Nothing slipping this week") : "";
+  const wk = weakIds();
+  document.getElementById("wkRow").style.display = wk.length ? "" : "none";
+  document.getElementById("wkSub").textContent = `Missed 3+ times or this week · drill ${Math.min(wk.length, 10)} now`;
+  document.getElementById("wkPill").textContent = wk.length;
+  const pill = document.getElementById("duePill"); pill.textContent = due + " due"; pill.className = "pill " + (due ? "on" : "off");
+  const nSt = PTS.filter(p => isStudied(p.id)).length;
+  document.getElementById("rvSub").textContent = due ? due + " points due · recall from the title" : (nSt ? "All clear" : "Mark points Studied to start reviewing them");
+  document.getElementById("csSub").textContent = `${nSt} of ${PTS.length} points unlocked · every rule on one page`;
+  document.getElementById("csBar").style.width = (PTS.length ? nSt / PTS.length * 100 : 0) + "%";
+  document.getElementById("lookRow").style.display = LOOK.length ? "" : "none";
+  document.getElementById("lkSub").textContent = LOOK.length + " pairs · " + LOOK.slice(0, 2).map(l => l.a + " vs " + l.b).join(", ");
+  document.getElementById("chSub").textContent = `${nSt} of ${PTS.length} points studied`;
+  document.getElementById("chPct").textContent = (PTS.length ? Math.round(nSt / PTS.length * 100) : 0) + "%";
+  const best = quizBest();
+  document.getElementById("chList").innerHTML = chOrder().map(([c, g]) => { const t = D.topics[c];
+    const ps = chPts(c), st = ps.filter(p => isStudied(p.id)).length, qn = chQuiz(c).length;
+    const qb = best[c] != null ? ` · quiz best ${best[c]}/${qn}` : "";
+    return (g ? `<div class="d-lbl lx-grp">${esc(g)}</div>` : "") + `<button class="d-box" onclick="openChapter(${c})"><span class="d-row"><span class="lx-ico"><svg viewBox="0 0 24 24"><path d="${ICONS[c % ICONS.length]}"/></svg><i>${c + 1}</i></span><span class="d-grow"><span class="d-t">${esc(t)}</span><span class="d-s">${st} / ${ps.length} studied${qb}</span><span class="bar"><i style="width:${ps.length ? st / ps.length * 100 : 0}%"></i></span></span><span class="d-chev">›</span></span></button>`;
+  }).join("");
+}
+
+/* Chapter order for the home list and cheat sheet: [[chapter, group label or ""], …].
+   D.groups = [{t, ch:[…]}] (Supplements) shows chapters under group headings; chapter numbers and ids do not change. */
+function chOrder(){
+  if (!D.groups) return D.topics.map((_, c) => [c, ""]);
+  const out = [], seen = new Set();
+  D.groups.forEach(g => g.ch.forEach((c, i) => { if (D.topics[c] != null && !seen.has(c)){ seen.add(c); out.push([c, i ? "" : g.t]); } }));
+  let other = true;
+  D.topics.forEach((_, c) => { if (!seen.has(c)){ out.push([c, other ? "Other" : ""]); other = false; } });
+  return out;
+}
+
+/* ---------- chapter ---------- */
+let curCh = 0;
+function openChapter(c, keep){
+  if (wide() && !keep){ const ps = chPts(c); if (ps.length){ const cur = L.id && BY[L.id] && BY[L.id].c === c ? L.id : ps[0].id; return openPoint(cur, "chapter"); } }
+  curCh = c;
+  document.getElementById("chTitle").textContent = `Chapter ${c + 1}: ${D.topics[c]}`;
+  document.getElementById("ptList").innerHTML = chPts(c).map(p =>
+    `<button class="d-box lx-pt${p.id === L.id ? " sel" : ""}" onclick="openPoint('${p.id}','chapter')"><span class="d-row"><span class="lx-n">${c + 1}.${p.d}</span><span class="d-grow"><span class="d-t">${esc(p.t)}</span><span class="d-s">${TAGS[p.tag] || "Core"}</span></span><span class="lx-st${isStudied(p.id) ? " on" : ""}"></span></span></button>`).join("") || `<div class="empty"><b>No points yet</b></div>`;
+  const qn = chQuiz(c).length, best = quizBest()[c];
+  document.getElementById("chQuiz").innerHTML = qn ? `<button class="lx-qbtn" onclick="startQuiz(${c})"><span class="lx-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14"/><path d="M12 17h.01"/></svg></span><span class="d-grow"><span class="d-t">Chapter quiz</span><span class="d-s">${qn} interview questions, mixed${best != null ? " · best " + best + "/" + qn : ""}</span></span><span class="d-chev">›</span></button>` : "";
+  if (!keep) show("chapter");
+}
+
+/* ---------- lesson ---------- */
+const L = { id: null, back: "chapter", tab: "lesson", picked: null };
+function openPoint(id, back){
+  Object.assign(L, { id, back: back || "chapter", tab: "lesson", picked: null, ex: 0, dr: {}, iq: {} });
+  renderLesson();
+  if (wide()) openChapter(BY[id].c, true);
+  document.getElementById("lesson").classList.toggle("lx-fromch", L.back === "chapter");
+  show("lesson");
+}
+function lsBack(){ if (L.back === "cheat") openCheat(); else if (L.back === "review") openReview(); else if (wide()) go("home"); else openChapter(BY[L.id].c); }
+function renderLesson(){
+  const p = BY[L.id], studied = isStudied(p.id);
+  document.getElementById("lsTitle").textContent = `${p.c + 1}.${p.d} ${p.t}`;
+  let h = `<div class="seg lx-tabs"><button class="${L.tab === "lesson" ? "on" : ""}" onclick="lsTab('lesson')">Lesson</button><button class="${L.tab === "cheat" ? "on" : ""}" onclick="lsTab('cheat')">${studied ? "" : "🔒 "}Cheat sheet</button></div>`;
+  if (!studied) h += `<div class="lx-note">Mark this point Studied to unlock its cheat sheet line.</div>`;
+  const chips = [`<span class="chip lx-ask">${TAGS[p.tag] || "Core"}</span>`];
+  if (p.v) chips.push(`<span class="chip">${esc(p.v)}+</span>`);
+  if (newer(p)) chips.push(`<span class="chip nw">Newer</span>`);
+  if (p.l) chips.push(`<span class="chip lv">${LEVEL[p.l] || p.l}</span>`);
+  h += `<div class="chips">${chips.join("")}</div>`;
+  if (L.tab === "cheat"){
+    h += studied ? `<div class="lx-csone"><b>${p.c + 1}.${p.d} ${esc(p.t)}</b>${md(p.x)}</div><div class="lx-h">Key idea</div><div class="lx-key">${md(p.k)}</div>${p.s ? `<div class="lx-h">Say it</div><div class="lx-say">${md(p.s)}</div>` : ""}`
+                 : `<div class="empty"><b>Locked</b>Study the lesson and mark it Studied first.</div>`;
+  } else h += lessonHtml(p);
+  const ps = chPts(p.c), i = ps.indexOf(p);
+  h += `<button class="ok-btn lx-mark${studied ? " done" : ""}" onclick="toggleStudied()">${studied ? "✓ Studied" : "Mark Studied"}</button>`;
+  h += `<div class="nav-row"><button class="nav-btn" ${i ? "" : "disabled"} onclick="openPoint('${i ? ps[i - 1].id : p.id}','${L.back}')">‹ Prev</button><button class="nav-btn" ${i < ps.length - 1 ? "" : "disabled"} onclick="openPoint('${i < ps.length - 1 ? ps[i + 1].id : p.id}','${L.back}')">${i < ps.length - 1 ? `${p.c + 1}.${ps[i + 1].d} ${esc(ps[i + 1].t)} ›` : "End of chapter"}</button></div>`;
+  document.getElementById("lsBody").innerHTML = h;
+}
+function lessonHtml(p){
+  let h = p.q ? `<div class="lx-lead">${md(p.q)}</div>` : "";
+  if (p.pc){
+    h += `<div class="lx-predict"><div class="lx-h lx-blue">Predict first</div>${codeBlock(p.pc)}<div class="lx-opts">`;
+    const order = L.order && L.order.id === p.id ? L.order.o : (L.order = { id: p.id, o: shuffle(p.o.map((_, i) => i)) }).o;
+    h += order.map(i => { const cls = L.picked == null ? "" : i === 0 ? " ok" : i === L.picked ? " no" : ""; return `<button class="lx-opt${cls}" ${L.picked == null ? `onclick="lsPick(${i})"` : "disabled"}>${md(p.o[i])}</button>`; }).join("");
+    h += `</div>${L.picked != null ? `<div class="lx-fb"><b class="${L.picked === 0 ? "r" : "w"}">${L.picked === 0 ? "Right." : "Not quite."}</b> ${md(p.pf || "")}</div>` : ""}</div>`;
+  }
+  h += `<div class="lx-h">Key idea</div><div class="lx-key">${md(p.k)}</div>`;
+  if (p.h) h += `<div class="lx-h">How it works</div><div class="lx-steps">${p.h.map(s => `<div><span>${s[1] ? `<b>${md(s[0])}</b>${md(s[1])}` : md(s[0])}</span></div>`).join("")}</div>`;
+  if (p.tb) h += `<div class="lx-h">${p.tb.length > 4 ? "Compare" : "At a glance"}</div><div class="lx-tw"><table class="lx-tb"><tr>${p.tb[0].map(c => `<th>${md(c)}</th>`).join("")}</tr>${p.tb.slice(1).map(r => `<tr>${r.map(c => `<td>${md(c)}</td>`).join("")}</tr>`).join("")}</table></div>`;
+  if (p.ex || p.xe){
+    const tabs = (p.ex ? [["Basic", p.ex]] : []).concat(p.xe || []), ti = Math.min(L.ex || 0, tabs.length - 1);
+    h += `<div class="lx-h">Example${tabs.length > 1 ? "s" : ""}</div>${tabs.length > 1 ? `<div class="lx-extabs">${tabs.map((t, i) => `<button class="${i === ti ? "on" : ""}" onclick="L.ex=${i};renderLesson()">${esc(t[0])}</button>`).join("")}</div>` : ""}${codeBlock(tabs[ti][1], tabs[ti][0])}`;
+  }
+  if (p.w) h += `<div class="lx-h">Watch out</div><div class="lx-watch">${md(p.w)}</div>`;
+  if (p.i) h += `<div class="lx-h">Investigate</div><div class="lx-try">Change one thing and predict:<ul>${p.i.map(x => `<li>${md(x)}</li>`).join("")}</ul></div>`;
+  if (p.s) h += `<div class="lx-h">Say it</div><div class="lx-say">${md(p.s)}</div>`;
+  if (p.f) h += `<div class="lx-h">Interview follow-ups</div><div class="lx-fu">${p.f.map(x => `<div>${md(x)}</div>`).join("")}</div>`;
+  if (p.lg) h += `<div class="lx-h">Legacy way</div><div class="lx-lg">${md(p.lg)}</div>`;
+  h += `<div class="lx-h">Check yourself</div><div class="lx-chk">${md(p.ck[0])}${L.ckOpen === p.id ? `<div class="lx-ans">${md(p.ck[1])}</div>` : `<button class="lx-rev" onclick="L.ckOpen='${p.id}';renderLesson()">Show answer</button>`}</div>`;
+  if (p.dr) h += `<div class="lx-h">Code drills · ${p.dr.length}</div>${p.dr.map((d, i) => drillHtml(d, i)).join("")}`;
+  const iqs = IQS.filter(q => q.pt === p.id);
+  if (iqs.length) h += `<div class="lx-h">Interview questions · ${iqs.length}</div>${iqs.map(iqHtml).join("")}`;
+  return h;
+}
+/* code drills (DR) — out: pick the output; bug / write: try it, then show the solution. Nothing is graded. */
+const DRN = { out: ["What prints?", "exam style"], bug: ["Fix the bug", "debug"], write: ["Write it", "from memory"] };
+function drillHtml(d, i){
+  const st = (L.dr[i] = L.dr[i] || {});
+  let h = `<div class="lx-predict lx-drill"><div class="lx-drh"><b>${DRN[d.k][0]}</b><span class="chip">${DRN[d.k][1]}</span></div>${d.q ? `<div class="lx-dq">${md(d.q)}</div>` : ""}${codeBlock(d.c)}`;
+  if (d.k === "out"){
+    st.ord = st.ord || shuffle(d.o.map((_, j) => j));
+    h += `<div class="lx-opts">${st.ord.map(j => { const cls = st.p == null ? "" : j === 0 ? " ok" : j === st.p ? " no" : ""; return `<button class="lx-opt${cls}" ${st.p == null ? `onclick="L.dr[${i}].p=${j};renderLesson()"` : "disabled"}>${md(d.o[j])}</button>`; }).join("")}</div>`;
+    if (st.p != null) h += `<div class="lx-fb"><b class="${st.p === 0 ? "r" : "w"}">${st.p === 0 ? "Right." : "Not quite."}</b> ${md(d.fb || "")}</div>`;
+  } else {
+    h += st.open ? `<div class="lx-h">Solution</div>${codeBlock(d.sol)}${d.fb ? `<div class="lx-fb">${md(d.fb)}</div>` : ""}`
+      : `<textarea class="lx-ta" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="${d.k === "bug" ? "Type the fix…" : "Type your code…"}" oninput="L.dr[${i}].t=this.value">${esc(st.t || "")}</textarea><button class="lx-rev" onclick="L.dr[${i}].open=true;renderLesson()">Show solution</button>`;
+  }
+  return h + `</div>`;
+}
+/* interview questions (IQ) with a model answer; the hub's Senior interview prep reuses the same data */
+const IQTAG = { often: "Asked often", follow: "Senior follow-up" };
+function iqAnswer(q){
+  return `<div class="lx-ma"><h5>Short answer</h5>${md(q.a)}${q.e ? `<h5>Explain</h5><ul>${q.e.map(x => `<li>${md(x)}</li>`).join("")}</ul>` : ""}${q.code ? `<h5>Code</h5>${codeBlock(q.code)}` : ""}${q.n ? `<h5>Expect next</h5><ul>${q.n.map(x => `<li>${md(x)}</li>`).join("")}</ul>` : ""}</div>`;
+}
+function iqHtml(q){
+  return `<div class="lx-iq"><div class="chips"><span class="chip lx-ask">${IQTAG[q.tag]}</span><span class="chip lv">${LEVEL[q.l] || q.l}</span></div><b>${md(q.q)}</b>${L.iq[q.id] ? iqAnswer(q) : `<button class="lx-rev" onclick="L.iq['${q.id}']=1;renderLesson()">Show model answer</button>`}</div>`;
+}
+function lsTab(t){ L.tab = t; renderLesson(); }
+function lsPick(i){ L.picked = i; renderLesson(); }
+function toggleStudied(){
+  const p = BY[L.id];
+  if (isStudied(p.id)) setTag(p.id, "new");
+  else { setTag(p.id, "learning"); markStudied(p.id); studyDay(); }
+  renderLesson();
+  if (wide()) openChapter(p.c, true);
+}
+
+/* ---------- cheat sheet ---------- */
+let csMode = "cards";
+function openCheat(){ renderCheat(); show("cheat"); }
+function renderCheat(){
+  document.getElementById("csSeg").innerHTML = `<button class="${csMode === "cards" ? "on" : ""}" onclick="csMode='cards';renderCheat()">Cards</button><button class="${csMode === "full" ? "on" : ""}" onclick="csMode='full';renderCheat()">Full</button>`;
+  document.getElementById("csBody").innerHTML = chOrder().map(([c, g]) => { const t = D.topics[c];
+    const ps = chPts(c); if (!ps.length) return "";
+    return (g ? `<div class="d-lbl lx-grp">${esc(g)}</div>` : "") + `<div class="lx-csg"><div class="d-lbl">${c + 1} · ${esc(t)}</div><div class="d-box lx-cs">${ps.map(p => isStudied(p.id)
+      ? `<button class="lx-csrow" onclick="openPoint('${p.id}','cheat')"><b>${c + 1}.${p.d} ${esc(p.t)}</b>${md(p.x)}${csMode === "full" ? `<span class="lx-csk">${md(p.k)}</span>` : ""}</button>`
+      : `<div class="lx-csrow lock"><b>${c + 1}.${p.d} ${esc(p.t)}</b>🔒 Study it to unlock</div>`).join("")}</div></div>`;
+  }).join("");
+}
+
+/* ---------- look-alikes ---------- */
+const LK = { i: 0, picked: null };
+function openLook(i){ LK.i = i; LK.picked = null; renderLook(); show("look"); }
+function renderLook(){
+  const l = LOOK[LK.i];
+  document.getElementById("lkCount").textContent = (LK.i + 1) + " / " + LOOK.length;
+  let h = `<div class="lx-lead">${esc(l.a)} vs ${esc(l.b)}</div><div class="lx-lk"><div><b>${esc(l.a)}</b>${md(l.ad)}</div><div><b>${esc(l.b)}</b>${md(l.bd)}</div></div>${codeBlock(l.lc)}`;
+  if (l.hook) h += `<div class="lx-hook"><b>Hook:</b> ${md(l.hook)}</div>`;
+  if (l.lq){
+    if (!LK.order || LK.order.i !== LK.i) LK.order = { i: LK.i, o: shuffle([1, 2]) };
+    h += `<div class="lx-h">Quick check</div><div class="lx-q">${md(l.lq[0])}</div><div class="ex-opts">${LK.order.o.map(k => `<button class="ex-opt${LK.picked == null ? "" : k === 1 ? " right" : k === LK.picked ? " wrong" : ""}" ${LK.picked == null ? `onclick="LK.picked=${k};renderLook()"` : "disabled"}>${md(l.lq[k])}</button>`).join("")}</div>`;
+  }
+  h += `<div class="nav-row"><button class="nav-btn" onclick="openLook(${(LK.i - 1 + LOOK.length) % LOOK.length})">‹ Prev pair</button><button class="nav-btn" onclick="openLook(${(LK.i + 1) % LOOK.length})">Next pair ›</button></div>`;
+  document.getElementById("lkBody").innerHTML = h;
+}
+
+/* ---------- chapter quiz (§9) ---------- */
+function shuffle(a){ a = a.slice(); for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+const Q = { c: 0, qs: [], i: 0, right: 0, res: [], picked: null, ticks: [] };
+function startQuiz(c){
+  Object.assign(Q, { shown: false, draft: '', c, qs: shuffle(chQuiz(c)).map(q => Object.assign({}, q, { ord: q.o ? shuffle(q.o.map((_, i) => i)) : null })), i: 0, right: 0, res: [], picked: null, ticks: [] });
+  renderQuiz(); show("quiz");
+}
+function renderQuiz(){
+  const n = Q.qs.length;
+  document.getElementById("qzN").textContent = Math.min(Q.i + 1, n) + " / " + n;
+  document.getElementById("qzR").textContent = Q.right + " right";
+  document.getElementById("qzProg").innerHTML = Q.qs.map((_, i) => `<i class="${Q.res[i] === true ? "on" : Q.res[i] === false ? "no" : ""}"></i>`).join("");
+  const body = document.getElementById("qzBody");
+  if (Q.i >= n){
+    const best = quizBest(); if (best[Q.c] == null || Q.right > best[Q.c]){ best[Q.c] = Q.right; ls.set("quiz_best", best); }
+    const missed = Q.qs.filter((q, i) => Q.res[i] === false && q.pt).map(q => chPts(Q.c).find(p => p.n === q.pt)).filter((p, i, a) => p && a.indexOf(p) === i);
+    body.innerHTML = `<div class="empty"><b>${Q.right} / ${n} right</b>${Q.right === n ? "Clean run." : "Points to revisit:"}</div>${missed.map(p => `<button class="d-box lx-pt" onclick="openPoint('${p.id}','chapter')"><span class="d-row"><span class="lx-n">${p.c + 1}.${p.d}</span><span class="d-grow"><span class="d-t">${esc(p.t)}</span></span><span class="d-chev">›</span></span></button>`).join("")}<button class="ok-btn" onclick="startQuiz(${Q.c})">Try again</button><button class="nav-btn" style="width:100%;margin-top:10px" onclick="openChapter(${Q.c})">Back to chapter</button>`;
+    return;
+  }
+  const q = Q.qs[Q.i], kind = { pick: "Pick one", out: "What prints?", bug: "Spot the bug", explain: "Explain" }[q.k];
+  let h = `<div class="chips"><span class="chip lx-ask">${TAGS[q.tag] || "Asked often"}</span><span class="chip">${kind}</span></div><div class="lx-q">${md(q.q)}</div>${codeBlock(q.qc)}`;
+  const done = Q.res[Q.i] != null;
+  if (q.k === "explain"){
+    h += `<textarea class="ex-in ex-ta" id="qTa" placeholder="Say it out loud or type your answer first…" ${done ? "disabled" : ""}>${esc(Q.draft || "")}</textarea>`;
+    if (!Q.shown && !done) h += `<button class="ok-btn" style="margin-top:12px" onclick="Q.draft=document.getElementById('qTa').value;Q.shown=true;renderQuiz()">Show key points</button>`;
+    else {
+      h += `<div class="lx-h">Tick what you covered</div><div class="lx-kp">${q.kp.map((k, i) => `<button class="${Q.ticks[i] ? "on" : ""}" ${done ? "disabled" : `onclick="Q.draft=document.getElementById('qTa').value;Q.ticks[${i}]=!Q.ticks[${i}];renderQuiz()"`}><i></i>${md(k)}</button>`).join("")}</div>`;
+      if (!done) h += `<button class="ok-btn" style="margin-top:12px" onclick="qExplain()">${Q.ticks.filter(Boolean).length} of ${q.kp.length} covered · Done</button>`;
+    }
+  } else {
+    h += `<div class="ex-opts">${q.ord.map(i => `<button class="ex-opt${!done ? "" : i === 0 ? " right" : i === Q.picked ? " wrong" : ""}" ${done ? "disabled" : `onclick="qPick(${i})"`}>${md(q.o[i])}</button>`).join("")}</div>`;
+  }
+  if (done){
+    const ok = Q.res[Q.i], p = q.pt ? chPts(Q.c).find(x => x.n === q.pt) : null;
+    h += `<div class="ex-fb ${ok ? "ok" : "no"}"><b>${ok ? "Right." : "Not quite."}</b> ${md(q.fb || "")}${p ? `<button class="lx-link" onclick="openPoint('${p.id}','chapter')">Review ${p.c + 1}.${p.d} ${esc(p.t)} ›</button>` : ""}</div><button class="ok-btn ex-next" onclick="Q.i++;Q.picked=null;Q.ticks=[];Q.shown=false;Q.draft='';renderQuiz();window.scrollTo(0,0)">${Q.i + 1 < n ? "Next" : "See result"}</button>`;
+  }
+  body.innerHTML = h;
+}
+function qPick(i){ Q.picked = i; Q.res[Q.i] = i === 0; if (i === 0) Q.right++; renderQuiz(); }
+function qExplain(){ const q = Q.qs[Q.i]; const ok = q.kp.every((_, i) => Q.ticks[i]); Q.res[Q.i] = ok; if (ok) Q.right++; renderQuiz(); }
+function quitQuiz(){ openChapter(Q.c); }
+
+/* ---------- daily review ---------- */
+const R = { q: [], rev: false };
+function openReview(){ R.q = shuffle(dueIds()); R.rev = false; renderReview(); show("review"); }
+/* Mastery and Weak spots (2026-11-19, from the N4 Grammar hub). Read only from tags + srs_history; nothing new is stored.
+   In review = studied points. Known+ = Known or Mastered. Slipping = graded Again in the last 7 days.
+   Weak = graded Again 3+ times ever, or at least once in the last 7 days. */
+function againLog(){ const by = {}, wk = addDays(-6); ls.get("srs_history", []).forEach(h => { if (h.g === "again" && BY[h.i]){ const b = by[h.i] = by[h.i] || { n: 0, recent: false }; b.n++; if (h.d >= wk) b.recent = true; } }); return by; }
+function mastery(){
+  const ids = PTS.filter(p => isStudied(p.id)).map(p => p.id), a = againLog();
+  const known = ids.filter(isKnown).length, mastered = ids.filter(i => tagOf(i) === "mastered").length;
+  return { n: ids.length, pct: ids.length ? Math.round(known / ids.length * 100) : 0, mastered, slip: ids.filter(i => a[i] && a[i].recent).length };
+}
+function weakIds(){ const a = againLog(); return Object.keys(a).filter(i => a[i].n >= 3 || a[i].recent).sort((x, y) => a[y].n - a[x].n); }
+function openWeak(){ R.q = weakIds().slice(0, 10); R.rev = false; renderReview(); show("review"); }
+function openMastery(){ const ids = PTS.filter(p => isStudied(p.id) && !isKnown(p.id)).map(p => p.id); if (!ids.length) return openReview(); R.q = shuffle(ids).slice(0, 15); R.rev = false; renderReview(); show("review"); }
+function renderReview(){
+  const box = document.getElementById("rvCard");
+  document.getElementById("rvCount").textContent = R.q.length ? R.q.length + " left" : "";
+  if (!R.q.length){
+    box.innerHTML = `<div class="empty"><svg viewBox="0 0 64 64" fill="none" stroke="var(--ink)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="32" cy="32" r="22" fill="var(--box)"/><path d="M22 33l7 7 13-15"/></svg><b>All clear</b>${reviewedToday() ? "Reviewed " + reviewedToday() + " points today." : "Nothing due. Mark points Studied to fill tomorrow's review."}</div><button class="ok-btn" onclick="go('home')">Done</button>`;
+    return;
+  }
+  const p = BY[R.q[0]];
+  let h = `<div class="cd"><div class="chips"><span class="chip">${p.c + 1}.${p.d} ${esc(D.topics[p.c])}</span>${p.l ? `<span class="chip lv">${LEVEL[p.l]}</span>` : ""}</div><div class="cd-q">${esc(p.t)}</div>`;
+  if (!R.rev){
+    const cues = [p.ck[0]].concat((p.f || []).slice(0, 2));
+    h += `<div class="lx-cue">Recall before you look:<ul>${cues.map(c => `<li>${md(c)}</li>`).join("")}</ul></div><button class="reveal-btn" onclick="R.rev=true;renderReview()">Show point</button></div>`;
+  } else {
+    h += `<div class="lx-key" style="margin-top:10px">${md(p.k)}</div>`;
+    if (p.h) h += `<div class="lx-steps" style="margin-top:10px">${p.h.map(s => `<div><span>${s[1] ? `<b>${md(s[0])}</b>${md(s[1])}` : md(s[0])}</span></div>`).join("")}</div>`;
+    if (p.w) h += `<div class="lx-watch" style="margin-top:10px">${md(p.w)}</div>`;
+    h += `<div class="lx-chk" style="margin-top:10px">${md(p.ck[0])}<div class="lx-ans">${md(p.ck[1])}</div></div><button class="lx-link" onclick="openPoint('${p.id}','review')">Open full lesson ›</button></div>`;
+    h += `<div class="grade"><button class="g-again" onclick="rvGrade('again')">Again<small>1 day</small></button><button class="g-good" onclick="rvGrade('good')">Good<small>${nextDays(p, 1)}</small></button><button class="g-easy" onclick="rvGrade('easy')">Easy<small>${nextDays(p, 2)}</small></button></div>`;
+  }
+  box.innerHTML = h;
+}
+function nextDays(p, inc){ const s = (ls.get("srs_sched", {})[p.id] || { s: 0 }).s; const d = STEPS[Math.min(STEPS.length - 1, s + inc)]; return d + (d === 1 ? " day" : " days"); }
+function rvGrade(g){ const id = R.q.shift(); grade(BY[id], g); if (g === "again") R.q.push(id); R.rev = false; renderReview(); window.scrollTo(0, 0); }
+function rvInfoHtml(){
+  return `<ul><li>Marking a point <b>Studied</b> puts it in review tomorrow.</li>
+    <li>Review shows only the title and recall cues. Answer in your head, then open the point.</li>
+    <li><b>Good</b> moves it one step: ${STEPS.join(" → ")} days. <b>Easy</b> moves two.</li>
+    <li>Step ${KNOWN_STEP + 1}+ = <b>Known</b>, step ${MASTER_STEP + 1}+ = <b>Mastered</b>.</li>
+    <li><b>Again</b> sends it back to 1 day and shows it once more today.</li></ul>`;
+}
+
+/* ---------- references (§7) ---------- */
+function renderRefs(){
+  const set = workSet();
+  const src = D.refs.map(r => `<li><a href="${r.url}" target="_blank" rel="noopener">${esc(r.t)}</a><span class="rid">${r.id}</span>${r.note ? " — " + esc(r.note) : ""}</li>`).join("");
+  const li = a => (a || []).map(x => `<li>${md(x)}</li>`).join("");
+  const why = D.why ? `<h2>Why this deck</h2><div class="lx-why">${md(D.why)}</div><ul>${li(D.covers)}</ul>${D.map ? `<h2>Exam and interview map</h2><ul>${li(D.map)}</ul>` : ""}${D.checked ? `<h2>How this content was checked</h2><ul>${li(D.checked)}</ul>` : ""}` : "";
+  document.getElementById("refBody").innerHTML = why + `
+    <h2>Sources</h2><ul>${src}</ul>
+    <h2>How a lesson is built</h2><ul>
+      <li><b>Predict first</b>: guess before you're taught (PRIMM's first step; the pretesting effect).</li>
+      <li><b>Key idea</b> and labelled <b>How it works</b> steps (subgoal labels help you reuse a procedure).</li>
+      <li><b>Watch out</b>, <b>Investigate</b> (change one thing and predict), <b>Say it</b> (self-explanation).</li>
+      <li><b>Interview follow-ups</b>: the questions an interviewer asks next.</li>
+      <li><b>Check yourself</b>: retrieval practice; Daily Review reuses it as the cue.</li>
+      <li><b>Code drills</b>: predict the output, fix a bug, or write it from memory, then compare with the solution.</li>
+      <li><b>Interview questions</b>: say your answer out loud, then open the model answer. The hub's Senior interview prep drills the same questions.</li></ul>
+    <h2>Chapter quiz</h2><ul>
+      <li>Questions from public interview reports (<i>Asked often</i>), follow-ups a senior interviewer adds (<i>Senior follow-up</i>), and code reading.</li>
+      <li>Mixed order across the chapter (interleaving). A miss links to the point that teaches it.</li>
+      <li><b>Explain</b> questions: answer, then tick the key points you covered — all ticked counts as right.</li>
+      <li>The quiz never changes review dates. Your best score shows on the chapter.</li></ul>
+    <h2>Research behind it</h2><ul>
+      <li>Roediger & Karpicke (2006) — retrieval practice. Cepeda et al. (2006) — spacing.</li>
+      <li>Sentance, Waite & Kallia (2019) — PRIMM. Margulieux & Catrambone — subgoal labels.</li>
+      <li>Chi et al. (1994) — self-explanation. Rohrer & Taylor (2007) — interleaving.</li>
+      <li>Schwartz & Bransford (1998) — contrasting cases (Look-alikes).</li></ul>
+    <h2>Versions</h2><ul>
+      <li>At work: Java ${set.java || "—"} · Spring Boot ${set.boot || "—"} · DB ${set.sql || "—"} (hub Settings).</li>
+      <li>Nothing is hidden by version. Points newer than your work stack get a <i>Newer</i> chip; <b>Legacy way</b> shows the older approach.</li></ul>
+    <h2>Changes</h2><ul>${(D.changes || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>`;
+}
+
+let wasWide = wide();
+window.addEventListener("resize", () => { const w = wide(); if (w !== wasWide){ wasWide = w; const a = document.querySelector(".screen.active"); if (a && (a.id === "lesson" || a.id === "chapter") && L.id){ w ? openPoint(L.id, L.back) : show("lesson"); } } });
+window.addEventListener("message", e => {
+  if (e.data === "javahub:refresh"){ go("home"); }
+  else if (typeof e.data === "string" && e.data.startsWith("javahub:look:")) applyLook(e.data.slice(13));
+  else if (typeof e.data === "string" && e.data.startsWith("javahub:open:") && BY[e.data.slice(13)]) openPoint(e.data.slice(13), "chapter");
+});
+function applyLook(l){
+  l = l || "default";
+  const url = (D.lookFonts || {})[l];       /* the hub passes each look's web-font URL; loaded on first use */
+  if (url && !document.getElementById("lkfont-" + l)){
+    const el = document.createElement("link"); el.rel = "stylesheet"; el.id = "lkfont-" + l; el.href = url; document.head.appendChild(el);
+  }
+  document.documentElement.dataset.look = l;
+}
+applyLook(D.look);
+renderHome();
+if (D.start && BY[D.start]) openPoint(D.start, "chapter");
+<\/script>
+</body>
+</html>

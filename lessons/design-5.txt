@@ -1,0 +1,247 @@
+// System Design deck additions, round 3 (2026-11-12): code and design drills (DR) for every chapter, plus scenario questions.
+// The Java retry and cache snippets were run on JDK 21; Spring and SQL snippets were not.
+
+@ 0
+AT: 2
+DR: write : Sketch hexagonal structure in code: a `PlaceOrder` use case that depends on ports for persistence and payment, with no framework types.
+DS:
+```
+// domain + application (no Spring, no JPA)
+public interface OrderRepository {   // outbound port
+    void save(Order order);
+}
+public interface PaymentGateway {   // outbound port
+    PaymentResult charge(Money amount);
+}
+
+public class PlaceOrder {                                                 // use case (inbound port)
+    private final OrderRepository orders;
+    private final PaymentGateway payments;
+    public PlaceOrder(OrderRepository orders, PaymentGateway payments) {
+        this.orders = orders;
+        this.payments = payments;
+    }
+    public Order handle(NewOrder cmd) {
+        Order order = Order.create(cmd);
+        if (!payments.charge(order.total()).ok()) throw new PaymentDeclined();
+        orders.save(order);
+        return order;
+    }
+}
+
+// adapters (outside): JpaOrderRepository implements OrderRepository,
+// StripeGateway implements PaymentGateway, OrderController calls PlaceOrder
+```
+DF: Dependencies point inwards. The use case is tested with fakes for the two ports; swapping the database or the payment provider touches only an adapter.
+
+AT: 4
+DR: write : You must replace one module of a legacy monolith, `invoicing`, without a big-bang release. List the steps of a strangler-fig migration.
+DS:
+```
+1. Put a routing layer in front (gateway or a facade inside the monolith) so /invoices/** can be sent to either implementation.
+2. Build the new invoicing service behind an anti-corruption layer that translates the legacy model.
+3. Run both: route a small share of traffic (or one tenant) to the new service; compare results.
+4. Migrate data: new service owns new invoices; backfill old ones; keep the legacy tables read-only.
+5. Move all traffic, watch error and latency dashboards, keep the switch for rollback.
+6. Delete the legacy invoicing code and tables once nothing reads them.
+```
+DF: Each step is releasable and reversible. The routing layer is what makes the cut-over a configuration change instead of a deployment.
+
+@ 1
+AT: 2
+DR: write : Model an `Order` aggregate that protects its own rules: items can only be added while the order is a draft, and the total is always consistent.
+DS:
+```
+public class Order {                                   // aggregate root
+    private final OrderId id;
+    private final List<OrderLine> lines = new ArrayList<>();
+    private Status status = Status.DRAFT;
+
+    public void addItem(ProductId product, int qty, Money unitPrice) {
+        if (status != Status.DRAFT) throw new IllegalStateException("order is " + status);
+        if (qty <= 0) throw new IllegalArgumentException("qty must be positive");
+        lines.add(new OrderLine(product, qty, unitPrice));     // refer to Product by id only
+    }
+    public Money total() {
+        return lines.stream().map(OrderLine::subtotal).reduce(Money.ZERO, Money::add);
+    }
+    public void place() {
+        if (lines.isEmpty()) throw new IllegalStateException("empty order");
+        status = Status.PLACED;
+    }
+    public List<OrderLine> lines() {   // no outside mutation
+        return List.copyOf(lines);
+    }
+}
+```
+DF: No setters: every change goes through a method that enforces the invariants. Other aggregates are referenced by id, and the internal list is never exposed.
+
+@ 2
+AT: 5
+DR: write : Write the table and the two code steps of a transactional outbox for an `OrderPlaced` event.
+DS:
+```
+CREATE TABLE outbox (
+    id           BIGINT PRIMARY KEY,
+    aggregate_id VARCHAR(64)  NOT NULL,
+    type         VARCHAR(100) NOT NULL,
+    payload      TEXT         NOT NULL,       -- JSON
+    created_at   TIMESTAMP    NOT NULL,
+    sent_at      TIMESTAMP
+);
+
+-- 1. in the SAME transaction as the business change
+INSERT INTO orders (...) VALUES (...);
+INSERT INTO outbox (id, aggregate_id, type, payload, created_at) VALUES (?, ?, 'OrderPlaced', ?, ?);
+
+-- 2. a relay (poller or CDC) publishes and marks rows
+SELECT * FROM outbox WHERE sent_at IS NULL ORDER BY id FETCH FIRST 100 ROWS ONLY FOR UPDATE SKIP LOCKED;
+-- publish each to the broker, then:
+UPDATE outbox SET sent_at = ? WHERE id = ?;
+```
+DF: The event row commits or rolls back with the order. The relay can crash after publishing and before marking, so delivery is at-least-once and consumers must be idempotent.
+
+AT: 4
+DR: write : Outline an orchestrated saga for "place order" across Order, Payment and Inventory services, with the compensation for each step.
+DS:
+```
+Step                          On failure, compensate with
+1. Order: create (PENDING)    Order: mark CANCELLED
+2. Inventory: reserve stock   Inventory: release reservation
+3. Payment: charge            Payment: refund
+4. Order: mark CONFIRMED      (last step; nothing after it)
+
+Orchestrator state is persisted after every step, each command carries an idempotency key,
+and each step has a timeout: no reply means retry, then compensate in reverse order.
+```
+DF: Compensations are business actions, not rollbacks, and must themselves be retryable. The user sees PENDING until the saga finishes.
+
+@ 3
+AT: 1
+DR: write : Make `POST /payments` idempotent with an `Idempotency-Key` header. Show the table constraint and the service logic.
+DS:
+```
+CREATE TABLE payment_request (
+    idem_key    VARCHAR(64) PRIMARY KEY,          -- the unique constraint does the work
+    request_hash VARCHAR(64) NOT NULL,
+    response    TEXT,
+    created_at  TIMESTAMP NOT NULL
+);
+
+@Transactional
+public PaymentResponse pay(String key, PaymentRequest req) {
+    Optional<PaymentRecord> seen = requests.findById(key);
+    if (seen.isPresent()) {
+        if (!seen.get().sameRequest(req)) throw new ConflictException("key reused with a different body");
+        return seen.get().response();              // replay the first answer
+    }
+    requests.insert(key, hash(req));               // a concurrent duplicate fails here on the primary key
+    PaymentResponse res = doPayment(req);
+    requests.saveResponse(key, res);
+    return res;
+}
+```
+DF: The primary key makes two simultaneous requests with the same key impossible: one inserts, the other gets a constraint violation and retries into the "seen" branch.
+
+AT: 2
+DR: write : Write a generic retry helper with exponential backoff and full jitter.
+DS:
+```
+static <T> T retry(Supplier<T> call, int maxAttempts, long baseMillis) throws InterruptedException {
+    RuntimeException last = null;
+    for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+            return call.get();
+        } catch (RuntimeException e) {
+            last = e;
+            if (attempt == maxAttempts) break;
+            long cap = baseMillis * (1L << (attempt - 1));               // 100, 200, 400, …
+            Thread.sleep(ThreadLocalRandom.current().nextLong(cap + 1)); // full jitter: 0..cap
+        }
+    }
+    throw last;
+}
+```
+DF: Jitter spreads retries out so clients do not all hit the recovering service at the same instant. Retry only idempotent calls, and only errors that can succeed later (timeouts, 503), never a 400.
+
+@ 4
+AT: 1
+DR: write : Implement cache-aside for `findProduct(id)` and say what `update` must do.
+DS:
+```
+class ProductCache {
+    private final Map<Long, Product> cache = new ConcurrentHashMap<>();
+    private final ProductRepository repo;
+    ProductCache(ProductRepository repo) {
+        this.repo = repo;
+    }
+
+    Product findProduct(long id) {
+        return cache.computeIfAbsent(id, repo::load);     // miss: load once, then store
+    }
+    void update(Product p) {
+        repo.save(p);                                     // 1. write the database
+        cache.remove(p.id());                             // 2. evict, do not overwrite
+    }
+}
+```
+DF: Evicting after the database write avoids two racing updates leaving an old value in the cache. A real cache also needs a size limit and a TTL; `computeIfAbsent` gives per-key loading, which prevents a stampede on one key.
+
+AT: 3
+DR: write : Write the Redis logic for a fixed-window rate limit of 100 requests per minute per API key, and name its weakness.
+DS:
+```
+key = "rl:" + apiKey + ":" + (epochSeconds / 60)
+count = INCR key                 # atomic
+if count == 1: EXPIRE key 60
+if count > 100: reject with 429 and Retry-After
+```
+DF: `INCR` is atomic, so all instances share one accurate counter. Weakness: a client can send 100 requests at the end of one window and 100 at the start of the next. A sliding window or token bucket smooths that.
+
+@ 5
+AT: 3
+DR: write : Make a Kafka consumer of `PaymentCaptured` events safe against redelivery.
+DS:
+```
+@KafkaListener(topics = "payments")
+@Transactional
+public void on(PaymentCaptured event) {
+    if (processed.existsById(event.eventId())) return;        // already handled: skip
+    processed.save(new ProcessedEvent(event.eventId()));      // unique key on event id
+    orders.markPaid(event.orderId());
+}
+// offsets are committed after the method returns; a crash before that redelivers the event,
+// and the unique key turns the second attempt into a no-op
+```
+DF: At-least-once delivery plus an idempotent handler gives exactly-once effect. Recording the event id and the business change in one database transaction is the important part.
+
+@ 6
+AT: 2
+DR: write : Design the REST endpoints for orders and their items: create, read one, list with paging and a status filter, cancel, add an item.
+DS:
+```
+POST   /orders                         201 + Location: /orders/{id}
+GET    /orders/{id}                    200, or 404
+GET    /orders?status=PAID&page=0&size=20&sort=createdAt,desc     200 with page metadata
+POST   /orders/{id}/cancellation       200 (or 409 if already shipped)   # an action as a sub-resource
+POST   /orders/{id}/items              201
+DELETE /orders/{id}/items/{itemId}     204
+```
+DF: Nouns for resources, HTTP methods for the verb, plural collection names, filters and paging in the query string. A state change that is more than a field update becomes its own sub-resource.
+
+@ 7
+AT: 1
+IQ: often : S : In a design interview, how do you handle a requirement you do not know how to solve?
+IA: Say so, reason from what you do know, state your assumptions, and propose how you would find out. Interviewers grade the reasoning, not recall.
+IE: Break the problem down and solve the parts you can; mark the unknown part clearly.
+IE: Offer two options with trade-offs rather than one guess.
+IE: Ask a clarifying question: the constraint often turns out to be smaller than it sounded.
+IN: What would you prototype first to remove the risk?
+
+AT: 5
+IQ: often : S : Design a scheduled job that must run exactly once across several application instances.
+IA: Make the instances compete for a lock in shared storage, and make the job idempotent in case the lock holder dies half-way.
+IE: A database lock table with an expiry (ShedLock), a `SELECT … FOR UPDATE SKIP LOCKED` job table, or leader election.
+IE: The lock needs a time-out longer than the job, and the job must be safe to re-run.
+IE: For heavy work, split into small items on a queue so several workers share it.
+IN: What happens if the job takes longer than its schedule interval?

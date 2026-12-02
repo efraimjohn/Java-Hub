@@ -1,0 +1,1225 @@
+// Supplements deck — Tools & web stack. One chapter per subdeck:
+// 0 bash · 1 git · 2 Docker · 3 nginx · 4 JSON · 5 XML · 6 HTML · 7 CSS · 8 TypeScript · 9 Angular · 10 Node.js
+// Each subdeck: what it is and its uses → everyday commands → a workflow → traps. Never put a pipe character in a T row.
+
+@ 0
+## bash: what it is and when you use it
+TAG: core
+L: M
+K: bash is the default Linux shell: a command interpreter and a small scripting language. You use it on every server, container and CI job.
+H: Run: start programs, chain them with pipes, redirect their input and output.
+H: Inspect: read logs, find files, check processes, ports and disk.
+H: Automate: deploy scripts, cron jobs, CI steps, container entrypoints.
+T: Piece | Meaning
+T: `$VAR`, `${VAR:-default}` | Variable, with a fallback
+T: `$?` | Exit code of the last command (0 = success)
+T: `>` `>>` `2>&1` | Overwrite, append, send errors to the same place
+T: `&&` and `;` | Run next only on success; run next regardless
+T: `$(cmd)` | Use a command's output as a value
+W: Always quote variables: `"$FILE"`. Unquoted values split on spaces and break on file names like `my report.txt`.
+CK: What does exit code 0 mean, and where do you read it? || Success. Read it from `$?` right after the command.
+X: Shell + scripting. `$?` exit code (0 ok), `>` `>>` `2>&1` redirects, `$(cmd)` substitution, quote `"$VAR"`.
+R: bash
+
+## bash: everyday commands
+TAG: often
+L: M
+K: A dozen commands cover most server work: move around, read files, search text, check what is running.
+T: Command | What it does
+T: `ls -lah` | List files with sizes and hidden files
+T: `cd -` | Jump back to the previous directory
+T: `tail -f app.log` | Follow a log as it grows
+T: `less +G app.log` | Open a big file at the end, scroll and search with `/`
+T: `grep -rn "Timeout" src/` | Search text recursively with line numbers
+T: `find . -name "*.jar" -mtime -1` | Find files by name and age
+T: `ps aux` and `top` | Running processes and live CPU or memory
+T: `ss -ltnp` | Which process listens on which port
+T: `df -h` and `du -sh *` | Disk free; size of each folder
+T: `chmod +x run.sh` | Make a script executable
+T: `curl -i localhost:8080/actuator/health` | Call an HTTP endpoint and show headers
+T: `kill -15 PID` then `kill -9 PID` | Ask a process to stop; force it only if it ignores you
+W: `kill -9` gives the JVM no chance to run shutdown hooks. Try `-15` (SIGTERM) first.
+CK: Which command shows what is listening on port 8080? || `ss -ltnp` (or `lsof -i :8080`), then read the PID.
+X: `tail -f`, `grep -rn`, `find -name`, `ps aux`, `ss -ltnp`, `df -h`, `du -sh`, `curl -i`, `kill -15` before `-9`.
+R: bash
+
+## bash: pipes and log digging
+TAG: often
+L: M
+K: A pipe sends one command's output into the next. Small tools chained together answer most "what happened in prod" questions.
+EX:
+```
+# top 5 error messages in a log
+grep "ERROR" app.log | cut -d' ' -f5- | sort | uniq -c | sort -rn | head -5
+
+# requests per status code from an access log
+awk '{print $9}' access.log | sort | uniq -c | sort -rn
+
+# find a Java process and its start flags
+ps aux | grep '[j]ava'
+
+# replace a value in a config file, keeping a backup
+sed -i.bak 's/localhost:5432/db:5432/' application.properties
+```
+H: grep: keep lines that match.
+H: cut, awk: pick columns.
+H: sort, uniq -c: count duplicates. `uniq` needs sorted input.
+H: head, tail: keep the first or last lines.
+W: `uniq` only collapses adjacent lines. Without `sort` first, the counts are wrong.
+CK: Why sort before `uniq -c`? || `uniq` only merges adjacent duplicate lines.
+X: `grep | cut/awk | sort | uniq -c | sort -rn | head`. `uniq` needs sorted input. `sed -i.bak` edits in place with a backup.
+R: bash
+
+## bash: a safe script
+TAG: core
+L: S
+K: Start scripts with `set -euo pipefail` so they stop at the first error instead of carrying on with bad state.
+EX:
+```
+#!/usr/bin/env bash
+set -euo pipefail          # -e stop on error, -u unset var is an error, pipefail = a pipe fails if any part fails
+
+APP="${1:?usage: deploy.sh <jar>}"
+PORT="${PORT:-8080}"
+
+if [[ ! -f "$APP" ]]; then
+  echo "missing $APP" >&2
+  exit 1
+fi
+
+for host in app1 app2; do
+  scp "$APP" "$host:/opt/app/" && ssh "$host" "systemctl restart app"
+done
+echo "deployed $APP on port $PORT"
+```
+W: Without `pipefail`, `mvn test | tee log` reports success even when Maven fails, because only `tee`'s exit code counts.
+CK: What do `-e`, `-u` and `pipefail` each do? || Stop on a failing command; treat an unset variable as an error; make a pipeline fail if any command in it fails.
+X: `set -euo pipefail`. `"${1:?msg}"` required arg, `${VAR:-default}`, `[[ -f file ]]`, errors to `>&2`, `exit 1`.
+R: bash
+
+QZ: pick : often : A deploy script runs `mvn package | tee build.log` and continues after a failed build. What fixes it?
+QO: `set -o pipefail` || `set -x` || Run it with `sudo` || Add `2>&1`
+QF: A pipeline's exit code is the last command's (`tee`) unless `pipefail` is set.
+QP: 4
+QZ: pick : often : You need to follow a log while the app runs. Which command?
+QO: `tail -f app.log` || `cat app.log` || `head app.log` || `grep -c app.log`
+QF: `tail -f` keeps the file open and prints new lines.
+QP: 2
+QZ: pick : code : What does `2>&1` do?
+QO: Sends stderr to wherever stdout goes || Sends stdout to a file named 1 || Runs the command twice || Discards all output
+QF: File descriptor 2 is stderr, 1 is stdout.
+QP: 1
+QZ: pick : follow : The app must shut down cleanly. Which signal do you send first?
+QO: SIGTERM (`kill -15`) || SIGKILL (`kill -9`) || SIGHUP (`kill -1`) || SIGSTOP
+QF: SIGTERM lets the JVM run shutdown hooks; SIGKILL cannot be caught.
+QP: 2
+
+@ 1
+## git: what it is and when you use it
+TAG: core
+L: M
+K: git is distributed version control: every clone holds the full history. Commits form a graph, and a branch is only a movable pointer to a commit.
+H: Collaborate: branches, pull requests, code review.
+H: Release: tags, release branches, hotfixes.
+H: Recover: find when a bug came in, undo a change, get lost work back.
+T: Area | Holds
+T: Working tree | Your files as edited
+T: Index (staging) | What the next commit will contain
+T: Local repository | Commits and branches on your machine
+T: Remote (`origin`) | The shared copy you push to and fetch from
+CK: What is a branch, physically? || A pointer (a small file holding a commit hash) that moves forward when you commit.
+X: Distributed VCS. Commits = graph, branch = pointer. Working tree → index → local repo → remote.
+R: git
+
+## git: everyday commands
+TAG: often
+L: M
+K: Most days need about ten commands: branch, stage, commit, sync, and look at history.
+T: Command | What it does
+T: `git status -sb` | Short status with the branch line
+T: `git switch -c feat/x` | Create a branch and move to it
+T: `git add -p` | Stage changes hunk by hunk
+T: `git commit -m "msg"` | Commit what is staged
+T: `git commit --amend` | Fix the last commit (message or content)
+T: `git fetch` then `git pull --rebase` | Get remote commits; replay yours on top
+T: `git push -u origin feat/x` | Publish the branch and track it
+T: `git log --oneline --graph -15` | Compact history with the branch shape
+T: `git diff --staged` | What will go into the next commit
+T: `git stash` and `git stash pop` | Park work in progress and bring it back
+T: `git restore file` and `git restore --staged file` | Drop local edits; unstage
+W: `git pull` is `fetch` + `merge`. On a busy branch it litters history with merge commits; many teams set `pull.rebase true`.
+CK: What are the two steps inside `git pull`? || `git fetch`, then `git merge` (or rebase with `--rebase`).
+X: `switch -c`, `add -p`, `commit --amend`, `pull --rebase`, `push -u`, `log --oneline --graph`, `stash`, `restore`.
+R: git
+
+## git: merge, rebase and cleaning up before a PR
+TAG: often
+L: S
+K: Merge joins two histories with a merge commit. Rebase replays your commits on top of another branch, giving a straight line but new commit hashes.
+T: | Merge | Rebase
+T: History | Keeps what really happened | Linear, rewritten
+T: Hashes | Unchanged | New for every replayed commit
+T: Safe on shared branches | Yes | No
+T: Typical use | Bringing a feature into `main` | Updating your own feature branch
+EX:
+```
+git fetch origin
+git rebase origin/main          # replay my commits on the latest main
+git rebase -i origin/main       # squash, reword, reorder before the PR
+git push --force-with-lease     # update my remote branch safely
+```
+W: Never rebase a branch other people have pulled. Use `--force-with-lease`, not `--force`: it refuses to overwrite commits you have not seen.
+F: When would you choose squash merge?
+F: How do you resolve a conflict in the middle of a rebase?
+CK: Why is rebasing a shared branch dangerous? || It rewrites commit hashes, so everyone else's history no longer matches the remote.
+X: Merge keeps history, rebase rewrites it linear. Rebase only your own branch. `rebase -i` to squash, `push --force-with-lease`.
+R: git
+
+## git: undo and recover
+TAG: often
+L: S
+K: Almost nothing is lost in git. Pick the undo by one question: has the commit been pushed and shared?
+T: Situation | Command
+T: Undo a pushed commit | `git revert <sha>` (adds a new commit)
+T: Undo last local commit, keep changes | `git reset --soft HEAD~1`
+T: Throw away local commits and changes | `git reset --hard origin/main`
+T: Recover after a bad reset or rebase | `git reflog`, then `git reset --hard <sha>`
+T: Copy one commit to another branch | `git cherry-pick <sha>`
+T: Find the commit that broke it | `git bisect start`, `bad`, `good <sha>`
+T: Who changed this line | `git blame -L 40,60 File.java`
+W: `reset --hard` deletes uncommitted work for good. Committed work stays reachable through the reflog for about 90 days.
+F: Explain `git bisect` to a junior.
+CK: A bad commit is already on `main` and others have pulled. How do you undo it? || `git revert <sha>`: it adds an inverse commit and keeps history intact.
+X: Pushed → `revert`. Local → `reset --soft/--hard`. Lost → `reflog`. One commit → `cherry-pick`. Hunt a bug → `bisect`.
+R: git
+
+QZ: pick : often : You committed to `main` locally by mistake and have not pushed. How do you move the commit to a new branch?
+QO: `git switch -c feat/x`, then on main `git reset --hard origin/main` || `git revert HEAD` || `git push --force` || Delete the repository and clone again
+QF: The new branch keeps the commit; main goes back to the remote state.
+QP: 4
+QZ: pick : often : What is the difference between `git fetch` and `git pull`?
+QO: fetch downloads only; pull also merges or rebases into your branch || fetch is for tags only || pull never changes local files || They are the same
+QF: Fetch updates the remote-tracking branches and leaves your work alone.
+QP: 2
+QZ: pick : follow : After `git reset --hard` you realise you needed those commits. What now?
+QO: `git reflog` to find the hash, then reset or branch to it || Nothing, they are gone || `git stash pop` || `git clean -fd`
+QF: The reflog records where HEAD has been, even for commits no branch points to.
+QP: 4
+QZ: pick : follow : Why `--force-with-lease` instead of `--force`?
+QO: It refuses to overwrite remote commits you have not fetched || It is faster || It also pushes tags || It skips hooks
+QF: It protects a teammate's push made after your last fetch.
+QP: 3
+QZ: explain : often : Merge or rebase: how do you decide?
+QK: Rebase my own unpublished branch to keep history linear || Merge (or squash-merge) into shared branches || Never rewrite history others have pulled || Follow the team convention
+QP: 3
+
+@ 2
+## Docker: what it is and when you use it
+TAG: core
+L: M
+K: Docker packages an app with its runtime and dependencies into an image. A container is a running instance of an image: an isolated process, not a virtual machine.
+H: Ship: the same image runs on a laptop, in CI and in production.
+H: Develop: start a database, Kafka or Redis locally in seconds.
+H: Test: Testcontainers starts real dependencies for integration tests.
+T: Term | Meaning
+T: Image | Read-only layers plus metadata; built from a Dockerfile
+T: Container | A running (or stopped) instance of an image
+T: Registry | Where images are stored (Docker Hub, ECR, Harbor)
+T: Volume | Data that outlives the container
+T: Tag | A name for an image version, e.g. `app:1.4.2`
+W: A container is not a VM: it shares the host kernel. Data written inside it is gone when the container is removed, unless it is in a volume.
+CK: Image vs container? || An image is the built, read-only package; a container is a running instance of it.
+X: Image = built layers, container = running instance, registry stores images, volume keeps data. Shares the host kernel.
+R: docker
+
+## Docker: everyday commands
+TAG: often
+L: M
+K: Build, run, look inside, clean up.
+T: Command | What it does
+T: `docker build -t app:1.0 .` | Build an image from the Dockerfile here
+T: `docker run -d -p 8080:8080 --name app app:1.0` | Run in the background; host port to container port
+T: `docker ps -a` | List containers, including stopped ones
+T: `docker logs -f app` | Follow a container's output
+T: `docker exec -it app sh` | Open a shell inside a running container
+T: `docker stop app` and `docker rm app` | Stop, then remove
+T: `docker images` and `docker rmi app:1.0` | List and delete images
+T: `docker compose up -d` and `down` | Start or stop the stack in `compose.yaml`
+T: `docker inspect app` | Full config: env, mounts, network
+T: `docker system prune` | Remove stopped containers, unused networks and dangling images
+W: `-p host:container`. `-p 8081:8080` means the app still listens on 8080 inside; you reach it on 8081.
+CK: How do you get a shell inside a running container named `app`? || `docker exec -it app sh` (or `bash` if the image has it).
+X: `build -t`, `run -d -p host:container`, `ps -a`, `logs -f`, `exec -it … sh`, `compose up -d`, `system prune`.
+R: docker
+
+## Docker: a Dockerfile for a Spring Boot app
+TAG: often
+L: S
+K: Use a multi-stage build: compile in a JDK image, run in a small JRE image. Order the steps so the slow layers are cached.
+EX:
+```
+# build stage
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /src
+COPY pom.xml .
+RUN mvn -q dependency:go-offline        # cached until pom.xml changes
+COPY src ./src
+RUN mvn -q package -DskipTests
+
+# run stage
+FROM eclipse-temurin:21-jre
+WORKDIR /app
+COPY --from=build /src/target/app.jar app.jar
+RUN useradd -r app
+USER app
+EXPOSE 8080
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]
+```
+H: Layers: each instruction is a cached layer; a change invalidates every layer after it.
+H: Order: copy `pom.xml` and resolve dependencies before copying the source.
+H: Size and safety: JRE base image, non-root user.
+H: Memory: the JVM reads the container limit; set the heap as a percentage.
+W: `ENTRYPOINT java -jar app.jar` (shell form) makes `sh` PID 1, so SIGTERM never reaches the JVM. Use the JSON array form.
+F: Why does the order of COPY lines matter?
+CK: Why copy `pom.xml` before the source? || Dependency download is then cached and reruns only when the pom changes.
+X: Multi-stage: JDK builds, JRE runs. Copy pom first for cache. Non-root `USER`. Exec-form `ENTRYPOINT`. `MaxRAMPercentage`.
+R: docker
+
+## Docker: compose for local development
+TAG: core
+L: M
+K: Compose describes a group of containers in one YAML file: the app, its database, a broker. One command starts them on a shared network.
+EX:
+```
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: secret
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    ports: ["5432:5432"]
+  app:
+    build: .
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/postgres
+    depends_on: [db]
+    ports: ["8080:8080"]
+volumes:
+  dbdata:
+```
+W: Inside the compose network the app reaches the database at host `db`, not `localhost`. `localhost` in a container means that container.
+W: `depends_on` waits for the container to start, not for the database to accept connections. Add a healthcheck or retry.
+CK: Inside the app container, what host name reaches the database service? || The service name, here `db`.
+X: Services share a network and find each other by service name. Named volumes keep data. `depends_on` ≠ ready.
+R: docker
+
+QZ: pick : often : The app in a container cannot reach the database on `localhost:5432`. Both run in compose. Why?
+QO: `localhost` is the app container itself; use the service name || The port must be 5433 || Compose blocks databases || The image has no network
+QF: Each container has its own network namespace; services resolve by name.
+QP: 4
+QZ: pick : often : What is the difference between an image and a container?
+QO: An image is the built package; a container is a running instance of it || A container is a compressed image || Images run, containers are stored || None
+QF: One image can start many containers.
+QP: 1
+QZ: pick : follow : Every code change redownloads all Maven dependencies during `docker build`. What do you change?
+QO: Copy `pom.xml` and resolve dependencies before copying the source || Use a bigger base image || Add `--no-cache` || Remove the build stage
+QF: Layer caching: an unchanged `COPY pom.xml` keeps the dependency layer.
+QP: 3
+QZ: pick : follow : `docker stop` takes 10 seconds and the app loses in-flight requests. A likely cause?
+QO: Shell-form ENTRYPOINT, so SIGTERM never reaches the JVM || The image is too large || The port is not exposed || The volume is read-only
+QF: With `sh` as PID 1 the JVM is killed after the grace period instead of shutting down.
+QP: 3
+
+@ 3
+## nginx: what it is and when you use it
+TAG: core
+L: M
+K: nginx is a web server most often used as a reverse proxy: it takes client requests and forwards them to your app servers.
+H: Reverse proxy: one public address in front of Spring Boot instances.
+H: TLS termination: HTTPS ends at nginx; the app speaks plain HTTP behind it.
+H: Load balancing: spread requests across instances and skip failed ones.
+H: Static files: serve the built Angular app and cache its assets.
+T: Block | Role
+T: `server` | A virtual host: a port and a `server_name`
+T: `location` | A URL-path rule inside a server
+T: `upstream` | A named group of backend servers
+T: `proxy_pass` | Forward the request to a backend or upstream
+CK: What does "TLS termination" at nginx mean? || nginx handles HTTPS with the client and forwards plain HTTP to the app.
+X: Reverse proxy, TLS termination, load balancer, static files. `server` → `location` → `proxy_pass` / `upstream`.
+R: nginx
+
+## nginx: everyday commands and files
+TAG: often
+L: M
+K: Test the config before every reload. A reload swaps the config without dropping connections.
+T: Command or file | What it does
+T: `nginx -t` | Check config syntax
+T: `nginx -s reload` or `systemctl reload nginx` | Apply config with no downtime
+T: `systemctl status nginx` | Is it running, and the last errors
+T: `nginx -T` | Print the full effective config
+T: `/etc/nginx/nginx.conf` | Main config
+T: `/etc/nginx/conf.d/*.conf` | Per-site configs
+T: `/var/log/nginx/access.log` | One line per request
+T: `/var/log/nginx/error.log` | Upstream failures, permission and config errors
+T: `curl -I https://site` | Check status, redirects and headers from outside
+CK: Which command do you run before reloading nginx? || `nginx -t`, to validate the configuration.
+X: `nginx -t` then `nginx -s reload`. Logs in `/var/log/nginx/`. Sites in `conf.d/`. `nginx -T` dumps the config.
+R: nginx
+
+## nginx: a reverse proxy in front of Spring Boot
+TAG: often
+L: S
+K: Forward `/api` to the app, serve the single-page app for everything else, and pass the original client details in headers.
+EX:
+```
+upstream app {
+    server 10.0.0.11:8080;
+    server 10.0.0.12:8080;
+}
+server {
+    listen 443 ssl;
+    server_name shop.example.com;
+    ssl_certificate     /etc/ssl/shop.crt;
+    ssl_certificate_key /etc/ssl/shop.key;
+
+    location /api/ {
+        proxy_pass http://app;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location / {
+        root /var/www/shop;
+        try_files $uri $uri/ /index.html;
+        # SPA routes fall back to index.html
+    }
+}
+```
+W: Behind a proxy the app sees nginx's IP and `http`. Set `server.forward-headers-strategy=framework` (or `native`) in Spring Boot so redirects and links use the forwarded values.
+F: A user gets 502 Bad Gateway. Where do you look?
+F: What is the difference between 502 and 504?
+CK: Why does an Angular app need `try_files … /index.html`? || Client-side routes are not real files; nginx must return `index.html` and let the router handle the path.
+X: `upstream` + `proxy_pass`, forward `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`. SPA: `try_files $uri /index.html`.
+R: nginx
+
+## nginx: reading 502, 504 and 413
+TAG: core
+L: S
+K: Most nginx incidents are one of three status codes, and each points at a different place.
+T: Status | Meaning | Check
+T: 502 Bad Gateway | The backend refused or closed the connection | Is the app up? Right port? `error.log`
+T: 504 Gateway Timeout | The backend took too long | Slow query or call; `proxy_read_timeout` (60s default)
+T: 413 Payload Too Large | Body bigger than allowed | `client_max_body_size` (1 MB default)
+T: 499 | The client closed the connection first | Usually slow responses upstream
+CK: 502 vs 504? || 502: nginx could not get a valid response from the backend (down, refused). 504: the backend did not answer in time.
+X: 502 backend down/refused. 504 backend slow (`proxy_read_timeout`). 413 body too big (`client_max_body_size`).
+R: nginx
+
+QZ: pick : often : File uploads over 1 MB fail with 413 through nginx but work directly against the app. What do you change?
+QO: `client_max_body_size` || `proxy_read_timeout` || `worker_processes` || `server_name`
+QF: The default body limit is 1 MB.
+QP: 4
+QZ: pick : often : Deep links like `/orders/42` return 404 from nginx for an Angular app. What is missing?
+QO: `try_files $uri $uri/ /index.html` || A redirect to `/api` || `gzip on` || An upstream block
+QF: The router handles the path once `index.html` is served.
+QP: 3
+QZ: pick : follow : Behind nginx, the app builds redirect URLs with `http://` and loses HTTPS. What is the fix?
+QO: Send `X-Forwarded-Proto` and make the app honour forwarded headers || Disable TLS || Use port 80 only || Add more upstream servers
+QF: The app must trust the proxy's forwarded headers.
+QP: 3
+QZ: pick : code : Which command applies a config change without dropping connections?
+QO: `nginx -s reload` || `nginx -s stop` || `kill -9` on the master process || `nginx -t`
+QF: Reload starts new workers with the new config and lets the old ones finish.
+QP: 2
+
+@ 4
+## JSON: what it is and when you use it
+TAG: core
+L: M
+K: JSON is a text format for data: objects, arrays, strings, numbers, `true`, `false`, `null`. It is the default body format for REST APIs.
+H: APIs: request and response bodies.
+H: Config: `package.json`, `tsconfig.json`, many cloud tools.
+H: Messages and logs: Kafka payloads, structured logging.
+EX:
+```
+{
+  "id": 42,
+  "name": "Ana",
+  "active": true,
+  "tags": ["vip", "ph"],
+  "address": { "city": "Makati" },
+  "deletedAt": null
+}
+```
+T: Rule | Detail
+T: Keys | Always double-quoted strings
+T: Strings | Double quotes only
+T: Not allowed | Comments, trailing commas, `undefined`, single quotes
+T: Numbers | No type for dates or decimals; no integer vs float split
+T: Encoding | UTF-8
+W: JSON has no date type and no decimal type. Send dates as ISO-8601 strings and money as a string or integer minor units, never a floating-point number.
+CK: Name three things valid in JavaScript but not in JSON. || Comments, trailing commas, single-quoted strings (also `undefined` and unquoted keys).
+X: Objects, arrays, strings, numbers, booleans, null. Double quotes, no comments, no trailing commas. Dates as ISO-8601 strings.
+R: json
+
+## JSON with Jackson in Java
+TAG: often
+L: M
+K: Jackson's `ObjectMapper` turns Java objects into JSON and back. Spring Boot configures one for you and uses it for every `@RequestBody` and response.
+EX:
+```
+ObjectMapper om = new ObjectMapper().registerModule(new JavaTimeModule());
+
+String json = om.writeValueAsString(order);            // object -> JSON
+Order o = om.readValue(json, Order.class);             // JSON -> object
+List<Order> list = om.readValue(json, new TypeReference<List<Order>>() {});
+JsonNode root = om.readTree(json);                     // tree, no class needed
+String city = root.path("address").path("city").asText();
+```
+T: Annotation | Effect
+T: `@JsonProperty("first_name")` | Rename a field
+T: `@JsonIgnore` | Leave a field out
+T: `@JsonInclude(NON_NULL)` | Skip null fields
+T: `@JsonFormat(pattern="yyyy-MM-dd")` | Date format
+T: `@JsonIgnoreProperties(ignoreUnknown=true)` | Tolerate extra fields
+W: Serialising JPA entities directly causes infinite recursion on bidirectional relations and triggers lazy loading. Return DTOs.
+F: How does Jackson handle generics, and why is `TypeReference` needed?
+CK: Why `TypeReference` for a `List<Order>`? || Generics are erased at runtime; `TypeReference` carries the full type to Jackson.
+X: `ObjectMapper.writeValueAsString / readValue / readTree`. `TypeReference` for generics. `JavaTimeModule` for dates. Return DTOs, not entities.
+R: json
+
+## JSON: tools on the command line
+TAG: core
+L: M
+K: `jq` filters and reshapes JSON in the shell. Pair it with `curl` to test an API.
+T: Command | What it does
+T: `curl -s url` then pipe to `jq .` | Pretty-print a response
+T: `jq '.items[0].name'` | Pick a nested field
+T: `jq '.items[] .id'` | One value per array element
+T: `jq 'length'` | Count elements
+T: `jq -r '.token'` | Raw string without quotes, for use in scripts
+T: `python3 -m json.tool file.json` | Validate and pretty-print without jq
+EX:
+```
+curl -s -X POST localhost:8080/api/orders \
+  -H "Content-Type: application/json" \
+  -d '{"sku":"TEE","qty":2}' | jq .
+```
+CK: Which header must a JSON POST carry? || `Content-Type: application/json`.
+X: `curl -s … | jq .`, `jq '.a.b'`, `jq -r` raw output. POST with `-H "Content-Type: application/json" -d '{…}'`.
+R: json
+
+QZ: pick : often : Which of these is valid JSON?
+QO: `{"a": [1, 2], "b": null}` || `{a: 1}` || `{"a": 1,}` || `{'a': 1}`
+QF: Keys need double quotes; no trailing commas; no single quotes.
+QP: 1
+QZ: pick : often : An API returns an entity with a bidirectional `@OneToMany` and the response never ends. Best fix?
+QO: Return a DTO instead of the entity || Increase the heap || Turn off Jackson || Mark the field `transient` in the database
+QF: A DTO breaks the cycle and decouples the API from the schema.
+QP: 2
+QZ: pick : follow : How should an API send a monetary amount in JSON?
+QO: As a string or integer minor units || As a floating-point number || As a boolean || As a nested array
+QF: Binary floating point cannot represent most decimal fractions exactly.
+QP: 1
+
+@ 5
+## XML: what it is and when you use it
+TAG: core
+L: M
+K: XML is a markup format for structured documents: nested elements with attributes, and optional strict validation against a schema.
+H: Build and config: Maven `pom.xml`, Spring XML config, `web.xml`, `persistence.xml`.
+H: Integration: SOAP web services, bank and government file formats (ISO 20022).
+H: Documents: Office files, SVG, RSS.
+EX:
+```
+<?xml version="1.0" encoding="UTF-8"?>
+<order id="42" xmlns="http://example.com/shop">
+  <customer>Ana</customer>
+  <items>
+    <item sku="TEE" qty="2"/>
+  </items>
+  <note><![CDATA[Leave at <front> desk]]></note>
+</order>
+```
+T: Term | Meaning
+T: Well-formed | Follows XML syntax: one root, tags closed and nested properly
+T: Valid | Well-formed and matches its schema (XSD or DTD)
+T: Namespace (`xmlns`) | Qualifies element names so vocabularies do not clash
+T: CDATA | Text the parser must not interpret as markup
+CK: Well-formed vs valid? || Well-formed = correct syntax. Valid = also conforms to a schema.
+X: Elements + attributes, one root. Well-formed = syntax, valid = matches XSD. Namespaces avoid clashes. Used in Maven, Spring XML, SOAP.
+R: xml
+
+## XML: XSD, XPath and XSLT
+TAG: core
+L: M
+K: Three companions do the heavy lifting: XSD describes the allowed structure, XPath selects nodes, XSLT transforms a document.
+T: Tool | Purpose | Example
+T: XSD | Schema: elements, types, cardinality | `<xs:element name="qty" type="xs:int"/>`
+T: XPath | Address nodes in a document | `/order/items/item[@qty>1]/@sku`
+T: XSLT | Transform XML into XML, HTML or text | Stylesheets with templates
+T: WSDL | Describes a SOAP service's operations | Generated client code
+T: Command | What it does
+T: `xmllint --noout file.xml` | Check well-formedness
+T: `xmllint --schema s.xsd file.xml` | Validate against an XSD
+T: `xmllint --xpath "//item/@sku" file.xml` | Run an XPath query
+T: `mvn help:effective-pom` | Show the pom after inheritance
+CK: Which XPath selects the `sku` attribute of every `item` anywhere in the document? || `//item/@sku`
+X: XSD validates, XPath selects (`//item/@sku`), XSLT transforms, WSDL describes SOAP. `xmllint --schema`.
+R: xml
+
+## XML in Java: JAXB, parsers and XXE
+TAG: often
+L: S
+K: JAXB maps XML to annotated classes. For raw parsing choose DOM (whole tree in memory), SAX (events, push) or StAX (events, pull).
+T: API | Model | Use when
+T: JAXB | Objects with `@XmlRootElement`, `@XmlElement` | You have a schema and want classes
+T: DOM | Full tree in memory | Small documents, random access
+T: SAX | Callbacks while reading | Huge files, read-only
+T: StAX | You pull the next event | Huge files with simpler code than SAX
+EX:
+```
+JAXBContext ctx = JAXBContext.newInstance(Order.class);
+Order o = (Order) ctx.createUnmarshaller().unmarshal(new File("order.xml"));
+ctx.createMarshaller().marshal(o, System.out);
+
+// harden any parser that reads untrusted XML
+DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+```
+W: XXE (XML External Entity): a parser with DTDs enabled can be made to read local files or call internal URLs. Disable DOCTYPE declarations for untrusted input.
+LG: JAXB was removed from the JDK in Java 11. Add the `jakarta.xml.bind` API and an implementation as dependencies.
+F: What is XXE and how do you prevent it?
+CK: A 2 GB XML file must be processed. DOM, SAX or StAX? || SAX or StAX: both stream. DOM would load the whole tree into memory.
+X: JAXB = objects. DOM = tree in memory, SAX/StAX = streaming. Disable DOCTYPE to stop XXE. JAXB left the JDK in 11.
+R: xml
+
+QZ: pick : often : JSON or XML: which statement is true?
+QO: XML supports schemas, namespaces and attributes; JSON is lighter and maps directly to objects || JSON supports comments and XML does not || XML cannot be validated || JSON has a date type
+QF: XML is heavier but richer; JSON is the usual choice for REST.
+QP: 1
+QZ: pick : follow : A service parses XML uploaded by users. What must you configure?
+QO: Disable DTDs and external entities to prevent XXE || Enable schema caching || Use UTF-16 || Increase the thread pool
+QF: External entities let an attacker read files or reach internal hosts.
+QP: 3
+QZ: pick : often : After moving to Java 11 the build fails with `javax.xml.bind` not found. Why?
+QO: JAXB was removed from the JDK and must be added as a dependency || The classpath is too long || XML is no longer supported || The module path is disabled
+QF: Java EE modules were removed in Java 11 (JEP 320).
+QP: 3
+
+@ 6
+## HTML: what it is and when you use it
+TAG: core
+L: M
+K: HTML describes the structure and meaning of a page with elements. The browser turns it into the DOM, which CSS styles and JavaScript changes.
+H: Pages and templates: Thymeleaf, JSP, Angular templates all end up as HTML.
+H: Forms: the oldest way to send data to a server.
+H: Emails and reports: generated HTML is everywhere in enterprise apps.
+EX:
+```
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orders</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header><nav><a href="/orders">Orders</a></nav></header>
+  <main>
+    <h1>Orders</h1>
+    <table>…</table>
+  </main>
+  <script src="app.js" defer></script>
+</body>
+</html>
+```
+T: Use | Instead of
+T: `<header> <nav> <main> <footer>` | Anonymous `<div>` wrappers
+T: `<button>` | A clickable `<div>`
+T: `<label for="id">` | Loose text beside an input
+T: `<h1>` to `<h3>` in order | Bold paragraphs
+W: Semantic elements are what screen readers, search engines and keyboard users rely on. A clickable `div` gets no focus and no Enter key.
+CK: What does `defer` on a script tag do? || Downloads the script in parallel and runs it after the document is parsed, in order.
+X: Structure and meaning. `<!DOCTYPE html>`, `lang`, charset, viewport. Semantic tags. `<script defer>`.
+R: mdn
+
+## HTML: forms and what the server receives
+TAG: often
+L: M
+K: A form sends its named controls to `action` using `method`. Only controls with a `name` are sent.
+EX:
+```
+<form action="/orders" method="post">
+  <label for="sku">SKU</label>
+  <input id="sku" name="sku" required maxlength="20">
+
+  <label for="qty">Qty</label>
+  <input id="qty" name="qty" type="number" min="1" value="1">
+
+  <select name="size"><option value="M">Medium</option></select>
+  <input type="hidden" name="_csrf" value="…">
+  <button type="submit">Order</button>
+</form>
+```
+T: Attribute | Meaning
+T: `method="get"` | Data in the URL query string; for searches
+T: `method="post"` | Data in the body; for changes
+T: `enctype="multipart/form-data"` | Needed for file uploads
+T: `required`, `min`, `pattern` | Browser-side validation
+T: `name` | The key the server reads
+W: Browser validation is a convenience. Anyone can skip it with `curl`, so validate again on the server (`@Valid`).
+W: A `<button>` inside a form submits by default. Use `type="button"` for buttons that only run script.
+CK: A form field arrives as null on the server. First thing to check? || That the input has a `name` attribute (and it matches the parameter).
+X: `action` + `method`, controls need `name`. GET = query string, POST = body, `multipart/form-data` for files. Validate on the server too.
+R: mdn
+
+## HTML: quick reference of tags
+TAG: core
+L: M
+K: The tags you actually type, grouped by job.
+T: Job | Tags
+T: Text | `h1`–`h6`, `p`, `strong`, `em`, `br`, `pre`, `code`
+T: Links and media | `a href`, `img src alt`, `video`, `svg`
+T: Lists | `ul`, `ol`, `li`, `dl`
+T: Tables | `table`, `thead`, `tbody`, `tr`, `th`, `td`
+T: Forms | `form`, `input`, `select`, `textarea`, `button`, `label`
+T: Layout | `header`, `nav`, `main`, `section`, `article`, `aside`, `footer`, `div`
+T: Head | `title`, `meta`, `link`, `script`
+T: Global attributes | `id`, `class`, `data-*`, `hidden`, `aria-*`
+W: Escape user content before putting it in HTML (`&lt;` for `<`). Unescaped output is how XSS happens; Thymeleaf's `th:text` and Angular's interpolation escape by default.
+CK: Which attribute should every `img` have, and why? || `alt`: text for screen readers and for when the image fails to load.
+X: Text, links, lists, tables, forms, layout, head. `id`/`class`/`data-*`/`aria-*`. Escape user content to stop XSS.
+R: mdn
+
+QZ: pick : often : A form posts but one field is always missing on the server. Most likely cause?
+QO: The input has no `name` attribute || The input has no `id` || The form uses POST || The label is missing
+QF: Only named controls are submitted.
+QP: 2
+QZ: pick : often : Which form setting is required to upload a file?
+QO: `enctype="multipart/form-data"` with `method="post"` || `method="get"` || `type="hidden"` || `accept-charset`
+QF: The default encoding cannot carry file content.
+QP: 2
+QZ: pick : follow : User comments are shown on a page and a script in one of them runs. What went wrong?
+QO: Output was not escaped, allowing XSS || The page lacked a viewport tag || CSS was missing || The form used GET
+QF: Escape on output; template engines do it by default unless you opt out.
+QP: 3
+
+@ 7
+## CSS: what it is and when you use it
+TAG: core
+L: M
+K: CSS styles HTML with rules: a selector picks elements and declarations set properties. When rules clash, the cascade picks the winner.
+EX:
+```
+.card {   /* class */
+    padding: 16px;
+    border: 1px solid #ddd;
+}
+#total {   /* id */
+    font-weight: 700;
+}
+nav a:hover {   /* descendant + state */
+    text-decoration: underline;
+}
+input[type=text] {   /* attribute */
+    width: 100%;
+}
+.card > h2 {   /* direct child */
+    margin: 0;
+}
+```
+H: Cascade: `!important`, then specificity, then the later rule wins.
+H: Specificity: inline style > id > class, attribute, pseudo-class > element.
+H: Inheritance: text properties (colour, font) pass to children; box properties do not.
+W: Reaching for `!important` to win a clash usually hides a specificity problem. Lower the specificity of the other rule instead.
+CK: `.btn { color: red }` and `#save { color: blue }` both match a button. Which wins? || `#save`: an id is more specific than a class, whatever the order.
+X: Selector { property: value }. Cascade: importance → specificity (inline > id > class > element) → order.
+R: mdn
+
+## CSS: the box model
+TAG: often
+L: M
+K: Every element is a box: content, padding, border, margin. `box-sizing: border-box` makes `width` include padding and border.
+T: Part | Role
+T: Content | The text or child elements
+T: Padding | Space inside the border
+T: Border | The edge
+T: Margin | Space outside, between boxes
+EX:
+```
+*, *::before, *::after {
+    box-sizing: border-box;
+}
+
+.card {
+    width: 300px;
+    padding: 20px;
+    border: 2px solid;
+}
+/* content-box (default): 300 + 40 + 4 = 344px wide
+   border-box:            300px wide, content shrinks to 256px */
+```
+T: display | Behaviour
+T: `block` | Full width, starts on a new line
+T: `inline` | Flows in text; ignores width and height
+T: `inline-block` | Flows in text but respects width and height
+T: `none` | Removed from layout
+W: Vertical margins of stacked blocks collapse: 20px below plus 30px above gives 30px, not 50px.
+CK: With the default `box-sizing`, how wide is `width:300px; padding:20px; border:2px`? || 344px: padding and border are added to the width.
+X: Content → padding → border → margin. `box-sizing: border-box`. block vs inline vs inline-block. Vertical margins collapse.
+R: mdn
+
+## CSS: flexbox and grid
+TAG: often
+L: M
+K: Flexbox lays out items along one axis; grid lays them out in rows and columns. Use flex for a row of things, grid for a page or card layout.
+EX:
+```
+/* flex: a toolbar */
+.bar {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+}
+.bar .grow {   /* take the leftover space */
+    flex: 1;
+}
+
+/* grid: responsive cards */
+.cards {
+    display: grid;
+    gap: 16px;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+
+/* centre anything */
+.center {
+    display: grid;
+    place-items: center;
+}
+```
+T: Flex property | Effect
+T: `justify-content` | Position along the main axis
+T: `align-items` | Position across it
+T: `flex: 1` | Grow to fill free space
+T: `flex-wrap: wrap` | Let items go to the next line
+T: `gap` | Space between items
+CK: Flex or grid for a page with a sidebar, header and content area? || Grid: it controls rows and columns together.
+X: Flex = one axis (`justify-content`, `align-items`, `flex:1`). Grid = two axes (`grid-template-columns`, `repeat`, `minmax`). `gap` for both.
+R: mdn
+
+## CSS: position, units and responsive rules
+TAG: core
+L: M
+K: `position` takes an element out of normal flow; units and media queries make a layout adapt to the screen.
+T: position | Positioned relative to
+T: `static` | Normal flow (default)
+T: `relative` | Its own normal place; also anchors absolute children
+T: `absolute` | The nearest positioned ancestor
+T: `fixed` | The viewport
+T: `sticky` | Normal flow until a scroll threshold, then sticks
+T: Unit | Meaning
+T: `px` | Fixed pixels
+T: `rem` | Root font size (usually 16px); scales with user settings
+T: `em` | The element's own font size
+T: `%`, `vw`, `vh` | Parent size; viewport width and height
+EX:
+```
+.grid {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+@media (min-width: 900px) {
+  .grid {   /* mobile first: add columns as space allows */
+    grid-template-columns: 1fr 1fr;
+  }
+}
+```
+CK: An `absolute` element positions itself against the page instead of its card. Why? || The card is not positioned; give it `position: relative`.
+X: static, relative, absolute (nearest positioned ancestor), fixed (viewport), sticky. `rem` for type. `@media (min-width:…)` mobile first.
+R: mdn
+
+QZ: pick : often : Two columns of `width: 50%` with padding wrap onto two lines. What fixes it?
+QO: `box-sizing: border-box` || `display: inline` || `margin: auto` || `z-index: 1`
+QF: With content-box, padding is added on top of the 50%.
+QP: 2
+QZ: pick : often : Which is the simplest way to centre a child both ways?
+QO: `display: grid; place-items: center` on the parent || `text-align: center` on the child || `float: center` || `position: static`
+QF: Flex with `justify-content` and `align-items` centre also works.
+QP: 3
+QZ: pick : follow : A rule in a later stylesheet does not apply. The earlier rule uses an id selector. Why?
+QO: Specificity beats source order || Later files are ignored || Ids disable the cascade || The browser cached it
+QF: Order only decides between rules of equal specificity.
+QP: 1
+
+@ 8
+## TypeScript: what it is and when you use it
+TAG: core
+L: M
+K: TypeScript is JavaScript with static types. The compiler checks the types, then removes them and emits plain JavaScript.
+H: Angular: written in TypeScript by default.
+H: Node.js back ends and tooling: safer refactoring on large code bases.
+H: For a Java developer: familiar classes and interfaces, but types are structural and exist only at compile time.
+T: Java | TypeScript
+T: Nominal types (declared `implements`) | Structural types (same shape is enough)
+T: Types exist at runtime | Types are erased; no runtime checks
+T: `null` | `null` and `undefined`
+T: `int`, `long`, `double` | One `number` (plus `bigint`)
+T: Overloads by signature | Union types and optional parameters
+W: Types vanish at runtime. Data from an API is whatever the server sent, not what the interface says; validate at the boundary.
+CK: What does "structural typing" mean? || A value fits a type if it has the required shape; no `implements` declaration is needed.
+X: JS + static types, erased at compile time. Structural typing. `number`, `string`, `boolean`, `null` and `undefined`.
+R: ts
+
+## TypeScript: types you use daily
+TAG: often
+L: M
+K: Describe shapes with interfaces or type aliases, combine them with unions, and let inference do the rest.
+EX:
+```
+interface Order {
+  id: number;
+  sku: string;
+  note?: string;                    // optional
+  readonly createdAt: string;
+}
+type Status = "NEW" | "PAID" | "SHIPPED";         // union of literals
+type Result<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string };
+
+function total(items: Order[], rate = 0.12): number {
+  return items.length * (1 + rate);
+}
+const first = <T>(xs: T[]): T | undefined => xs[0];   // generic
+
+const o: Partial<Order> = { sku: "TEE" };             // utility types
+const keys: Array<keyof Order> = ["id", "sku"];
+```
+T: Type | Meaning
+T: `any` | Turns checking off. Avoid
+T: `unknown` | Anything, but you must narrow before use
+T: `never` | Cannot happen (exhaustive checks)
+T: `Partial<T>`, `Pick<T,K>`, `Omit<T,K>` | Derived object types
+T: `Record<K,V>` | An object used as a map
+CK: `any` vs `unknown`? || `any` disables type checking; `unknown` accepts anything but forces you to narrow it before using it.
+X: `interface`/`type`, optional `?`, `readonly`, unions, generics, `Partial/Pick/Omit/Record`. Prefer `unknown` to `any`.
+R: ts
+
+## TypeScript: narrowing, null safety and async
+TAG: often
+L: S
+K: With `strict` on, `null` and `undefined` are not allowed unless the type says so. You narrow a union with checks the compiler understands.
+EX:
+```
+function show(r: Result<Order>) {
+  if (r.ok) console.log(r.data.sku);      // narrowed by the "ok" field
+  else console.log(r.error);
+}
+
+const city = user?.address?.city ?? "unknown";    // optional chaining + nullish coalescing
+
+async function load(id: number): Promise<Order> {
+  const res = await fetch(`/api/orders/${id}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as Order;             // a cast, not a check
+}
+```
+T: Operator | Meaning
+T: `a?.b` | `undefined` if `a` is null or undefined
+T: `a ?? b` | `b` only when `a` is null or undefined
+T: `a!` | "Trust me, not null". No runtime check
+T: `typeof`, `in`, `instanceof` | Narrow a union
+W: `??` differs from the double-bar "or" operator: `0 ?? 5` is `0`, while "0 or 5" gives `5` because `0` is falsy.
+W: `as Order` and `!` silence the compiler without checking anything.
+CK: What does `a ?? b` return when `a` is `0`? || `0`. Only `null` and `undefined` fall through to `b`.
+X: `strict` null checks. Narrow with `typeof`/`in`/discriminant. `?.` and `??`. `async/await` returns `Promise<T>`. `as` is not a check.
+R: ts
+
+## TypeScript: commands and config
+TAG: core
+L: M
+K: `tsc` compiles using `tsconfig.json`. Most projects run it through npm scripts or the Angular CLI.
+T: Command or setting | What it does
+T: `npm i -D typescript` | Add the compiler to a project
+T: `npx tsc --init` | Create `tsconfig.json`
+T: `npx tsc` | Compile the project
+T: `npx tsc --noEmit` | Type-check only (CI)
+T: `npx tsc -w` | Recompile on change
+T: `"strict": true` | All strict checks, including null safety
+T: `"target": "ES2022"` | JavaScript version to emit
+T: `"outDir": "dist"` | Where the JavaScript goes
+T: `*.d.ts` | Type declarations for JavaScript libraries (`@types/…`)
+CK: Which single `tsconfig` flag gives the biggest safety gain? || `"strict": true`.
+X: `npx tsc`, `--noEmit` for type checks, `-w` watch. `tsconfig.json`: `strict`, `target`, `outDir`. `@types/*` for JS libraries.
+R: ts
+
+QZ: pick : often : An interface says `price: number` but the API sends `"12.50"`. What happens at runtime?
+QO: Nothing is checked; the value stays a string || TypeScript throws a type error || The value is converted to a number || The request fails
+QF: Types are erased; validate or convert at the boundary.
+QP: 1
+QZ: pick : often : `const qty = input ?? 1`. `input` is `0`. What is `qty`?
+QO: `0` || `1` || `undefined` || `NaN`
+QF: `??` falls through only for `null` and `undefined`.
+QP: 3
+QZ: pick : follow : Why prefer `unknown` over `any` for parsed JSON?
+QO: You must narrow it before use, so mistakes are caught || It is faster || It allows more operations || It is required by Angular
+QF: `any` switches the checker off for everything it touches.
+QP: 2
+
+@ 9
+## Angular: what it is and when you use it
+TAG: core
+L: M
+K: Angular is a full front-end framework in TypeScript: components, templates, dependency injection, a router, forms and an HTTP client in one package.
+H: Enterprise front ends: the common pairing with Spring Boot in full-stack Java roles.
+H: Large teams: one prescribed structure and one CLI.
+H: For a Spring developer: services are injected singletons, much like beans.
+T: Building block | Role
+T: Component | A class + template + styles for one piece of UI
+T: Service | Shared logic and state, provided through DI
+T: Directive, pipe | Change elements (`*ngIf`, `@if`); format values in templates
+T: Router | Maps URLs to components; guards protect routes
+T: Module or standalone | How pieces are grouped (standalone components are the default since v17)
+CK: What is the Angular counterpart of a Spring `@Service` bean? || An `@Injectable` service provided in root: a singleton injected where needed.
+X: Components + templates, services via DI, router, forms, `HttpClient`. Standalone components by default since v17.
+R: ng
+
+## Angular: CLI commands
+TAG: often
+L: M
+K: The `ng` CLI creates, runs, tests and builds the app.
+T: Command | What it does
+T: `npm i -g @angular/cli` | Install the CLI
+T: `ng new shop` | Create a workspace and app
+T: `ng serve` | Dev server on `localhost:4200` with live reload
+T: `ng generate component orders` (`ng g c`) | Scaffold a component
+T: `ng g service order` | Scaffold a service
+T: `ng test` | Unit tests
+T: `ng build` | Production build into `dist/`
+T: `ng update` | Upgrade Angular and run migrations
+T: `ng serve --proxy-config proxy.conf.json` | Forward `/api` to the back end in development
+W: In development the browser calls `localhost:4200` and the API runs on `8080`. Use the dev proxy, or configure CORS on the back end.
+CK: Where does `ng build` put the files nginx should serve? || In `dist/<app>/` (under `browser/` in recent versions).
+X: `ng new`, `ng serve` (4200), `ng g c`, `ng g service`, `ng test`, `ng build` → `dist/`, `ng update`, dev proxy for `/api`.
+R: ng
+
+## Angular: a component, a service and an HTTP call
+TAG: often
+L: M
+K: The service owns the HTTP call; the component asks the service and renders the result. `HttpClient` returns Observables.
+EX:
+```
+@Injectable({ providedIn: 'root' })
+export class OrderService {
+  private http = inject(HttpClient);
+  list(): Observable<Order[]> {
+    return this.http.get<Order[]>('/api/orders');
+  }
+}
+
+@Component({
+  selector: 'app-orders',
+  standalone: true,
+  imports: [AsyncPipe],
+  template: `
+    @for (o of orders$ | async; track o.id) {
+      <li>{{ o.sku }} × {{ o.qty }}</li>
+    } @empty { <li>No orders</li> }
+  `
+})
+export class OrdersComponent {
+  orders$ = inject(OrderService).list();
+}
+```
+T: Template syntax | Meaning
+T: `{{ value }}` | Interpolation (escaped)
+T: `[disabled]="busy"` | Property binding: component to DOM
+T: `(click)="save()"` | Event binding: DOM to component
+T: `[(ngModel)]="name"` | Two-way binding
+T: `@if`, `@for` (or `*ngIf`, `*ngFor`) | Control flow
+W: An Observable does nothing until subscribed. The `async` pipe subscribes and unsubscribes for you; a manual `subscribe()` in a component must be cleaned up.
+CK: What do `[x]` and `(x)` mean in a template? || `[x]` binds a property from component to element; `(x)` listens to an event from the element.
+X: Service with `HttpClient` returns `Observable`. Component uses `async` pipe. `{{ }}`, `[prop]`, `(event)`, `[(ngModel)]`, `@if`/`@for`.
+R: ng
+
+## Angular: RxJS, interceptors and change detection
+TAG: core
+L: S
+K: Three senior topics: composing streams with RxJS operators, adding cross-cutting HTTP behaviour with interceptors, and knowing when the view updates.
+EX:
+```
+// search-as-you-type without flooding the API
+results$ = this.term.valueChanges.pipe(
+  debounceTime(300),
+  distinctUntilChanged(),
+  switchMap(t => this.api.search(t)),       // cancels the previous request
+  catchError(() => of([]))
+);
+
+// attach a JWT to every request
+export const authInterceptor: HttpInterceptorFn = (req, next) =>
+  next(req.clone({ setHeaders: { Authorization: `Bearer ${token()}` } }));
+```
+T: Operator | Use
+T: `map`, `filter` | Transform and drop values
+T: `switchMap` | Latest wins; cancel the previous inner call
+T: `mergeMap` | Run inner calls in parallel
+T: `concatMap` | Run inner calls one after another
+T: `forkJoin` | Wait for several calls to complete
+T: `takeUntilDestroyed()` | Unsubscribe when the component is destroyed
+H: Change detection: by default Angular checks the whole tree after events.
+H: OnPush: a component is checked only when an input reference changes, an event fires in it, or a signal or async pipe emits.
+H: Signals: reactive values that tell Angular exactly what changed.
+F: `switchMap` vs `mergeMap` vs `concatMap`?
+F: What causes a memory leak in a component?
+CK: Which operator cancels the previous HTTP call when a new value arrives? || `switchMap`.
+X: `debounceTime` + `distinctUntilChanged` + `switchMap`. Interceptors for auth and errors. OnPush and signals limit change detection.
+R: ng
+
+QZ: pick : often : The Angular dev server calls the API and the browser reports a CORS error. Which fix is correct for development?
+QO: Use the dev-server proxy, or allow the origin on the back end || Disable HTTPS || Change the component selector || Add `async` to the template
+QF: The browser blocks cross-origin calls unless the server allows them; the proxy makes the call same-origin.
+QP: 2
+QZ: pick : often : An HTTP call in a service never fires. Why?
+QO: Nothing subscribed to the Observable || The service is not a singleton || `ngOnInit` is missing || The interceptor is disabled
+QF: `HttpClient` Observables are cold: they start on subscribe.
+QP: 3
+QZ: pick : follow : A search box fires a request per keystroke and old responses overwrite new ones. Which operators fix it?
+QO: `debounceTime` with `switchMap` || `mergeMap` alone || `forkJoin` || `tap`
+QF: Debounce cuts the number of calls; `switchMap` drops stale responses.
+QP: 4
+
+@ 10
+## Node.js: what it is and when you use it
+TAG: core
+L: M
+K: Node.js runs JavaScript outside the browser on the V8 engine. One thread runs your code through an event loop; I/O is non-blocking.
+H: Tooling: the Angular CLI, bundlers, linters and test runners all run on Node.
+H: Back ends: API gateways, back-ends-for-front-ends, real-time services.
+H: Scripts: quick automation with the npm ecosystem.
+T: Java (classic) | Node.js
+T: A thread per request | One event loop thread
+T: Blocking I/O by default | Non-blocking I/O with callbacks, promises, `async/await`
+T: CPU work spreads over cores | CPU-heavy work blocks everything; use worker threads
+T: Maven or Gradle | npm, with `package.json`
+W: One slow synchronous function blocks every request. Never do heavy CPU work or synchronous file reads on the event loop.
+CK: Why can one Node process handle thousands of connections on a single thread? || I/O is non-blocking: the event loop only runs short callbacks when data is ready.
+X: JavaScript on V8. Single-threaded event loop, non-blocking I/O. Great for I/O, poor for CPU-heavy work. Runs the front-end toolchain.
+R: node
+
+## Node.js: npm commands
+TAG: often
+L: M
+K: npm installs packages listed in `package.json` and runs the project's scripts.
+T: Command | What it does
+T: `node -v` and `npm -v` | Versions
+T: `npm init -y` | Create `package.json`
+T: `npm install` (`npm i`) | Install everything in `package.json`
+T: `npm ci` | Clean install exactly from the lock file (CI)
+T: `npm i express` | Add a runtime dependency
+T: `npm i -D jest` | Add a dev dependency
+T: `npm run build` | Run a script from `package.json`
+T: `npx tsc` | Run a package binary without a global install
+T: `npm outdated` and `npm audit` | Old versions; known vulnerabilities
+T: `nvm use 22` | Switch Node version per project
+T: File | Role
+T: `package.json` | Dependencies, scripts, metadata
+T: `package-lock.json` | Exact resolved versions; commit it
+T: `node_modules/` | Installed packages; never commit it
+W: `^1.4.2` allows any 1.x.y at or above 1.4.2. Without the lock file two machines can install different versions.
+CK: `npm install` vs `npm ci`? || `install` may update the lock file; `ci` installs exactly what the lock file says and fails if they disagree.
+X: `npm i`, `npm ci` (CI), `-D` dev dep, `npm run <script>`, `npx`, `npm audit`. Commit `package-lock.json`, not `node_modules`.
+R: node
+
+## Node.js: a small HTTP API
+TAG: core
+L: M
+K: Express maps routes to handler functions. Middleware runs in order before the handlers, like servlet filters.
+EX:
+```
+import express from "express";
+const app = express();
+app.use(express.json());                               // middleware: parse JSON bodies
+
+app.get("/api/orders/:id", async (req, res, next) => {
+  try {
+    const order = await db.find(Number(req.params.id));
+    if (!order) return res.status(404).json({ error: "not found" });
+    res.json(order);
+  } catch (e) {   // hand errors to the error handler
+    next(e);
+  }
+});
+
+app.use((err, req, res, next) => res.status(500).json({ error: err.message }));
+app.listen(3000);
+```
+T: Express | Spring MVC
+T: `app.get("/x", handler)` | `@GetMapping("/x")`
+T: Middleware (`app.use`) | Filter or interceptor
+T: `req.params`, `req.query`, `req.body` | `@PathVariable`, `@RequestParam`, `@RequestBody`
+T: Error middleware (4 arguments) | `@ControllerAdvice`
+W: A rejected promise in a handler without `try/catch` (or an async wrapper) never reaches the error middleware in Express 4.
+CK: What is Express middleware closest to in the Java world? || A servlet filter or Spring interceptor: code that runs before (and around) the handler.
+X: Express: `app.use` middleware, `app.get/post` routes, `req.params/query/body`, error middleware with 4 args, `app.listen`.
+R: node
+
+## Node.js: the event loop and async code
+TAG: often
+L: S
+K: Callbacks wait in queues. The loop runs one task, then drains all microtasks (promise callbacks), then moves on to timers and I/O.
+PC:
+```
+console.log("A");
+setTimeout(() => console.log("B"), 0);
+Promise.resolve().then(() => console.log("C"));
+console.log("D");
+```
+PO: A D C B || A B C D || A D B C || A C D B
+PF: Synchronous code first (A, D), then microtasks (C), then the timer (B).
+EX:
+```
+// sequential: about 2 seconds
+const a = await getUser();
+const b = await getOrders();
+
+// parallel: about 1 second
+const [u, o] = await Promise.all([getUser(), getOrders()]);
+```
+H: Call stack: synchronous code runs to completion.
+H: Microtasks: promise `then` and `await` continuations; drained after every task.
+H: Macrotasks: timers, I/O callbacks, `setImmediate`.
+F: How would you run CPU-heavy work in Node?
+F: `Promise.all` vs `Promise.allSettled`?
+CK: `await a(); await b();` vs `await Promise.all([a(), b()])`? || The first runs them one after the other; the second starts both and waits for both.
+X: Sync code → microtasks (promises) → macrotasks (timers, I/O). `Promise.all` for parallel awaits. CPU work → worker threads.
+R: node
+
+QZ: pick : often : Which command should a CI pipeline use to install dependencies?
+QO: `npm ci` || `npm install -g` || `npm update` || `npx install`
+QF: `npm ci` installs exactly the lock file and fails on a mismatch.
+QP: 2
+QZ: out : code : What does this print?
+QC:
+```
+setTimeout(() => console.log(1), 0);
+Promise.resolve().then(() => console.log(2));
+console.log(3);
+```
+QO: 3 2 1 || 1 2 3 || 3 1 2 || 2 3 1
+QF: Synchronous first, then the promise microtask, then the timer.
+QP: 4
+QZ: pick : follow : A Node API becomes unresponsive while generating a large PDF. Why?
+QO: CPU-bound work blocks the single event-loop thread || The garbage collector is disabled || npm is out of date || Promises are too slow
+QF: Move the work to a worker thread or a separate service.
+QP: 1
+QZ: pick : often : Which file must be committed so every machine installs the same versions?
+QO: `package-lock.json` || `node_modules/` || `.npmrc` only || `dist/`
+QF: The lock file pins the whole dependency tree.
+QP: 2

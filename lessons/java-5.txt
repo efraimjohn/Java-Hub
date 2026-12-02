@@ -1,0 +1,513 @@
+// Java deck — interview basics + individual design patterns (2026-11-05).
+// O: weights place these first/next to related points; ids stay appended.
+
+@ 0
+## The four pillars of OOP
+O: 0.1
+Q: What are the four pillars of object-oriented programming?
+TAG: often
+L: M
+K: Encapsulation, abstraction, inheritance and polymorphism.
+T: Pillar | Means | Java example
+T: Encapsulation | hide state; expose behaviour | `private` fields + methods that guard rules
+T: Abstraction | show what, hide how | an interface like `PaymentGateway`
+T: Inheritance | reuse and extend a type | `class SavingsAccount extends Account`
+T: Polymorphism | one call, many implementations | `gateway.pay()` runs GCash or Card code
+EX:
+```
+PaymentGateway g = useCard ? new CardGateway() : new GCashGateway();
+g.pay(amount);   // abstraction + polymorphism: caller doesn't know which
+```
+W: Encapsulation ≠ getters and setters for every field — it's about protecting invariants.
+S: Encapsulation protects state, abstraction hides details behind an interface, inheritance reuses a type, and polymorphism lets one call run the right implementation at runtime.
+F: Abstraction vs encapsulation?
+F: Compile-time vs runtime polymorphism?
+F: Why prefer composition over inheritance?
+CK: Name the four pillars with one Java example each. || Encapsulation (private fields), abstraction (interface), inheritance (extends), polymorphism (overriding / interface calls).
+X: Encapsulation · Abstraction · Inheritance · Polymorphism.
+R: jls, ej3
+
+## JDK, JRE, JVM
+O: 0.2
+TAG: often
+L: M
+K: The JVM runs bytecode; the JRE is the JVM plus the standard libraries; the JDK is the JRE plus tools like `javac`, `jar`, `jcmd`.
+H: Compile: `javac` turns `.java` into platform-neutral `.class` bytecode.
+H: Run: the JVM for each OS loads and JIT-compiles the bytecode.
+H: Ship: since Java 11 there's no separate JRE download — use a JDK or build a slim runtime with `jlink`.
+S: "Write once, run anywhere" works because bytecode targets the JVM, and each platform has its own JVM.
+F: Why is Java platform independent but the JVM isn't?
+F: Why is `main` static?
+CK: Which one contains javac? || The JDK.
+X: JVM runs · JRE = JVM + libs · JDK = JRE + tools.
+R: jls, jep
+
+## Methods every Object has
+O: 0.3
+TAG: often
+L: M
+K: Every class inherits `equals`, `hashCode`, `toString`, `getClass`, `clone`, `finalize` (deprecated), and the monitor methods `wait`, `notify`, `notifyAll`.
+T: Method | Override when
+T: `equals` / `hashCode` | value equality (always together)
+T: `toString` | readable logs
+T: `clone` | avoid — use a copy constructor
+T: `wait` / `notify` | never overridden; final
+CK: Which Object methods must be overridden together? || equals and hashCode.
+X: equals · hashCode · toString · getClass · clone · wait/notify.
+R: api
+
+## The static keyword
+O: 0.4
+TAG: often
+L: M
+K: `static` belongs to the class, not to instances: one copy of a static field, static methods callable without an object, static blocks that run once at class load, and static nested classes.
+W: Static methods can't use `this` or instance fields, and they can't be overridden — only hidden.
+W: Mutable static state is shared by every thread and every test — a common source of bugs.
+S: I use static for constants, pure utility methods and factories, not for shared mutable state.
+CK: Why is `main` static? || The JVM calls it without creating an object of the class.
+X: Class-level · no this · hidden not overridden · avoid mutable statics.
+R: jls
+
+## final, finally, finalize
+O: 0.5
+TAG: often
+L: M
+K: `final` is a modifier (no reassign / override / extend); `finally` is a block that always runs after try; `finalize` is an old GC hook, deprecated for removal.
+T: Word | Kind | Purpose
+T: `final` | modifier | constant variable, no override, no subclass
+T: `finally` | block | cleanup after try/catch
+T: `finalize()` | method | deprecated; use try-with-resources or Cleaner
+CK: What replaced finalize() for releasing resources? || try-with-resources (AutoCloseable) or java.lang.ref.Cleaner.
+X: final modifier · finally block · finalize deprecated.
+R: jls, jep
+
+## Constructors, this and super
+O: 0.6
+TAG: core
+L: M
+K: A constructor initializes a new object. `this(...)` calls another constructor of the same class; `super(...)` calls the parent's and must come first (until Java 25's flexible constructor bodies).
+EX:
+```
+class Account {
+  Account(String id) {
+    this(id, BigDecimal.ZERO);
+  }
+  Account(String id, BigDecimal opening) {
+    this.id = id;
+    this.balance = opening;
+  }
+}
+```
+W: If you write any constructor, the compiler no longer adds the default no-arg one — JPA and Jackson may then fail.
+CK: When does Java add a default constructor? || Only when the class declares no constructor at all.
+X: this(...) chains · super(...) first · default ctor only if none declared.
+R: jls
+
+## Access modifiers
+O: 0.7
+TAG: often
+L: M
+K: Four levels from most to least open: public, protected, package-private (no modifier), private.
+T: Modifier | Class | Package | Subclass | World
+T: `public` | ✓ | ✓ | ✓ | ✓
+T: `protected` | ✓ | ✓ | ✓ | —
+T: (none) | ✓ | ✓ | — | —
+T: `private` | ✓ | — | — | —
+CK: Can a subclass in another package see a package-private method? || No.
+X: public > protected > package-private > private.
+R: jls
+
+## String vs StringBuilder vs StringBuffer
+O: 3.5
+TAG: often
+L: M
+K: String is immutable; StringBuilder is mutable and fast; StringBuffer is mutable and synchronized (legacy, slower).
+T: Type | Mutable | Thread-safe | Use
+T: `String` | no | yes (immutable) | values, keys
+T: `StringBuilder` | yes | no | building strings in a method
+T: `StringBuffer` | yes | yes (synchronized) | legacy code only
+S: I build strings with StringBuilder; StringBuffer's locking is rarely needed because builders are method-local.
+CK: Which one is synchronized? || StringBuffer.
+X: String immutable · StringBuilder fast · StringBuffer synchronized.
+R: api
+
+## Shallow vs deep copy
+O: 5.5
+TAG: often
+L: S
+K: A shallow copy duplicates the object but shares its referenced objects; a deep copy duplicates those too.
+PC:
+```
+List<int[]> a = new ArrayList<>(List.of(new int[]{1}));
+List<int[]> b = new ArrayList<>(a);
+b.get(0)[0] = 9;
+System.out.println(a.get(0)[0]);
+```
+PO: 9 || 1 || 0 || compile error
+PF: `new ArrayList<>(a)` copies the list, not the arrays inside it.
+S: For immutable elements a shallow copy is enough; otherwise copy each mutable element.
+CK: Does `new ArrayList<>(list)` copy the elements? || No — it copies references (shallow).
+X: Shallow shares inner objects; deep copies them.
+R: ej3
+
+QZ: explain : often : Explain the four pillars of OOP with examples.
+QK: Encapsulation: private state behind methods || Abstraction: interfaces hide implementation || Inheritance: extend a type || Polymorphism: same call, different behaviour at runtime
+QP: 12
+QZ: pick : often : JDK vs JRE vs JVM — which one compiles code?
+QO: JDK (javac) || JRE || JVM || None, the OS does
+QF: The JVM runs bytecode; the JDK adds compilers and tools.
+QP: 13
+QZ: pick : often : What does `finally` do?
+QO: Runs after try/catch, whether or not an exception occurred || Marks a variable as constant || Runs before GC || Prevents overriding
+QF: final, finally and finalize are unrelated.
+QP: 16
+QZ: pick : code : Which is synchronized?
+QO: StringBuffer || StringBuilder || String || All three
+QF: StringBuilder is the unsynchronized, faster twin.
+QP: 19
+QZ: pick : follow : Can you override a static method?
+QO: No, it's hidden || Yes, like any method || Only in interfaces || Only if final
+QF: Statics are resolved by the reference type at compile time.
+QP: 15
+QZ: pick : code : Which access level allows the same package but not subclasses elsewhere?
+QO: package-private (no modifier) || protected || private || public
+QF: protected adds subclass access.
+QP: 18
+QZ: explain : follow : Abstraction vs encapsulation?
+QK: Abstraction hides how something works behind an interface || Encapsulation hides and protects an object's state || Abstraction is about design; encapsulation about implementation
+QP: 12
+
+@ 3
+## HashMap vs Hashtable vs HashSet
+O: 1.5
+TAG: often
+L: M
+K: HashMap stores key-value pairs, unsynchronized, allows one null key. Hashtable is the legacy synchronized version with no nulls. HashSet stores unique values, backed by a HashMap.
+T: | HashMap | Hashtable | HashSet
+T: Stores | key → value | key → value | values
+T: Thread-safe | no | yes (whole-table lock) | no
+T: Nulls | 1 key, many values | none | one null
+T: Use today | default | never (use ConcurrentHashMap) | uniqueness
+CK: What should replace Hashtable in concurrent code? || ConcurrentHashMap.
+X: HashMap default · Hashtable legacy · HashSet = HashMap keys.
+R: api
+
+## Array vs ArrayList
+O: 3.5
+TAG: often
+L: M
+K: Arrays are fixed-size and can hold primitives; ArrayList grows automatically (about 1.5× when full) and holds objects only.
+T: | Array | ArrayList
+T: Size | fixed | grows
+T: Primitives | yes (`int[]`) | no (`Integer`, boxing)
+T: Length | `arr.length` | `list.size()`
+T: Generics | covariant, runtime-checked | invariant, compile-time
+CK: Why might `int[]` beat `List<Integer>` for a million numbers? || No boxing — less memory and faster.
+X: Array fixed + primitives; ArrayList grows, objects only.
+R: api
+
+## Fail-fast vs fail-safe iterators
+O: 4.5
+TAG: often
+L: S
+K: Fail-fast iterators (ArrayList, HashMap) throw ConcurrentModificationException on concurrent change. Fail-safe ones (CopyOnWriteArrayList, ConcurrentHashMap) iterate a snapshot or a weakly consistent view and don't throw.
+CK: Which collections have fail-safe iterators? || Concurrent ones like CopyOnWriteArrayList and ConcurrentHashMap.
+X: Fail-fast throws CME; concurrent collections don't.
+R: api
+
+QZ: pick : often : Main difference between HashMap and Hashtable?
+QO: Hashtable is synchronized and rejects nulls || HashMap is sorted || Hashtable is faster || They're identical
+QF: Use ConcurrentHashMap instead of Hashtable.
+QP: 11
+QZ: pick : follow : Which iterator won't throw ConcurrentModificationException when the collection changes?
+QO: CopyOnWriteArrayList's || ArrayList's || HashMap's keySet || LinkedList's
+QF: It iterates a snapshot.
+QP: 13
+
+@ 7
+## Creating threads
+O: 0.1
+TAG: often
+L: M
+K: Implement `Runnable` (or `Callable`) and hand it to a Thread or, better, an executor. Extending `Thread` works but wastes your one superclass.
+EX:
+```
+Runnable task = () -> send(invoice);
+new Thread(task).start();                           // basic
+executor.submit(task);                              // preferred
+Thread.ofVirtual().start(task);                     // Java 21
+```
+W: Calling `run()` instead of `start()` runs the code on the current thread — no new thread starts.
+S: I implement Runnable or Callable and submit to an executor rather than managing raw threads.
+F: Runnable vs Callable?
+F: What happens if you call start() twice?
+CK: What's the difference between start() and run()? || start() creates a new thread that calls run(); run() just executes on the current thread.
+X: Runnable + executor; start() not run().
+R: api, jcip
+
+QZ: pick : often : `t.run()` instead of `t.start()` — what happens?
+QO: The code runs on the current thread || A new thread starts || It throws IllegalThreadStateException || Nothing runs
+QF: Only start() creates a new thread.
+QP: 11
+
+@ 12
+## Singleton
+O: 2.1
+TAG: often
+L: M
+K: One instance per JVM with a global access point. The safest forms are an enum or the holder idiom; in Spring, a singleton-scoped bean.
+EX:
+```
+public enum Config {
+    INSTANCE;
+
+    String url() {
+        ...
+    }
+}
+
+public final class Registry {
+  private Registry() {}
+  private static class Holder {
+    static final Registry I = new Registry();
+  }
+  public static Registry get() {
+    return Holder.I;
+  }
+}
+```
+W: Hand-rolled singletons are global state: hard to test and they break with multiple classloaders.
+S: I'd write an enum or holder-idiom singleton, but in real code I let Spring manage one instance.
+F: How do you make it thread-safe?
+F: How can reflection or serialization break a singleton?
+CK: Which singleton form survives reflection and serialization? || The enum singleton.
+X: enum or holder idiom; prefer DI-managed singletons.
+R: ej3
+
+## Factory method
+O: 2.2
+TAG: often
+L: M
+K: A method decides which concrete class to create, so callers depend only on the interface.
+EX:
+```
+static PaymentGateway of(String type) {
+  return switch (type) {
+    case "gcash" -> new GCashGateway();
+    case "card"  -> new CardGateway();
+    default -> throw new IllegalArgumentException(type);
+  };
+}
+```
+CK: What does the caller of a factory depend on? || Only the interface, not the concrete classes.
+X: Hide which class gets created.
+R: ej3
+
+## Builder
+O: 2.3
+TAG: often
+L: M
+K: Builds an object with many optional parameters step by step, then creates it immutable in `build()`.
+EX:
+```
+Order o = Order.builder()
+    .customer("C-42")
+    .item("SKU-1", 2)
+    .notes("leave at guard house")
+    .build();
+```
+W: Validate required fields in `build()`, not in each setter.
+CK: Which problem does Builder solve? || Telescoping constructors with many optional parameters.
+X: Many optional params → builder → immutable object.
+R: ej3
+
+## Strategy
+O: 3.1
+TAG: often
+L: M
+K: Put interchangeable algorithms behind one interface and choose at runtime, instead of `if/switch` on type.
+EX:
+```
+interface ShippingFee {
+    BigDecimal of(Order o);
+}
+Map<String, ShippingFee> fees = Map.of("metro", o -> METRO, "province", o -> PROV);
+BigDecimal fee = fees.get(region).of(order);
+```
+S: A Comparator passed to sort is the everyday Strategy; in Spring, inject a Map of strategy beans.
+CK: How does Strategy replace a growing switch? || Each case becomes an implementation of one interface, chosen at runtime.
+X: One interface, swappable algorithms.
+R: ej3
+
+## Observer
+O: 3.2
+TAG: often
+L: M
+K: Subscribers register with a subject and get notified when something happens — the idea behind listeners, Spring events and pub/sub.
+EX:
+```
+publisher.publishEvent(new OrderPlaced(id));
+@EventListener void onPlaced(OrderPlaced e) {
+    mailer.send(e);
+}
+```
+W: Forgotten listeners keep objects alive (memory leak).
+CK: Where do you see Observer in Spring? || ApplicationEventPublisher and @EventListener.
+X: Publish → subscribers notified.
+R: ej3
+
+## Template method
+O: 3.3
+TAG: core
+L: M
+K: A base class fixes the steps of an algorithm and lets subclasses fill in some of them. Modern Java often uses a callback instead (JdbcTemplate).
+EX:
+```
+abstract class ImportJob {
+  final void run() {
+    read();
+    validate();
+    save();
+  }
+  abstract void read();
+  void validate() {}
+  abstract void save();
+}
+```
+CK: Why is the template method itself final? || So subclasses can fill in steps but can't change the order.
+X: Fixed skeleton, overridable steps.
+R: ej3
+
+## Decorator
+O: 4.1
+TAG: often
+L: M
+K: Wraps an object with the same interface to add behaviour, and wrappers can stack.
+EX:
+```
+InputStream in = new BufferedInputStream(new GZIPInputStream(new FileInputStream(f)));
+```
+CK: Give a JDK example of Decorator. || java.io streams like BufferedInputStream wrapping FileInputStream.
+X: Same interface, added behaviour, stackable.
+R: ej3
+
+## Adapter
+O: 4.2
+TAG: often
+L: M
+K: Converts one interface into the one a client expects — e.g. wrapping a legacy SOAP bank client behind your new `PaymentGateway`.
+EX:
+```
+class LegacyBankAdapter implements PaymentGateway {
+  private final LegacySoapClient soap;
+  public Receipt pay(Money m) {
+    return map(soap.doTransfer(m.toLegacy()));
+  }
+}
+```
+CK: Adapter vs Facade? || Adapter changes an interface to fit; Facade simplifies a whole subsystem.
+X: Make an existing class fit the expected interface.
+R: ej3
+
+## Proxy
+O: 4.3
+TAG: often
+L: S
+K: A stand-in with the same interface that controls access: lazy loading, security checks, transactions, remote calls.
+S: Spring's @Transactional and Hibernate's lazy entities are proxies — which is why self-invocation and final methods bypass them.
+CK: Decorator vs Proxy? || Both wrap the same interface; decorator adds behaviour, proxy controls access.
+X: Same interface, controls access (lazy, tx, security).
+R: ej3
+
+## Dependency injection
+O: 1.5
+TAG: often
+L: M
+K: An object receives its collaborators from outside instead of creating them, so it depends on interfaces and is easy to test.
+EX:
+```
+class TransferService {
+  private final Ledger ledger;
+  TransferService(Ledger ledger) {   // injected
+    this.ledger = ledger;
+  }
+}
+```
+S: DI is how dependency inversion is done in practice; Spring is just the container that does the wiring.
+CK: How does DI make testing easier? || You pass a mock or fake through the constructor.
+X: Receive collaborators, don't new them.
+R: ej3
+
+QZ: explain : often : Write a thread-safe singleton and explain why it's safe.
+QK: Enum singleton or holder idiom || Class initialization is lazy and thread-safe in the JVM || Enum also resists reflection and serialization
+QP: 7
+QZ: pick : often : An object has 12 optional fields. Which pattern?
+QO: Builder || Singleton || Observer || Adapter
+QF: Builder replaces telescoping constructors.
+QP: 9
+QZ: pick : code : `new BufferedReader(new InputStreamReader(in))` is which pattern?
+QO: Decorator || Adapter only || Factory || Singleton
+QF: Each wrapper adds behaviour with the same kind of interface.
+QP: 13
+QZ: pick : code : Wrap a legacy SOAP client behind your PaymentGateway interface.
+QO: Adapter || Decorator || Strategy || Template method
+QF: It converts one interface to another.
+QP: 14
+QZ: pick : often : Different shipping fee rules per region, chosen at runtime.
+QO: Strategy || Singleton || Builder || Proxy
+QF: Interchangeable algorithms behind one interface.
+QP: 10
+QZ: explain : follow : Which design patterns does Spring use?
+QK: Proxy (@Transactional, AOP) || Singleton (default bean scope) and Factory (BeanFactory) || Template method (JdbcTemplate), Observer (events), DI throughout
+QP: 15
+
+// ── look-alikes ──
+LA: final || finally
+LD: Modifier: no reassign / override / extend. || Block that always runs after try/catch.
+LH: finally = finally do this, no matter what. (finalize() is the third, deprecated cousin.)
+LQ: Close a connection even if an exception occurs || finally || final
+
+LA: StringBuilder || StringBuffer
+LD: Mutable, not synchronized, fast. || Mutable, synchronized, slower (legacy).
+LH: Buffer = old and guarded.
+LQ: Building a string inside one method || StringBuilder || StringBuffer
+
+LA: Abstraction || Encapsulation
+LD: Hide how it works behind an interface. || Hide and protect the object's state.
+LH: Abstraction hides complexity; encapsulation hides data.
+LQ: Making fields private and validating in methods || Encapsulation || Abstraction
+
+LA: JDK || JRE
+LD: Development kit: compiler (javac), tools and the runtime. || Runtime only: JVM plus standard libraries.
+LH: K = Kit for builders; R = Run only.
+LQ: You need javac on the build server || JDK || JRE
+
+LA: Shallow copy || Deep copy
+LD: Copies the object, shares inner references. || Copies the object and everything it references.
+LH: Shallow scratches the surface.
+LQ: A copy whose nested lists can be changed independently || Deep copy || Shallow copy
+
+LA: HashMap || Hashtable
+LD: Unsynchronized; one null key allowed. || Legacy synchronized; no nulls.
+LH: Hashtable is the grandparent — retire it.
+LQ: A new single-threaded map || HashMap || Hashtable
+
+LA: extends Thread || implements Runnable
+LD: Uses up your one superclass; mixes task with thread. || Keeps the task separate; works with executors.
+LH: Runnable = the job; Thread = the worker.
+LQ: A task you'll submit to an executor || implements Runnable || extends Thread
+
+LA: Factory || Builder
+LD: Picks which class to create. || Assembles one object step by step.
+LH: Factory chooses; Builder assembles.
+LQ: Choose GCash or Card gateway by type || Factory || Builder
+
+LA: Strategy || Template method
+LD: Swap the whole algorithm via an interface (composition). || Fixed skeleton; subclasses fill steps (inheritance).
+LH: Strategy plugs in; Template extends.
+LQ: Pick a fee rule at runtime from a map || Strategy || Template method
+
+LA: Decorator || Proxy
+LD: Adds behaviour; wrappers can stack. || Controls access: lazy, security, transactions.
+LH: Decorator decorates; proxy guards the door.
+LQ: How Spring starts a transaction around your method || Proxy || Decorator

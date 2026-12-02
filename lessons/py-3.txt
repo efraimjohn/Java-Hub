@@ -1,0 +1,893 @@
+// AI with Python deck, part 3 (2026-11-26): Part B chapters 9-12 (NumPy, pandas & charts, scikit-learn, PyTorch).
+// NumPy 2.5, pandas 3.0, scikit-learn 1.9 and matplotlib outputs were run on Python 3.13. PyTorch is not installed here:
+// its code follows the official tutorials and was not run; try it in Colab.
+
+@ 8
+## Arrays and dtypes
+TAG: often
+L: M
+K: A NumPy **ndarray** is a grid of numbers of one type (**dtype**) stored in one block of memory. It is the base of the whole Python AI stack: pandas columns, scikit-learn inputs and (nearly) PyTorch tensors.
+EX:
+```
+import numpy as np
+
+a = np.array([1, 2, 3])
+m = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+print(a.dtype, m.dtype, m.shape, m.ndim, m.size)
+print(np.zeros((2, 2)), np.arange(0, 10, 3), np.linspace(0, 1, 3))
+print(m.reshape(3, 2).shape, m.T.shape, a.astype(np.float32).dtype)
+# int64 float64 (2, 3) 2 6
+# [[0. 0.]
+#  [0. 0.]] [0 3 6 9] [0.  0.5 1. ]
+# (3, 2) (3, 2) float32
+```
+T: Python list | NumPy array
+T: Any mix of types | One dtype for all elements
+T: Pointers to objects | One compact block of raw numbers
+T: Loops in Python | Operations in compiled code
+T: `[1, 2] * 2` repeats | `np.array([1, 2]) * 2` multiplies
+H: Shape: a tuple of sizes per dimension; `(2, 3)` is 2 rows and 3 columns.
+H: Common dtypes: int64, float64 (default), float32 (deep learning), bool.
+H: `reshape` changes the shape without copying when it can; `-1` means "work it out".
+S: NumPy arrays are typed, compact n-dimensional grids; I check shape and dtype first whenever something breaks.
+CK: What does `np.array([1, 2]) * 2` give, and how is it different from a list? || array([2, 4]); a list `[1, 2] * 2` would repeat to [1, 2, 1, 2].
+X: np.array, dtype, shape, ndim, reshape(-1), .T, zeros/arange/linspace, astype.
+R: numpy
+
+## Vectorisation
+Q: Why do NumPy users avoid for loops?
+TAG: often
+L: M
+K: Operations on whole arrays run in compiled C, often 10 to 100 times faster than the same loop in Python. Writing array expressions instead of loops is called **vectorisation**, and it is the main NumPy skill.
+EX:
+```
+import numpy as np
+import timeit
+
+prices = np.random.default_rng(0).uniform(1, 100, 100_000)
+def loop():
+    return [p * 1.12 for p in prices if p > 50]
+def vectorised():
+    return prices[prices > 50] * 1.12
+print(np.allclose(loop(), vectorised()))
+t_loop = min(timeit.repeat(loop, number=20, repeat=3))
+t_vec = min(timeit.repeat(vectorised, number=20, repeat=3))
+print(t_vec * 5 < t_loop)
+# True
+# True
+```
+H: Element-wise: `+ - * / ** > ==` and functions like `np.sqrt`, `np.exp`, `np.log` apply to every element.
+H: Reductions: `sum`, `mean`, `max`, `argmax`, `std`, with an `axis` (next point).
+H: Conditions: `np.where(cond, a, b)` replaces an if inside a loop.
+S: I express calculations as whole-array operations and reductions instead of Python loops, which moves the work into compiled code.
+CK: Replace `[x if x > 0 else 0 for x in arr]` with NumPy. || `np.where(arr > 0, arr, 0)` (or `np.maximum(arr, 0)`).
+X: Whole-array ops, ufuncs (np.exp…), reductions, np.where. No Python loops over elements.
+R: numpy
+
+## Indexing, masks and axis
+TAG: core
+L: S
+K: Arrays are indexed per dimension, `m[row, col]`, with slices in each. **Boolean masks** select elements that meet a condition. Reductions take an **axis**: axis=0 works down the rows (per column), axis=1 across the columns (per row).
+EX:
+```
+import numpy as np
+
+m = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
+print(m[1, 2], m[:, 0], m[0:2, 1:])
+print(m[m % 2 == 0])
+print(m.sum(axis=0), m.sum(axis=1), m.argmax(axis=1))
+# 6 [1 4 7] [[2 3]
+#  [5 6]]
+# [2 4 6 8]
+# [12 15 18] [ 6 15 24] [2 2 2]
+```
+H: Slices are views: changing `m[0:2, 1:]` changes m. Use `.copy()` when you need independence.
+H: Mask with several conditions: `(a > 1) & (a < 5)`, with brackets, `&` and `|` (not `and`/`or`).
+H: axis rule: the axis you name is the one that disappears.
+W: `and` / `or` on arrays raise "truth value of an array is ambiguous". Use `&` and `|`.
+S: I index with m[rows, cols], filter with boolean masks combined by & and |, and choose the axis by which dimension should disappear.
+CK: For a (100, 5) array of 100 samples with 5 features, how do you get each feature's mean? || `m.mean(axis=0)`, giving 5 values.
+X: m[r, c], m[:, 0], masks a[a > 0], (a > 1) & (a < 5). axis=0 per column, axis=1 per row. Slices are views.
+R: numpy
+
+## Broadcasting
+TAG: core
+L: S
+K: **Broadcasting** lets arrays of different shapes combine without copying: a dimension of size 1 (or a missing one) is stretched to match. Subtract a mean per column, scale per row, compare every pair, all without loops.
+EX:
+```
+import numpy as np
+
+x = np.array([[1.0, 200.0], [3.0, 400.0], [5.0, 600.0]])   # 3 samples, 2 features
+mean = x.mean(axis=0)                                         # shape (2,)
+std = x.std(axis=0)
+z = (x - mean) / std                                          # (3, 2) with (2,)
+print(mean, np.round(z, 2))
+col = np.array([[1], [2], [3]])                               # (3, 1)
+row = np.array([10, 20])                                      # (2,)
+print(col + row)
+# [  3. 400.] [[-1.22 -1.22]
+#  [ 0.    0.  ]
+#  [ 1.22  1.22]]
+# [[11 21]
+#  [12 22]
+#  [13 23]]
+```
+H: Rule: compare shapes from the right; each pair of sizes must be equal or one of them 1.
+H: Add a size-1 dimension with `a[:, None]` (or `np.newaxis`) to broadcast the other way.
+H: The example is standardisation, a common preprocessing step (chapter 11).
+W: Broadcasting errors show as "operands could not be broadcast together with shapes …". Print the shapes.
+S: Broadcasting stretches size-1 dimensions so arrays of compatible shapes combine element-wise; I use it for per-column scaling and pairwise operations.
+CK: Can shapes (4, 3) and (3,) be added? And (4, 3) and (4,)? || (4, 3) + (3,) yes; (4, 3) + (4,) no: use (4, 1), for example `v[:, None]`.
+X: Shapes align from the right; equal or 1 → OK. a[:, None] adds an axis. (x − mean) / std per column.
+R: numpy
+
+## Linear algebra for ML
+TAG: core
+L: S
+K: Machine learning is mostly matrix maths: a layer is a matrix multiply, similarity is a dot product, a distance is a norm. `@` multiplies matrices; a seeded random generator makes experiments repeatable.
+EX:
+```
+import numpy as np
+
+rng = np.random.default_rng(42)
+X = rng.normal(size=(4, 3))          # 4 samples, 3 features
+W = rng.normal(size=(3, 2))          # a layer: 3 inputs to 2 outputs
+print((X @ W).shape)
+a = np.array([1.0, 2.0, 2.0])
+b = np.array([2.0, 4.0, 4.0])
+cos = a @ b / (np.linalg.norm(a) * np.linalg.norm(b))
+print(np.linalg.norm(a), round(float(cos), 4))
+docs = np.array([[1.0, 0.0], [0.6, 0.8], [0.0, 1.0]])
+query = np.array([0.8, 0.6])
+print(np.argsort(docs @ query)[::-1])  # best match first (unit vectors)
+# (4, 2)
+# 3.0 1.0
+# [1 0 2]
+```
+H: `a @ b` is the dot product for vectors and the matrix product for 2-D arrays (shapes (n, k) @ (k, m) → (n, m)).
+H: Cosine similarity of normalised vectors is just their dot product, which is how vector search scores (AI with Java chapter 6).
+H: Randomness: `np.random.default_rng(seed)` gives a generator; the same seed gives the same numbers.
+S: I use @ for dot and matrix products, norms for distances, dot products of normalised embeddings for similarity, and seeded generators for repeatable experiments.
+CK: What is the shape of (32, 768) @ (768, 10)? || (32, 10): 32 samples, 10 outputs each.
+X: @ = dot/matmul; (n,k)@(k,m)→(n,m). norm, cosine = a·b/(|a||b|). argsort for ranking. default_rng(seed).
+R: numpy
+
+IQ: often : M : Why is NumPy fast compared with Python lists?
+IA: Arrays store one dtype in a contiguous block, and operations run as compiled loops over that memory (often with SIMD), instead of the interpreter handling each Python object. Vectorised code avoids per-element Python overhead.
+IN: What is broadcasting?
+
+QZ: out : code : What does this print?
+QC:
+```
+import numpy as np
+print(np.array([[1, 2], [3, 4]]).sum(axis=0))
+```
+QO: [4 6] || [3 7] || 10 || [[4 6]]
+QF: axis=0 sums down the rows, per column: 1+3, 2+4.
+QP: 3
+QZ: pick : often : Which combines two boolean masks correctly?
+QO: (a > 1) & (a < 5) || a > 1 and a < 5 || a > 1 && a < 5 || (a > 1) + (a < 5)
+QF: Use & and | with brackets on arrays.
+QP: 3
+QZ: pick : follow : Shapes (5, 3) and (5,) fail to broadcast. Fix for "add one value per row"?
+QO: Reshape the vector to (5, 1), e.g. v[:, None] || Transpose the matrix only || Use a Python loop || Convert to lists
+QF: Shapes align from the right; (5, 1) stretches across the 3 columns.
+QP: 4
+QZ: out : code : What is printed?
+QC:
+```
+import numpy as np
+print((np.ones((8, 4)) @ np.ones((4, 2))).shape)
+```
+QO: (8, 2) || (4, 4) || (8, 4) || An error
+QF: (n, k) @ (k, m) gives (n, m).
+QP: 5
+
+@ 9
+## Series and DataFrames
+TAG: often
+L: M
+K: pandas gives you tables in Python. A **DataFrame** is a table of named columns; each column is a **Series** (a labelled NumPy array). It is the everyday tool for loading, cleaning and exploring data before ML.
+EX:
+```
+import io
+import pandas as pd
+
+csv = io.StringIO("""order_id,customer,amount,city
+1,Ana,120.5,Taguig
+2,Ben,80.0,Makati
+3,Ana,42.0,Taguig
+4,Cy,,Pasig
+""")
+df = pd.read_csv(csv)
+print(df.shape, list(df.columns))
+print(df.dtypes["amount"], df["amount"].mean().round(2))
+print(df.head(2))
+# (4, 4) ['order_id', 'customer', 'amount', 'city']
+# float64 80.83
+#    order_id customer  amount    city
+# 0         1      Ana   120.5  Taguig
+# 1         2      Ben    80.0  Makati
+```
+H: Load: `read_csv`, `read_json`, `read_parquet`, `read_sql` (with a connection), `read_excel`.
+H: First look: `df.head()`, `df.info()`, `df.describe()`, `df.shape`, `df["col"].value_counts()`.
+H: The empty amount became NaN (missing), and the mean skipped it.
+S: I load data into DataFrames, look at shape, types, describe and value_counts first, and treat each column as a typed Series.
+CK: Why did the mean of amount ignore order 4? || The empty value was read as NaN, and pandas skips missing values in aggregations by default.
+X: pd.read_csv/json/parquet/sql; df.head/info/describe/shape; df["col"] is a Series; NaN = missing.
+R: pandas
+
+## Selecting and filtering
+TAG: often
+L: M
+K: Select columns with `df["col"]` or `df[["a", "b"]]`, rows and columns by label with `.loc`, by position with `.iloc`, and filter rows with boolean conditions, like a SQL WHERE.
+EX:
+```
+import pandas as pd
+
+df = pd.DataFrame({"customer": ["Ana", "Ben", "Ana", "Cy"],
+                   "amount": [120.5, 80.0, 42.0, 300.0],
+                   "city": ["Taguig", "Makati", "Taguig", "Pasig"]})
+big = df[(df["amount"] > 50) & (df["city"] != "Makati")]
+print(big)
+print(df.loc[1, "customer"], df.iloc[0, 1])
+print(df.query("amount < 100")["customer"].tolist())
+df["with_tax"] = (df["amount"] * 1.12).round(2)
+print(df.sort_values("amount", ascending=False).iloc[0]["customer"])
+#   customer  amount    city
+# 0      Ana   120.5  Taguig
+# 3       Cy   300.0   Pasig
+# Ben 120.5
+# ['Ben', 'Ana']
+# Cy
+```
+H: Conditions combine with `&`, `|`, `~` and brackets, as in NumPy.
+H: `.isin([...])` is SQL IN; `.between(a, b)` is BETWEEN; `.str.contains("x")` is LIKE.
+H: New columns come from vectorised expressions, never row loops.
+W: Chained assignment like `df[df.a > 1]["b"] = 0` does not change df. Use `df.loc[df.a > 1, "b"] = 0`.
+S: I filter with boolean masks or query, select with loc by label and iloc by position, and assign through loc.
+CK: Write SQL `SELECT customer FROM df WHERE city IN ('Taguig', 'Pasig')` in pandas. || `df.loc[df["city"].isin(["Taguig", "Pasig"]), "customer"]`
+X: df[mask], (a) & (b), ~, isin, between, query("…"), loc[label], iloc[pos], assign via loc.
+R: pandas
+
+## Cleaning data
+TAG: core
+L: S
+K: Real data is messy: missing values, wrong types, duplicates, stray spaces and mixed spelling. Cleaning is most of the work in an ML project, and it must be written as code so it can be repeated.
+EX:
+```
+import pandas as pd
+
+df = pd.DataFrame({"name": [" Ana", "ben", "Ben ", None],
+                   "age": ["31", "x", "25", "40"],
+                   "joined": ["2026-01-05", "2026-02-10", "2026-02-10", "bad"]})
+df["name"] = df["name"].str.strip().str.title()
+df["age"] = pd.to_numeric(df["age"], errors="coerce")
+df["joined"] = pd.to_datetime(df["joined"], errors="coerce")
+print(df.isna().sum().to_dict())
+clean = df.dropna(subset=["name"]).drop_duplicates(subset=["name", "joined"])
+clean = clean.fillna({"age": clean["age"].median()})
+print(clean)
+# {'name': 1, 'age': 1, 'joined': 1}
+#   name   age     joined
+# 0  Ana  31.0 2026-01-05
+# 1  Ben  31.0 2026-02-10
+```
+H: Missing: `isna`, `dropna`, `fillna` (a constant, the median, or a value carried forward). Here Ben's age was "x", so it became NaN and was filled with the median of the rows left (31).
+H: Types: `pd.to_numeric` and `pd.to_datetime` with `errors="coerce"` turn bad values into NaN or NaT instead of failing.
+H: Text: the `.str` accessor (strip, lower, title, replace, contains).
+H: Keep the steps in a function so the same cleaning runs on training data and on new data.
+S: I clean with repeatable code: normalise text, coerce types, handle missing values deliberately, and drop duplicates, then check isna counts again.
+CK: What does errors="coerce" do in pd.to_numeric? || Turns values that cannot be converted into NaN instead of raising an error.
+X: .str.strip/lower; to_numeric/to_datetime(errors="coerce"); isna/dropna/fillna; drop_duplicates. Same function for train and new data.
+R: pandas
+
+## groupby and aggregation
+TAG: often
+L: S
+K: `groupby` splits rows by key, applies aggregations, and combines the results: SQL's GROUP BY. Named aggregations give tidy column names.
+EX:
+```
+import pandas as pd
+
+df = pd.DataFrame({"customer": ["Ana", "Ben", "Ana", "Cy", "Ben"],
+                   "city": ["Taguig", "Makati", "Taguig", "Pasig", "Makati"],
+                   "amount": [120, 80, 40, 300, 20]})
+summary = (df.groupby("customer")
+             .agg(orders=("amount", "size"), total=("amount", "sum"), avg=("amount", "mean"))
+             .sort_values("total", ascending=False))
+print(summary)
+print(df.groupby("city")["amount"].sum().to_dict())
+#           orders  total    avg
+# customer
+# Cy             1    300  300.0
+# Ana            2    160   80.0
+# Ben            2    100   50.0
+# {'Makati': 100, 'Pasig': 300, 'Taguig': 160}
+```
+T: SQL | pandas
+T: WHERE | df[mask] or query
+T: GROUP BY … SUM / COUNT / AVG | groupby(...).agg(sum / size / mean)
+T: HAVING | filter the aggregated result
+T: ORDER BY | sort_values
+T: JOIN | merge (next point)
+T: ROW_NUMBER, running totals | groupby(...).cumcount(), cumsum(), rank()
+H: `transform` returns a result aligned to the original rows (for example each order's share of its customer's total).
+H: Pivot tables: `df.pivot_table(index=…, columns=…, values=…, aggfunc="sum")`.
+S: I translate SQL to pandas: masks for WHERE, groupby with named aggregations for GROUP BY, sort_values for ORDER BY, and transform for window-style columns.
+CK: How do you add each order's share of its customer's total as a column? || `df["share"] = df["amount"] / df.groupby("customer")["amount"].transform("sum")`
+X: groupby(k).agg(name=(col, fn)); size/sum/mean; transform for row-aligned; pivot_table. SQL map.
+R: pandas
+
+## Joins and dates
+TAG: core
+L: S
+K: `merge` joins two DataFrames on key columns like a SQL JOIN. Datetime columns get the `.dt` accessor and time-based grouping with `resample`.
+EX:
+```
+import pandas as pd
+
+orders = pd.DataFrame({"cid": [1, 2, 1, 3],
+                       "at": pd.to_datetime(["2026-01-03", "2026-01-20", "2026-02-02", "2026-02-15"]),
+                       "amount": [100, 50, 70, 30]})
+customers = pd.DataFrame({"cid": [1, 2], "name": ["Ana", "Ben"]})
+joined = orders.merge(customers, on="cid", how="left", validate="many_to_one")
+print(joined["name"].fillna("unknown").tolist())
+monthly = orders.set_index("at").resample("MS")["amount"].sum()
+print(monthly.to_dict())
+print(orders["at"].dt.day_name().tolist()[:2])
+# ['Ana', 'Ben', 'Ana', 'unknown']
+# {Timestamp('2026-01-01 00:00:00'): 150, Timestamp('2026-02-01 00:00:00'): 100}
+# ['Saturday', 'Tuesday']
+```
+H: `how=` inner, left, right, outer, as in SQL.
+H: `validate="many_to_one"` raises if the right side has duplicate keys, catching silent row explosions.
+H: Dates: `.dt.year`, `.dt.month`, `.dt.day_name()`; resample needs a datetime index ("MS" = month start, "D" = day, "W" = week).
+S: I join with merge and an explicit how and validate, and handle time series with datetime columns, .dt and resample.
+CK: After a merge the row count jumped from 1,000 to 1,400. What happened, and what would have caught it? || The right table had duplicate keys, so rows multiplied; validate="many_to_one" would have raised an error.
+X: merge(on, how, validate). .dt.year/month/day_name(). set_index(date).resample("MS").sum().
+R: pandas
+
+## Charts and notebooks
+TAG: core
+L: M
+K: matplotlib draws the charts; pandas has a `.plot` shortcut on top of it. In notebooks the charts appear under the cell; in scripts save them to files.
+EX:
+```
+import matplotlib
+matplotlib.use("Agg")                     # no window; needed in scripts and Termux
+import matplotlib.pyplot as plt
+import pandas as pd
+
+sales = pd.Series([150, 100, 220], index=["Jan", "Feb", "Mar"])
+fig, ax = plt.subplots(figsize=(5, 3))
+sales.plot(kind="bar", ax=ax, color="#b88a00")
+ax.set_title("Sales by month")
+ax.set_ylabel("PHP thousands")
+fig.tight_layout()
+fig.savefig("sales.png", dpi=150)
+print("saved", fig.get_size_inches().tolist())
+# saved [5.0, 3.0]
+```
+H: Use the object style (`fig, ax = plt.subplots()`, then `ax.…`) rather than the global `plt.…` calls; it scales to several charts.
+H: Chart choice: line for trends, bar for comparisons, histogram for distributions, scatter for relationships.
+H: Notebook hygiene (chapter 1): restart and run all, keep data loading at the top, move finished code to modules.
+H: Other libraries: seaborn (statistical charts on matplotlib), plotly (interactive).
+S: I chart with matplotlib's figure-and-axes API or pandas .plot, save charts to files in scripts, and keep notebooks reproducible.
+CK: Which chart shows the distribution of order amounts? || A histogram (`df["amount"].plot(kind="hist")`).
+X: fig, ax = plt.subplots(); series.plot(kind=…, ax=ax); set_title; savefig. Agg backend in scripts. Line/bar/hist/scatter.
+R: mpl
+
+IQ: often : M : How would you explore a new dataset with pandas?
+IA: Load it, check shape, dtypes, head and info, look at describe and value_counts, count missing values and duplicates, then clean types and text, and only then group, join and chart to answer questions. Cleaning steps go into a reusable function.
+IN: How do you translate a GROUP BY with HAVING to pandas?
+
+IQ: follow : M : What is the risk in merging two DataFrames?
+IA: Duplicate keys on the side you expect to be unique multiply rows silently, and mismatched key types or spacing drop matches. Use validate=, check row counts before and after, and use the right how= for missing keys.
+IN: How would you find which keys did not match?
+
+QZ: pick : often : pandas equivalent of SQL `GROUP BY customer` with SUM(amount)?
+QO: df.groupby("customer")["amount"].sum() || df.sum("customer") || df.pivot("amount") || df.merge("customer")
+QF: groupby + an aggregation.
+QP: 4
+QZ: bug : code : The change does not appear in df. Why?
+QC:
+```
+df[df["amount"] > 100]["vip"] = True
+```
+QO: Chained assignment works on a temporary copy; use df.loc[mask, "vip"] = True || The column must exist first || True must be a string || The condition needs and
+QF: Assign through .loc in one step.
+QP: 2
+QZ: out : code : What does this print?
+QC:
+```
+import pandas as pd
+print(pd.to_numeric(pd.Series(["1", "x", "3"]), errors="coerce").sum())
+```
+QO: 4.0 || 13 || An error || nan
+QF: "x" becomes NaN and sum skips it: 1 + 3.
+QP: 3
+QZ: pick : follow : After a left merge the row count grows. Most likely cause?
+QO: Duplicate keys on the right table || A missing index || Wrong column order || Too many columns
+QF: Each duplicate match adds a row; use validate.
+QP: 5
+
+@ 10
+## The machine learning workflow
+TAG: often
+L: M
+K: Classic ML learns a function from examples: features (X) in, a target (y) out. scikit-learn gives every model the same API: `fit(X, y)` to learn, `predict(X)` to use. The workflow around it matters more than the algorithm.
+H: 1. Frame: what is predicted, from what, and how success is measured (a metric and a baseline).
+H: 2. Data: collect, clean, label; split off a test set before anything else (next point).
+H: 3. Features: numeric columns, encoded categories, dates turned into parts; inside a pipeline (point 3).
+H: 4. Train and compare: a simple baseline first, then stronger models, compared with cross-validation.
+H: 5. Evaluate once on the test set; then deploy and monitor (drift, AI with Java chapter 16).
+EX:
+```
+from sklearn.datasets import load_iris
+from sklearn.dummy import DummyClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+
+X, y = load_iris(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
+baseline = DummyClassifier(strategy="most_frequent").fit(X_train, y_train)
+model = LogisticRegression(max_iter=1000).fit(X_train, y_train)
+print(X.shape, round(baseline.score(X_test, y_test), 2), round(model.score(X_test, y_test), 2))
+# (150, 4) 0.33 1.0
+```
+H: Supervised: classification (a label) and regression (a number). Unsupervised: clustering, dimensionality reduction.
+S: I frame the target and metric, split a test set first, build features in a pipeline, beat a dummy baseline, compare models with cross-validation, and evaluate on the test set once.
+CK: Why train a DummyClassifier first? || It gives the score of a trivial guess; a real model must clearly beat it to be worth anything.
+X: X features, y target. fit / predict / score. Frame → data → split → features → baseline → compare → test once → monitor.
+R: skl
+
+## Train/test split and leakage
+TAG: often
+L: S
+K: A model must be judged on data it never saw. Split off a test set first, and make sure no information from the test set (or from the future) leaks into training. **Leakage** gives great scores in development and failure in production.
+T: Leak | Example | Fix
+T: Preprocessing on all data | Scaling with the mean of the whole dataset | Fit preprocessing inside a pipeline on training data only
+T: Target in a feature | "refund_processed" used to predict "will request refund" | Only features known at prediction time
+T: Time | Random split of time-series data | Split by time: train on the past, test on the future
+T: Duplicates or groups | The same customer in train and test | GroupKFold / split by customer
+H: stratify=y keeps the class balance in both parts.
+H: Validation: tune on a validation set or cross-validation, never on the test set.
+S: I split before any preprocessing, fit transformations on training data only, split by time or group where it matters, and touch the test set once.
+CK: A churn model scores 99% in testing and fails in production. One likely cause? || Leakage: a feature that is only known after churn, or preprocessing fitted on all data; or a random split of time-ordered data.
+X: Split first. Fit preprocessing on train only (pipeline). Time split for time data; group split for repeated entities. Test once.
+R: skl
+
+## Preprocessing and pipelines
+TAG: core
+L: S
+K: Models need numbers on similar scales. A **Pipeline** chains preprocessing and the model so that `fit` learns scaling and encoding from training data only, and `predict` applies exactly the same steps to new data. A **ColumnTransformer** treats numeric and text-category columns differently.
+EX:
+```
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+df = pd.DataFrame({"age": [25, 40, 31, 52, 23, 45],
+                   "plan": ["basic", "pro", "basic", "pro", "free", "pro"],
+                   "churned": [1, 0, 1, 0, 1, 0]})
+prep = ColumnTransformer([
+    ("num", StandardScaler(), ["age"]),
+    ("cat", OneHotEncoder(handle_unknown="ignore"), ["plan"]),
+])
+pipe = Pipeline([("prep", prep), ("model", LogisticRegression())])
+pipe.fit(df[["age", "plan"]], df["churned"])
+new = pd.DataFrame({"age": [30], "plan": ["enterprise"]})   # unseen category
+print(pipe.predict(new), pipe.named_steps["prep"].get_feature_names_out().tolist())
+# [1] ['num__age', 'cat__plan_basic', 'cat__plan_free', 'cat__plan_pro']
+```
+H: Scaling: StandardScaler (mean 0, std 1) for linear models; trees do not need it.
+H: Categories: OneHotEncoder; `handle_unknown="ignore"` keeps prediction working for new values.
+H: Missing values: SimpleImputer as a step.
+H: Save the whole pipeline, not just the model, so serving uses the same preprocessing.
+S: I put imputing, scaling and encoding in a ColumnTransformer inside a Pipeline, so training and serving apply identical, train-fitted steps.
+CK: Why put StandardScaler inside the pipeline instead of scaling the whole dataset first? || So the scaler learns its mean and std from training data only (no leakage), and the same scaling is applied at prediction time.
+X: Pipeline([prep, model]); ColumnTransformer(num → StandardScaler, cat → OneHotEncoder(handle_unknown="ignore")); SimpleImputer; save the pipeline.
+R: skl
+
+## Linear and logistic regression
+TAG: core
+L: M
+K: **Linear regression** predicts a number as a weighted sum of features. **Logistic regression** predicts the probability of a class by passing that sum through a sigmoid. Both are fast, explainable baselines.
+EX:
+```
+import numpy as np
+from sklearn.linear_model import LinearRegression, LogisticRegression
+
+sqm = np.array([[30], [50], [70], [90]])
+price = np.array([3.1, 5.0, 7.1, 8.9])          # millions
+lin = LinearRegression().fit(sqm, price)
+print(round(lin.coef_[0], 3), round(lin.intercept_, 2), round(lin.predict([[60]])[0], 2))
+hours = np.array([[1], [2], [3], [4], [5], [6]])
+passed = np.array([0, 0, 0, 1, 1, 1])
+log = LogisticRegression().fit(hours, passed)
+print(log.predict([[2], [5]]), round(log.predict_proba([[3.5]])[0, 1], 2))
+# 0.097 0.18 6.02
+# [0 1] 0.5
+```
+H: Coefficients show each feature's effect (after scaling, they are comparable), which helps explain decisions.
+H: `predict_proba` gives probabilities; choose the decision threshold by business cost, not always 0.5.
+H: Regularisation (Ridge, Lasso; `C` in LogisticRegression) prevents overfitting with many features.
+S: Linear and logistic regression are my first models: fast, explainable through coefficients, and with probabilities I can threshold by business cost.
+CK: A fraud model returns probabilities. Why might the threshold be 0.2 instead of 0.5? || Missing fraud costs much more than checking a false alarm, so you flag at a lower probability.
+X: LinearRegression → number; LogisticRegression → class probability. coef_, intercept_, predict_proba, threshold by cost, regularisation.
+R: skl
+
+## Trees, forests and gradient boosting
+TAG: core
+L: S
+K: **Decision trees** split data with if-then rules. A **random forest** averages many trees; **gradient boosting** builds trees that correct the previous ones. Boosted trees are usually the strongest choice for tabular data.
+EX:
+```
+from sklearn.datasets import load_breast_cancer
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+from sklearn.model_selection import cross_val_score
+from sklearn.tree import DecisionTreeClassifier
+
+X, y = load_breast_cancer(return_X_y=True)
+for model in [DecisionTreeClassifier(random_state=0),
+              RandomForestClassifier(n_estimators=200, random_state=0),
+              HistGradientBoostingClassifier(random_state=0)]:
+    print(type(model).__name__, round(cross_val_score(model, X, y, cv=5).mean(), 3))
+# DecisionTreeClassifier 0.917
+# RandomForestClassifier 0.96
+# HistGradientBoostingClassifier 0.965
+```
+H: Trees need no scaling and handle non-linear effects and interactions.
+H: A single deep tree overfits; ensembles reduce that.
+H: Libraries: scikit-learn's HistGradientBoosting, XGBoost, LightGBM, CatBoost.
+H: feature_importances_ (or permutation importance) shows which features matter.
+S: For tabular data I try a gradient-boosted tree model after the linear baseline, since boosting usually wins, and inspect feature importance.
+CK: Which model family usually performs best on tabular business data? || Gradient-boosted trees (HistGradientBoosting, XGBoost, LightGBM, CatBoost).
+X: Tree = rules (overfits). Forest = average of trees. Boosting = trees fixing errors (best on tables). No scaling needed.
+R: skl
+
+## Metrics and cross-validation
+TAG: often
+L: S
+K: Accuracy misleads when classes are unbalanced. Use **precision** (of those flagged, how many were right), **recall** (of the real cases, how many were found), F1 and the confusion matrix. **Cross-validation** averages scores over several splits for a fair comparison.
+EX:
+```
+from sklearn.metrics import accuracy_score, confusion_matrix, precision_score, recall_score
+
+y_true = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1]
+y_pred = [0, 0, 0, 0, 0, 0, 0, 1, 1, 0]
+print(accuracy_score(y_true, y_pred), precision_score(y_true, y_pred), recall_score(y_true, y_pred))
+print(confusion_matrix(y_true, y_pred).tolist())
+from sklearn.datasets import load_iris
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_val_score
+X, y = load_iris(return_X_y=True)
+scores = cross_val_score(LogisticRegression(max_iter=1000), X, y, cv=5)
+print(round(scores.mean(), 3), len(scores))
+# 0.8 0.5 0.5
+# [[7, 1], [1, 1]]
+# 0.973 5
+```
+T: Metric | Use when
+T: Precision | False alarms are costly (blocking a real customer)
+T: Recall | Misses are costly (fraud, disease)
+T: F1 | Balance both
+T: ROC AUC | Ranking quality across all thresholds
+T: MAE / RMSE | Regression errors in the target's units
+H: Confusion matrix rows are the truth, columns the prediction: [[TN, FP], [FN, TP]].
+H: Tune hyperparameters with GridSearchCV or RandomizedSearchCV (cross-validation inside).
+S: I pick metrics by the cost of each error type, read the confusion matrix, and compare models with cross-validation rather than a single split.
+CK: 99% accuracy on a dataset with 1% fraud. Is the model good? || Not necessarily: predicting "no fraud" always gives 99%. Check recall and precision on the fraud class.
+X: Precision (false alarms), recall (misses), F1, ROC AUC, MAE/RMSE. Confusion matrix [[TN, FP], [FN, TP]]. cross_val_score, GridSearchCV.
+R: skl
+
+## Saving models and serving them to Java
+TAG: core
+L: S
+K: Save the whole fitted pipeline. **joblib** files are for Python services only and must be loaded with the same library versions. **ONNX** export (skl2onnx) produces a portable file that ONNX Runtime can run inside a Java service (AI with Java chapter 10).
+EX:
+```
+import joblib
+import tempfile
+from pathlib import Path
+from sklearn.datasets import load_iris
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+X, y = load_iris(return_X_y=True)
+pipe = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)).fit(X, y)
+path = Path(tempfile.mkdtemp()) / "iris-v1.joblib"
+joblib.dump(pipe, path)
+loaded = joblib.load(path)
+print((loaded.predict(X[:5]) == pipe.predict(X[:5])).all())
+# True
+```
+XE: ONNX
+```
+# pip install skl2onnx onnxruntime
+from skl2onnx import to_onnx
+
+onx = to_onnx(pipe, X[:1].astype("float32"))
+with open("iris-v1.onnx", "wb") as f:
+    f.write(onx.SerializeToString())
+# Java: OrtEnvironment + OrtSession.run(...) with the same float32 input (AI with Java ch 10)
+```
+H: Version everything: model file name, training data version, library versions, metrics (MLflow does this, chapter 17).
+W: Never load a pickle or joblib file from an untrusted source: loading can run arbitrary code.
+S: I save the fitted pipeline with joblib for Python serving or export it to ONNX for Java, and version files with data, library versions and metrics.
+CK: Why export to ONNX instead of joblib for a Java backend? || joblib needs Python and the same library versions; ONNX is a portable format that ONNX Runtime runs in Java.
+X: joblib.dump/load the pipeline (Python only, same versions, trusted files). skl2onnx → ONNX → Java ONNX Runtime. Version model + data + libs.
+R: skl, onnx
+
+IQ: often : S : Walk me through building a churn prediction model.
+IA: Define churn and the prediction window, the metric (recall on churners at a fixed precision, say) and a baseline; collect features known before the window; split by time; build a pipeline with imputing, scaling and encoding; compare logistic regression and gradient boosting with cross-validation; check the confusion matrix and choose a threshold by cost; evaluate on the test period once; export and monitor drift.
+IN: How do you avoid leakage here?
+
+IQ: follow : M : Precision or recall: which matters more?
+IA: It depends on error costs. Recall when missing a case is expensive (fraud, safety); precision when false alarms are expensive (blocking good customers). Often you fix one at an acceptable level and maximise the other, by moving the threshold.
+IN: How do you choose the threshold?
+
+QZ: pick : often : Why fit a StandardScaler inside a Pipeline?
+QO: It learns from training data only and is applied identically at prediction time || It makes training faster || Trees need it || It removes outliers
+QF: Pipelines prevent leakage and train-serve differences.
+QP: 3
+QZ: out : code : What does this print?
+QC:
+```
+from sklearn.metrics import recall_score
+print(recall_score([1, 1, 1, 0], [1, 0, 0, 0]))
+```
+QO: 0.3333333333333333 || 1.0 || 0.75 || 0.5
+QF: One of the three real positives was found: recall = 1/3.
+QP: 6
+QZ: pick : often : Which model usually wins on tabular data?
+QO: Gradient-boosted trees || A single decision tree || k-nearest neighbours || A large language model
+QF: Boosting is the standard strong choice for tables.
+QP: 5
+QZ: pick : follow : A model was tuned many times against the test set. What is wrong?
+QO: The test score is now optimistic; tune on validation or cross-validation || Nothing || The model is underfitted || It needs more features
+QF: The test set must be used once at the end.
+QP: 2
+QZ: explain : often : How do you get a scikit-learn model into a Java service?
+QK: Fit and save the whole pipeline || Export to ONNX with skl2onnx || Run it with ONNX Runtime in Java || Check outputs match the Python version and version the files
+QP: 7
+
+@ 11
+## Tensors and devices
+TAG: core
+L: M
+V: PyTorch 2
+K: A PyTorch **tensor** is like a NumPy array that can live on a GPU and can track gradients. Deep learning code moves tensors and models to a **device** (CPU, CUDA GPU, or Apple MPS) and does the maths there.
+EX:
+```
+import torch
+
+device = "cuda" if torch.cuda.is_available() else "cpu"
+x = torch.tensor([[1.0, 2.0], [3.0, 4.0]], device=device)
+w = torch.randn(2, 3, device=device)
+y = x @ w                                   # (2, 2) @ (2, 3) -> (2, 3)
+print(y.shape, y.dtype, y.device)
+n = y.cpu().numpy()                         # back to NumPy (must be on the CPU)
+```
+H: Same ideas as NumPy: shape, dtype, broadcasting, `@`, slicing, reductions with `dim=` instead of `axis=`.
+H: Typical dtypes: float32 for training, bfloat16 or float16 for speed on GPUs.
+H: Every tensor in one operation must be on the same device; "expected all tensors to be on the same device" is the classic error.
+I: Colab: Runtime › Change runtime type › GPU, then run `torch.cuda.is_available()`.
+S: Tensors are GPU-capable arrays; I pick the device once, move model and data to it, and use NumPy-like operations.
+CK: What causes "Expected all tensors to be on the same device"? || Mixing a tensor on the GPU with one on the CPU in one operation; move both to the same device.
+X: torch.tensor; .to(device); shape/dtype; @; dim= for reductions; .cpu().numpy(); same device for all.
+R: torch
+
+## Autograd
+TAG: core
+L: S
+K: PyTorch records the operations on tensors that need gradients and computes all derivatives with one call to `.backward()`. This is backpropagation (AI with Java chapter 12) done for you.
+EX:
+```
+import torch
+
+w = torch.tensor(2.0, requires_grad=True)
+x = torch.tensor(3.0)
+loss = (w * x - 10) ** 2                    # (6 - 10)^2 = 16
+loss.backward()
+print(loss.item(), w.grad.item())           # dloss/dw = 2 * (w*x - 10) * x = -24
+```
+H: `requires_grad=True` marks parameters to learn; model layers set it for their weights.
+H: Gradients accumulate: call `optimizer.zero_grad()` (or `w.grad = None`) before each backward pass.
+H: `with torch.no_grad():` turns tracking off for evaluation and inference, saving memory.
+S: Autograd records tensor operations and computes gradients with backward(); I zero gradients every step and disable tracking for inference.
+CK: Why call zero_grad() every training step? || Gradients add up across backward() calls; without zeroing, each step would use the sum of old and new gradients.
+X: requires_grad=True; loss.backward(); param.grad; zero_grad each step; torch.no_grad() for inference.
+R: torch
+
+## Building a model with nn.Module
+TAG: core
+L: S
+K: A model is a class that extends `nn.Module`: layers are created in `__init__` and connected in `forward`. PyTorch collects all their weights as `parameters()` for the optimiser.
+EX:
+```
+import torch
+from torch import nn
+
+class Classifier(nn.Module):
+    def __init__(self, n_in: int, n_hidden: int, n_out: int):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(n_in, n_hidden),
+            nn.ReLU(),
+            nn.Dropout(0.1),
+            nn.Linear(n_hidden, n_out),        # raw scores (logits)
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.net(x)
+
+model = Classifier(4, 16, 3)
+logits = model(torch.randn(8, 4))           # batch of 8
+print(logits.shape, sum(p.numel() for p in model.parameters()))
+# torch.Size([8, 3]) 131
+```
+H: Linear(4, 16) holds a 4×16 weight matrix plus 16 biases: 80 parameters; Linear(16, 3) adds 51.
+H: Call the model (`model(x)`), not `model.forward(x)`, so hooks run.
+H: Common layers: Linear, ReLU / GELU, Dropout, LayerNorm, Embedding, and in transformers MultiheadAttention.
+S: I define models as nn.Module subclasses with layers in __init__ and the data flow in forward, outputting logits for the loss function.
+CK: How many parameters does nn.Linear(10, 5) have? || 55: a 10×5 weight matrix (50) plus 5 biases.
+X: class M(nn.Module): __init__ creates layers; forward(x) connects; model(x); parameters(); output logits.
+R: torch
+
+## The training loop
+TAG: often
+L: S
+K: Training repeats the same five steps per batch: forward pass, loss, zero the gradients, backward, optimiser step. Unlike scikit-learn's fit, you write this loop yourself (or use a helper library).
+EX:
+```
+import torch
+from torch import nn
+
+torch.manual_seed(0)
+X = torch.randn(256, 4)
+y = (X[:, 0] + X[:, 1] > 0).long()          # a simple rule to learn
+model = nn.Sequential(nn.Linear(4, 16), nn.ReLU(), nn.Linear(16, 2))
+loss_fn = nn.CrossEntropyLoss()
+optimizer = torch.optim.AdamW(model.parameters(), lr=0.01)
+for epoch in range(100):
+    model.train()
+    logits = model(X)                       # 1. forward
+    loss = loss_fn(logits, y)               # 2. loss
+    optimizer.zero_grad()                   # 3. clear old gradients
+    loss.backward()                         # 4. backprop
+    optimizer.step()                        # 5. update weights
+model.eval()
+with torch.no_grad():
+    accuracy = (model(X).argmax(dim=1) == y).float().mean().item()
+print(round(loss.item(), 3), accuracy)
+```
+H: CrossEntropyLoss takes raw logits and class indices; it applies softmax internally.
+H: Epoch = one pass over the data; real data goes in mini-batches (next point).
+H: Watch training and validation loss together: if training loss falls and validation loss rises, the model is overfitting.
+H: Helpers that write the loop for you: PyTorch Lightning, Hugging Face Trainer (chapter 18).
+S: My training loop is forward, loss, zero_grad, backward, step for each batch, with train and eval modes and validation loss tracked to catch overfitting.
+CK: List the five steps of a PyTorch training step in order. || Forward pass, compute loss, optimizer.zero_grad(), loss.backward(), optimizer.step().
+X: forward → loss → zero_grad → backward → step. CrossEntropyLoss(logits, labels). model.train()/eval(). Watch val loss.
+R: torch
+
+## Datasets, DataLoaders and batches
+TAG: core
+L: S
+K: A **Dataset** says how to get item i; a **DataLoader** groups items into shuffled mini-batches and can load them in parallel. Training on mini-batches is faster and generalises better than one example or the whole set at once.
+EX:
+```
+import torch
+from torch.utils.data import DataLoader, Dataset
+
+class TicketDataset(Dataset):
+    def __init__(self, features: torch.Tensor, labels: torch.Tensor):
+        self.features = features
+        self.labels = labels
+
+    def __len__(self) -> int:
+        return len(self.labels)
+
+    def __getitem__(self, i: int):
+        return self.features[i], self.labels[i]
+
+ds = TicketDataset(torch.randn(100, 4), torch.randint(0, 2, (100,)))
+loader = DataLoader(ds, batch_size=32, shuffle=True)
+for xb, yb in loader:
+    print(xb.shape, yb.shape)
+    break
+print(len(loader))
+# torch.Size([32, 4]) torch.Size([32])
+# 4
+```
+H: Duck typing again: any class with __len__ and __getitem__ works as a Dataset.
+H: shuffle=True for training, False for validation and test.
+H: Text data needs a tokenizer and padding in a `collate_fn` (Hugging Face does this for you, chapter 14).
+H: Batch size is limited by GPU memory; halve it on "CUDA out of memory".
+S: I wrap data in a Dataset with __len__ and __getitem__, and use a DataLoader for shuffled mini-batches sized to fit GPU memory.
+CK: 100 items with batch_size=32: how many batches per epoch? || 4 (32 + 32 + 32 + 4); the last batch is smaller unless drop_last=True.
+X: Dataset(__len__, __getitem__) → DataLoader(batch_size, shuffle) → for xb, yb in loader. collate_fn for padding.
+R: torch
+
+## Saving, loading and inference mode
+TAG: core
+L: S
+K: Save a model's **state_dict** (its weights), not the whole object. For inference, load the weights into the same class, call `model.eval()` and wrap calls in `torch.no_grad()` (or `torch.inference_mode()`).
+EX:
+```
+import torch
+from torch import nn
+
+model = nn.Sequential(nn.Linear(4, 16), nn.ReLU(), nn.Dropout(0.2), nn.Linear(16, 2))
+torch.save(model.state_dict(), "model-v1.pt")
+
+restored = nn.Sequential(nn.Linear(4, 16), nn.ReLU(), nn.Dropout(0.2), nn.Linear(16, 2))
+restored.load_state_dict(torch.load("model-v1.pt", weights_only=True))
+restored.eval()                             # dropout off, batch-norm uses stored stats
+with torch.inference_mode():
+    prediction = restored(torch.randn(1, 4)).argmax(dim=1)
+```
+H: eval() matters: dropout and batch normalisation behave differently in training; forgetting it gives noisy predictions.
+H: `weights_only=True` loads tensors only, which is safer than unpickling arbitrary objects.
+H: Formats: `.pt` (PyTorch), safetensors (safe, fast, used by Hugging Face), ONNX for other runtimes (Java).
+H: Checkpoints during training also save the optimiser state and epoch so training can resume.
+S: I save state_dicts (or safetensors), load them into the same architecture, and always switch to eval() and no_grad or inference_mode for predictions.
+CK: Predictions change each time for the same input. What did you forget? || model.eval(): dropout is still active in training mode.
+X: torch.save(model.state_dict()); load_state_dict(torch.load(…, weights_only=True)); model.eval(); inference_mode(). safetensors, ONNX.
+R: torch
+
+## A tiny GPT: the Zero to Hero path
+TAG: core
+L: S
+K: The best way to understand LLMs is to build a tiny one. Andrej Karpathy's "Neural Networks: Zero to Hero" goes from a scalar autograd engine (micrograd) to a character-level GPT trained on Shakespeare in a notebook, using the pieces from this chapter.
+T: Step | What you build | Concept (AI with Java chapter 12)
+T: micrograd | Autograd for single numbers | Backpropagation
+T: makemore (bigram, MLP) | A character-level name generator | Embeddings, logits, sampling, loss
+T: Batch norm, initialisation | Stable deeper networks | Why training is fragile
+T: Let's build GPT | Self-attention, a transformer block, a small GPT | Attention, residual stream, causal masking
+T: Let's build the GPT tokenizer | A byte-pair encoder | Tokenizers and their quirks
+H: The core of self-attention in PyTorch: scores = q @ k.transpose(-2, -1) / sqrt(d); masked to the past; softmax; weights @ v.
+H: Runs on a free Colab GPU in minutes for the small versions.
+H: After it: nanoGPT / nanochat for a complete, readable training stack.
+I: Colab: follow "Let's build GPT: from scratch, in code, spelled out" and type the code yourself rather than copying.
+S: I learned how LLMs work by building one: Karpathy's Zero to Hero series takes autograd, embeddings, attention and tokenisation to a small working GPT.
+CK: Which two matrices are multiplied to get attention scores, and what happens to future positions? || Queries and the transposed keys (q @ kᵀ, scaled); future positions are masked out before the softmax so each token only sees the past.
+X: micrograd → makemore → build GPT → tokenizer. scores = q@kᵀ/√d, causal mask, softmax, @ v. Colab GPU.
+R: z2h
+
+IQ: often : M : Describe a PyTorch training loop.
+IA: For each epoch and each mini-batch from a DataLoader: model.train(), forward pass to logits, loss, optimizer.zero_grad(), loss.backward(), optimizer.step(). Then evaluate on validation data with model.eval() and torch.no_grad(), track both losses, and checkpoint the best model.
+IN: How do you spot overfitting?
+
+IQ: follow : M : What do model.eval() and torch.no_grad() each do?
+IA: eval() switches layers like dropout and batch normalisation to inference behaviour; no_grad() stops recording operations for autograd, saving memory and time. Inference needs both.
+IN: What is torch.inference_mode?
+
+QZ: pick : often : What does loss.backward() do?
+QO: Computes gradients for all parameters that require them || Updates the weights || Resets the gradients || Evaluates the model
+QF: optimizer.step() updates; backward only computes gradients.
+QP: 2
+QZ: pick : often : How many parameters does nn.Linear(10, 5) have?
+QO: 55 || 50 || 15 || 105
+QF: 10×5 weights plus 5 biases.
+QP: 3
+QZ: bug : code : The loss explodes after a few steps. What is missing?
+QC:
+```
+for xb, yb in loader:
+    loss = loss_fn(model(xb), yb)
+    loss.backward()
+    optimizer.step()
+```
+QO: optimizer.zero_grad() before backward || model.eval() || torch.no_grad() || A second backward call
+QF: Gradients accumulate across steps without zeroing.
+QP: 4
+QZ: pick : follow : Predictions differ on every call for the same input. Likely cause?
+QO: The model is still in training mode, so dropout is active || The weights are float32 || The batch size is 1 || The GPU is too slow
+QF: Call model.eval() before inference.
+QP: 6

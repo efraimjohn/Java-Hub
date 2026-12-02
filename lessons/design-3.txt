@@ -1,0 +1,87 @@
+// System Design deck additions (2026-11-12): interview questions with model answers (IQ). AT: n re-opens a point.
+
+@ 0
+AT: 1
+IQ: often : S : Monolith or microservices: how do you decide?
+IA: Start with a well-structured (modular) monolith. Move to services when you have a concrete need: independent deploys for several teams, parts with very different scaling, or isolation of failures.
+IE: Microservices trade code complexity for operational complexity: network failures, distributed data, versioned contracts, observability.
+IE: They need mature CI/CD, monitoring and team ownership first.
+IE: A distributed monolith (services that must deploy together) is the worst of both.
+IN: How do you find service boundaries?
+
+@ 2
+AT: 1
+IQ: often : S : Explain the CAP theorem with a real example.
+IA: During a network partition a distributed system must choose: stay consistent and refuse some requests (CP), or stay available and risk stale or conflicting data (AP).
+IE: When there is no partition you still trade latency against consistency (PACELC).
+IE: CP example: a bank ledger or a ZooKeeper/etcd cluster. AP example: a shopping cart or DNS.
+IE: The choice is per operation, not per system: payment needs consistency, the product catalogue can be stale.
+IN: What does eventual consistency mean for the user?
+
+AT: 4
+IQ: often : S : What is a saga, and when do you use one?
+IA: A business transaction split into local transactions, one per service, each publishing an event or replying to an orchestrator. If a step fails, compensating actions undo the earlier steps.
+IE: Use it when one operation spans services and a distributed transaction (2PC) is not an option.
+IE: **Choreography:** services react to each other's events; simple but hard to follow as it grows. **Orchestration:** one coordinator drives the steps; clearer, one more component.
+IE: Compensations are business actions (refund, release stock), and steps must be idempotent.
+IN: What does the user see while the saga is in progress?
+
+AT: 5
+IQ: follow : S : What problem does the transactional outbox solve?
+IA: The dual write: saving to the database and publishing a message cannot be atomic. Write the event to an outbox table in the same transaction, and let a relay publish it afterwards.
+IE: The relay polls the table or reads the database log (CDC, Debezium).
+IE: Delivery is at-least-once, so consumers must be idempotent.
+IN: Why not publish to Kafka first and then save?
+
+@ 3
+AT: 1
+IQ: often : S : What is idempotency, and how do you implement it for a payment API?
+IA: Repeating a request has the same effect as doing it once. The client sends an idempotency key; the server stores it with the result and returns the stored result on a repeat.
+IE: Enforce it with a unique constraint on the key, inserted in the same transaction as the payment.
+IE: Needed because of client retries, timeouts with an unknown outcome, and at-least-once message delivery.
+IE: GET, PUT and DELETE are idempotent by definition; POST is not.
+IN: Two requests with the same key arrive at the same moment. What happens?
+
+AT: 3
+IQ: often : S : How does a circuit breaker work?
+IA: It watches calls to a dependency. After too many failures it opens and fails fast for a while; then it lets a few trial calls through (half-open) and closes again if they succeed.
+IE: It protects your threads and gives the failing service room to recover.
+IE: Combine it with timeouts, bounded retries with backoff and jitter, and a fallback.
+IE: Bulkheads limit how much capacity one dependency can consume.
+IN: Why can retries make an outage worse?
+
+@ 4
+AT: 1
+IQ: often : S : How do you keep a cache consistent with the database?
+IA: Most often cache-aside: read from the cache, on a miss load from the database and store it; on a write, update the database and then delete the cache entry. Add a TTL as a safety net.
+IE: Delete rather than update the entry on writes: it avoids racing updates writing stale data.
+IE: Accept a short window of staleness, or do not cache that data.
+IE: Guard against stampedes on a hot key: per-key locking, early refresh, jittered TTLs.
+IN: Write-through vs write-behind?
+IN: What should you never cache?
+
+@ 5
+AT: 3
+IQ: often : S : At-most-once, at-least-once, exactly-once: what can a messaging system really give you?
+IA: At-least-once is the practical default: no loss, but duplicates on retry. Exactly-once delivery is not achievable in general; you get the same effect by making consumers idempotent.
+IE: At-most-once: commit the offset before processing; fast but lossy.
+IE: At-least-once: process, then commit; a crash in between redelivers.
+IE: Kafka's "exactly-once" covers read-process-write inside Kafka with transactions, not side effects such as an email or a database row.
+IN: How do you make a consumer idempotent?
+
+AT: 1
+IQ: follow : S : How does Kafka guarantee ordering, and how do you keep one customer's events in order?
+IA: Order is guaranteed only within a partition. Use the customer id as the message key so all of that customer's events go to the same partition.
+IE: One consumer in a group reads a partition at a time, so per-key order is preserved.
+IE: Retries can reorder unless the producer is idempotent (`enable.idempotence=true`).
+IE: More partitions give more parallelism but never global order.
+IN: What happens to ordering when you add partitions?
+
+@ 6
+AT: 2
+IQ: often : M : How do you version and evolve a REST API without breaking clients?
+IA: Prefer backward-compatible changes: add optional fields and new endpoints, never remove or rename. When you must break something, publish a new version and run both for a deprecation period.
+IE: Version in the path (`/v2/orders`) or a header; pick one and stay consistent.
+IE: Clients must ignore unknown fields; servers must not require new ones.
+IE: Contract tests and an OpenAPI description catch accidental breaks.
+IN: PUT vs PATCH?

@@ -1,0 +1,25 @@
+/* ═════ CODE CARDS (2026-11-26) — source: src/code.css, installed into the deck CSS and the Prepare CSS ═════
+   A framed box: header bar (window dots, language, line count, Copy), numbered lines, colour-coded tokens.
+   Token colours are --hl-* variables so a look (theme) can repaint them without touching the layout. */
+:root{--hl-k:#a3361f;--hl-s:#2c7a3a;--hl-c:#8a8178;--hl-n:#b4530a;--hl-t:#6b3fa0;--hl-f:#1f5fae;--hl-a:#9a6a07;--hl-g:#b42318;--hl-at:#6b3fa0;
+  --cb-bg:#fbfaf7;--cb-bar:#efe9df;--cb-edge:#ded5c6;--cb-ln:#b7ada0}
+.cb{margin-top:8px;border:1px solid var(--cb-edge);border-radius:12px;background:var(--cb-bg);overflow:hidden;box-shadow:0 1px 0 rgba(0,0,0,.03)}
+.cb-bar{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;background:var(--cb-bar);border-bottom:1px solid var(--cb-edge);font:700 .68rem/1.2 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.cb-dots{display:inline-flex;gap:4px;margin-right:2px}.cb-dots i{width:8px;height:8px;border-radius:50%;background:var(--cb-edge)}
+.cb-dots i:first-child{background:#e46c5e}.cb-dots i:nth-child(2){background:#e7b33f}.cb-dots i:nth-child(3){background:#5cb26d}
+.cb-lang{color:var(--ink)}
+.cb-n{font-weight:600;text-transform:none;letter-spacing:0}
+.cb-copy{margin-left:auto;padding:4px 10px;border-radius:7px;border:1px solid var(--cb-edge);background:var(--card);font:700 .7rem var(--sans);letter-spacing:0;text-transform:none;color:var(--ink);cursor:pointer}
+.cb-copy.ok{background:var(--hl-s);border-color:var(--hl-s);color:#fff}
+.cb pre.cb-pre{margin:0;padding:10px 14px 12px;background:transparent;border:0;border-radius:0;font:500 13px/1.6 var(--mono);color:var(--ink);overflow-x:auto;white-space:pre;tab-size:4}
+.cb pre.cb-pre code{display:block;min-width:max-content;font:inherit;background:none;border:0;padding:0;counter-reset:ln}
+.cb .ln{display:block;min-height:1.6em}
+.cb .cb-num{padding-left:0}
+.cb .cb-num .ln{counter-increment:ln;padding-left:3.1em;position:relative}
+.cb .cb-num .ln::before{content:counter(ln);position:absolute;left:0;width:2.3em;text-align:right;color:var(--cb-ln);font-weight:400;user-select:none;-webkit-user-select:none}
+.cb .t-k{color:var(--hl-k);font-weight:700}.cb .t-s{color:var(--hl-s)}.cb .t-c{color:var(--hl-c);font-style:italic}
+.cb .t-n{color:var(--hl-n)}.cb .t-t{color:var(--hl-t)}.cb .t-f{color:var(--hl-f)}.cb .t-a{color:var(--hl-a);font-weight:600}
+.cb .t-g{color:var(--hl-g)}.cb .t-at{color:var(--hl-at)}
+/* lists made from "- item" lines in the lesson files */
+.lx-ul{margin:6px 0 2px;padding-left:20px;display:flex;flex-direction:column;gap:4px}
+.lx-ul li{line-height:1.45}

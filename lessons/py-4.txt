@@ -1,0 +1,693 @@
+// AI with Python deck, part 4 (2026-11-26): Part C chapters 13-15 (Calling models, Hugging Face, RAG in Python).
+// Concepts are taught in AI with Java (chapters 2-3, 6-7, 12-14); these points teach the Python code and tools.
+// Plain Python, NumPy and scikit-learn examples were run on Python 3.13. The openai, transformers, sentence-transformers,
+// datasets, LangChain, LlamaIndex, FAISS and Chroma code follows their docs (read 2026-11-26) and was not run here:
+// those packages are not installed. Model ids are examples; use what your provider or the Hub offers.
+
+@ 12
+## The chat API from Python
+Q: How do you call a language model from Python?
+TAG: often
+L: M
+K: Every major provider has a Python SDK, and many servers (vLLM, Ollama, several providers) accept the **OpenAI-compatible** chat format, so one client works with many models by changing the base URL. Concepts: AI with Java chapter 2.
+EX:
+```
+import os
+from openai import OpenAI
+
+client = OpenAI(api_key=os.environ["OPENAI_API_KEY"], timeout=30, max_retries=2)
+MODEL = os.environ.get("MODEL", "your-model-id")
+
+response = client.chat.completions.create(
+    model=MODEL,
+    messages=[
+        {"role": "system", "content": "Answer in one sentence."},
+        {"role": "user", "content": "What is a vector database?"},
+    ],
+    temperature=0.2,
+    max_tokens=200,
+)
+print(response.choices[0].message.content)
+print(response.usage.prompt_tokens, response.usage.completion_tokens)
+```
+XE: Java
+```
+String answer = chatClient.prompt()
+    .system("Answer in one sentence.")
+    .user("What is a vector database?")
+    .call()
+    .content();
+```
+H: Other providers: Anthropic, Google and others ship their own SDKs (`anthropic`, `google-genai`) with the same ideas: messages, model, max tokens, usage.
+H: Same client, other server: `OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")` talks to vLLM or Ollama.
+H: Keys come from environment variables or a secret manager, never from code or notebooks.
+S: I call models through the provider SDK, or the OpenAI-compatible client with a different base URL, with keys from the environment, timeouts, retries and usage logging.
+CK: How do you point the OpenAI Python client at a local vLLM server? || Pass base_url="http://localhost:8000/v1" (and a dummy api_key) when creating the client.
+X: OpenAI(api_key, timeout, max_retries); chat.completions.create(model, messages, …); choices[0].message.content; usage. base_url for compatible servers.
+R: oaipy
+
+## Streaming responses
+TAG: core
+L: M
+K: With `stream=True` the SDK returns an iterator of small chunks as the model generates them, so users see text immediately. In a web service, forward the chunks as server-sent events (chapter 17).
+EX:
+```
+stream = client.chat.completions.create(
+    model=MODEL,
+    messages=[{"role": "user", "content": "Explain RAG in three sentences."}],
+    stream=True,
+)
+parts = []
+for chunk in stream:
+    if not chunk.choices:
+        continue
+    delta = chunk.choices[0].delta.content or ""
+    parts.append(delta)
+    print(delta, end="", flush=True)
+answer = "".join(parts)
+```
+H: Chunks carry a small piece of text in `delta.content`; some chunks have none (role or finish information), hence `or ""`.
+H: Async: `AsyncOpenAI` and `async for chunk in stream` inside async code.
+H: Collect the parts if you also need the full text (for logging or evaluation).
+S: I stream with stream=True, print or forward each delta as it arrives, and join the parts for logging.
+CK: Why `chunk.choices[0].delta.content or ""`? || Some chunks have no text (None), for example the first role chunk or the final one; `or ""` avoids errors when joining.
+X: stream=True → for chunk in stream: chunk.choices[0].delta.content. Async: AsyncOpenAI + async for. Join parts for logs.
+R: oaipy
+
+## Structured output with pydantic
+TAG: often
+L: S
+K: Ask for JSON, then parse it into a **pydantic** model (chapter 7). Validation turns unreliable text into typed data, and a failed validation becomes a retry with the error message. Concepts: AI with Java chapter 3.
+EX:
+```
+import json
+from pydantic import BaseModel, Field, ValidationError
+
+class Ticket(BaseModel):
+    category: str = Field(pattern="^(refund|technical|sales)$")
+    priority: int = Field(ge=1, le=3)
+    summary: str
+
+def classify(text: str, attempts: int = 2) -> Ticket:
+    schema = json.dumps(Ticket.model_json_schema())
+    messages = [
+        {"role": "system", "content": f"Return only JSON matching this schema: {schema}"},
+        {"role": "user", "content": text},
+    ]
+    for _ in range(attempts):
+        reply = client.chat.completions.create(model=MODEL, messages=messages,
+                                               response_format={"type": "json_object"})
+        content = reply.choices[0].message.content
+        try:
+            return Ticket.model_validate_json(content)
+        except ValidationError as err:
+            messages.append({"role": "assistant", "content": content})
+            messages.append({"role": "user", "content": f"Fix these errors and return JSON only: {err}"})
+    raise ValueError("model did not return a valid Ticket")
+```
+H: Provider features: many APIs accept a JSON Schema and constrain decoding to it ("structured outputs"); SDK helpers can take the pydantic class directly. Validate anyway.
+H: Libraries such as instructor wrap this parse-validate-retry loop.
+H: `model_json_schema()` produces the schema from the same class you validate with, so they never drift apart.
+S: I define the output as a pydantic model, send its JSON Schema, validate the reply, and retry once with the validation errors before failing.
+CK: Why validate even when the provider guarantees schema-valid JSON? || The schema cannot express every rule (business ranges, cross-field checks), and models can still put wrong values in valid fields.
+X: pydantic model → model_json_schema() in prompt or response_format → model_validate_json → retry with errors.
+R: pydantic, oaipy
+
+## Async batching and rate limits
+TAG: core
+L: S
+K: For many inputs (classifying 10,000 tickets, embedding a document set) use the async client, a semaphore sized to your rate limit, and retries with backoff. This is chapter 8 applied to models.
+EX:
+```
+import asyncio
+from openai import AsyncOpenAI
+
+aclient = AsyncOpenAI(max_retries=3)          # retries 429 and 5xx with backoff
+limit = asyncio.Semaphore(20)
+
+async def summarise(text: str) -> str:
+    async with limit:
+        r = await aclient.chat.completions.create(
+            model=MODEL,
+            messages=[{"role": "user", "content": f"Summarise in 15 words: {text}"}],
+            max_tokens=60,
+        )
+        return r.choices[0].message.content
+
+async def run_all(texts: list[str]) -> list[str]:
+    return await asyncio.gather(*(summarise(t) for t in texts))
+
+summaries = asyncio.run(run_all(["first ticket ...", "second ticket ..."]))
+```
+H: Batch APIs: several providers offer an offline batch endpoint at a lower price with results within hours; use it for work that is not urgent.
+H: Embeddings: send many texts per request (the API accepts a list) instead of one call per text.
+H: Save progress (for example results to a JSON Lines file) so a crash does not repeat paid calls.
+S: For bulk model work I use the async client with a semaphore, SDK retries with backoff, batched requests and saved progress, or the provider's batch API when latency does not matter.
+CK: Why save results to disk as you go in a 10,000-item job? || So a crash or a rate-limit stop can resume without paying for the finished calls again.
+X: AsyncOpenAI + Semaphore + gather; max_retries; list inputs for embeddings; batch API for non-urgent; checkpoint results.
+R: oaipy, asyncio
+
+## Local models with Ollama
+TAG: core
+L: M
+K: **Ollama** runs open-weight models on your own machine and serves an OpenAI-compatible API on port 11434. It is ideal for development, offline work and private data. Concepts: AI with Java chapter 2.
+EX:
+```
+$ ollama pull llama3.2           # download a small model once
+$ ollama run llama3.2 "Say hi"   # quick test in the terminal
+```
+XE: Python
+```
+from openai import OpenAI
+
+local = OpenAI(base_url="http://localhost:11434/v1", api_key="ollama")   # key is ignored
+r = local.chat.completions.create(
+    model="llama3.2",
+    messages=[{"role": "user", "content": "Give one tip for writing unit tests."}],
+)
+print(r.choices[0].message.content)
+```
+H: The same code runs against a hosted model by changing base_url, key and model name: keep them in configuration.
+H: Model size: small models (1-8B parameters, 4-bit) run on a laptop; quality is lower than hosted frontier models, so test on your eval set.
+H: Embeddings: Ollama also serves embedding models (for local RAG).
+I: PC later: install Ollama, pull a small model, and run the Python example.
+S: I develop against local models in Ollama through the OpenAI-compatible API and switch to a hosted model by configuration.
+CK: Which part of the Python code changes when moving from Ollama to a hosted provider? || Only the configuration: base_url, api_key and model name.
+X: ollama pull/run; OpenAI(base_url="http://localhost:11434/v1"); same code, config switches provider. Small models: test quality.
+R: ollama
+
+## Counting tokens and cost in Python
+TAG: core
+L: M
+K: Measure tokens before and after calls: estimate prompt size with a tokenizer, read exact numbers from `usage`, and keep a running cost per feature. Concepts: AI with Java chapters 1 and 9.
+EX:
+```
+from dataclasses import dataclass, field
+
+@dataclass
+class CostMeter:
+    in_price: float                     # per million tokens
+    out_price: float
+    calls: list[tuple[int, int]] = field(default_factory=list)
+
+    def record(self, prompt_tokens: int, completion_tokens: int) -> None:
+        self.calls.append((prompt_tokens, completion_tokens))
+
+    @property
+    def total(self) -> float:
+        return sum(p * self.in_price + c * self.out_price for p, c in self.calls) / 1_000_000
+
+meter = CostMeter(in_price=1.0, out_price=5.0)
+meter.record(1_500, 300)
+meter.record(2_000, 500)
+print(f"{meter.total:.4f}", len(meter.calls))
+# 0.0075 2
+```
+H: Exact counts: `response.usage` after each call. Estimates before a call: the provider's tokenizer, `tiktoken` for OpenAI models, or a Hugging Face tokenizer (chapter 14) for open models.
+H: Budget guard: refuse or trim a request whose estimated prompt is over the limit, before paying for it.
+S: I log usage from every response into a cost meter per feature, and estimate prompt tokens with the right tokenizer to enforce budgets before calling.
+CK: Where do you get the exact token counts of a call? || From the response's usage field (prompt and completion tokens).
+X: usage.prompt_tokens / completion_tokens; tokenizer for estimates; cost = Σ tokens × price / 1M; budget check before the call.
+R: oaipy
+
+IQ: often : M : How do you get reliable JSON out of an LLM in Python?
+IA: Define a pydantic model, send its JSON Schema (or use the provider's structured-output mode), validate the reply with model_validate_json, and on ValidationError retry once with the error message; fail cleanly after that. Low temperature helps.
+IN: What can still go wrong when the JSON is valid?
+
+IQ: follow : M : How would you process 50,000 documents with an LLM API?
+IA: Async client with a semaphore sized to the rate limit, SDK retries with exponential backoff on 429 and 5xx, batched inputs where the API allows, results checkpointed to disk, a cost estimate first, or the provider's batch API if results can wait.
+IN: How do you resume after a crash?
+
+QZ: pick : often : What changes to use a vLLM or Ollama server with the OpenAI Python client?
+QO: base_url, api_key and model name || The whole client library || The message format || Nothing; it finds them automatically
+QF: Both expose OpenAI-compatible endpoints.
+QP: 1
+QZ: pick : often : Why use `delta.content or ""` when streaming?
+QO: Some chunks carry no text (None) || It makes streaming faster || Deltas are bytes || It removes the system prompt
+QF: Role and final chunks may have no content.
+QP: 2
+QZ: pick : follow : A reply passes JSON parsing but priority is 7 where 1-3 is allowed. What catches it?
+QO: A pydantic Field(ge=1, le=3) validation || json.loads || Lower temperature || Streaming
+QF: Validation rules beyond syntax belong in the pydantic model.
+QP: 3
+QZ: out : code : What does this print?
+QC:
+```
+calls = [(1_000, 200), (1_000, 200)]
+print(sum(p * 1.0 + c * 5.0 for p, c in calls) / 1_000_000)
+```
+QO: 0.004 || 0.002 || 4000.0 || 0.0004
+QF: Each call: 1,000 × 1 + 200 × 5 = 2,000; two calls = 4,000 per million = 0.004.
+QP: 6
+
+@ 13
+## The Hugging Face Hub and model cards
+TAG: core
+L: M
+K: The **Hugging Face Hub** hosts hundreds of thousands of open models and datasets. A **model card** tells you what a model does, how it was trained, its size, licence and limits. Read it before you download.
+H: Model id: `organisation/name`, for example `sentence-transformers/all-MiniLM-L6-v2` or `Qwen/Qwen2.5-0.5B-Instruct`.
+H: Check: task, languages, parameter count and memory, context length, licence (commercial use?), evaluation results, intended use.
+H: Files: weights in safetensors, config.json, tokenizer files; quantized GGUF versions for llama.cpp and Ollama.
+H: Gated models need you to accept the licence and log in (`huggingface-cli login` or an HF_TOKEN).
+W: Only load models from organisations you trust, and prefer safetensors over pickle-based files; untrusted model code (`trust_remote_code=True`) runs on your machine.
+S: I choose Hub models by reading the model card for task, size, languages, licence and evaluations, prefer safetensors, and avoid untrusted remote code.
+CK: Name three things to check on a model card before using a model in a product. || Licence (commercial use), size and memory needs, languages and intended task (also evaluations and known limits).
+X: Hub = models + datasets. Model card: task, size, languages, licence, evals, limits. safetensors; beware trust_remote_code.
+R: hf
+
+## transformers pipelines
+TAG: core
+L: M
+K: `transformers.pipeline` wraps tokenizer, model and post-processing in one call for common tasks: classification, summarisation, named entities, translation, text generation, speech recognition.
+EX:
+```
+from transformers import pipeline
+
+sentiment = pipeline("sentiment-analysis", model="distilbert/distilbert-base-uncased-finetuned-sst-2-english")
+print(sentiment(["The delivery was fast!", "Still waiting for my refund."]))
+# e.g. [{'label': 'POSITIVE', 'score': 0.99...}, {'label': 'NEGATIVE', 'score': 0.99...}]
+
+chat = pipeline("text-generation", model="Qwen/Qwen2.5-0.5B-Instruct")
+messages = [{"role": "user", "content": "Name two Java build tools."}]
+out = chat(messages, max_new_tokens=40)
+print(out[0]["generated_text"][-1]["content"])
+```
+H: The first call downloads the model into a local cache (~/.cache/huggingface).
+H: `device=0` (or `device_map="auto"`) uses the GPU.
+H: Small task models (classification, NER) are often fast and cheap enough to replace an LLM call entirely.
+S: I use transformers pipelines to try open models quickly, and keep small task-specific models for classification or extraction where they beat an LLM on cost and speed.
+CK: Why might a small sentiment model be better than an LLM for scoring 1 million reviews? || Much cheaper and faster, runs locally, deterministic, and accurate enough for a narrow task.
+X: pipeline(task, model=…)(inputs). Tasks: sentiment, ner, summarization, translation, text-generation, ASR. Cache; device.
+R: hf
+
+## Tokenizers and chat templates
+TAG: core
+L: S
+K: Each model has its own tokenizer, loaded with `AutoTokenizer`. A **chat template**, stored with the tokenizer, turns a list of messages into the exact special-token format the model was trained on.
+EX:
+```
+from transformers import AutoTokenizer
+
+tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct")
+ids = tok("Hello, Taguig!")["input_ids"]
+print(len(ids), tok.convert_ids_to_tokens(ids))
+messages = [
+    {"role": "system", "content": "You are concise."},
+    {"role": "user", "content": "Hi"},
+]
+prompt = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+print(prompt)            # shows the model's special tokens around each message
+```
+H: Token counts differ between models; always count with the tokenizer of the model you will call.
+H: Padding and truncation for batches: `tok(texts, padding=True, truncation=True, max_length=512, return_tensors="pt")`.
+H: Wrong template, wrong behaviour: fine-tuning or prompting a chat model without its template gives poor answers.
+S: I load the model's own tokenizer to count tokens and pad batches, and build chat prompts with apply_chat_template rather than by hand.
+CK: Why use apply_chat_template instead of joining messages with newlines? || Each model expects its own special tokens and layout; the template reproduces the format it was trained on.
+X: AutoTokenizer.from_pretrained; tok(text)["input_ids"]; padding/truncation; apply_chat_template(messages, add_generation_prompt=True).
+R: hf
+
+## Embeddings with sentence-transformers
+TAG: often
+L: M
+K: **sentence-transformers** turns texts into embedding vectors with open models that run locally, free of per-call costs. Concepts: AI with Java chapter 6.
+EX:
+```
+from sentence_transformers import SentenceTransformer
+
+model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+docs = ["Refunds take 5-7 working days.",
+        "Reset your password from the login page.",
+        "We ship to Metro Manila in 2 days."]
+doc_vecs = model.encode(docs, normalize_embeddings=True)          # shape (3, 384)
+query_vec = model.encode(["How long does a refund take?"], normalize_embeddings=True)
+scores = model.similarity(query_vec, doc_vecs)                    # cosine similarities
+print(doc_vecs.shape, int(scores.argmax()))
+```
+XE: NumPy
+```
+import numpy as np
+
+doc_vecs = np.array([[0.9, 0.1, 0.0], [0.0, 1.0, 0.0], [0.6, 0.0, 0.8]])
+query = np.array([1.0, 0.0, 0.0])
+doc_vecs = doc_vecs / np.linalg.norm(doc_vecs, axis=1, keepdims=True)
+scores = doc_vecs @ query
+print(np.round(scores, 3), int(scores.argmax()))
+# [0.994 0.    0.6  ] 0
+```
+H: Normalise once, then cosine similarity is a dot product.
+H: Choose a model for your languages and domain; multilingual models handle Filipino and English together.
+H: Batch encode (`batch_size=64`) and cache vectors; re-embed everything when you change the model.
+S: I embed locally with sentence-transformers, normalise vectors, score by dot product, and re-embed the corpus whenever the embedding model changes.
+CK: Why must you re-embed all documents after switching embedding models? || Vectors from different models live in different spaces; a query vector from the new model cannot be compared with old document vectors.
+X: SentenceTransformer(id).encode(texts, normalize_embeddings=True); similarity / dot product; multilingual models; re-embed on change.
+R: sbert
+
+## The datasets library
+TAG: core
+L: M
+K: Hugging Face **datasets** loads public or local datasets as memory-mapped tables, with fast `map`, `filter` and splits. It feeds tokenisation, fine-tuning and evaluation.
+EX:
+```
+from datasets import load_dataset, Dataset
+
+reviews = load_dataset("stanfordnlp/imdb", split="train[:1%]")     # slice while loading
+print(reviews.num_rows, reviews.column_names)
+short = reviews.filter(lambda row: len(row["text"]) < 500)
+split = short.train_test_split(test_size=0.2, seed=0)
+local = Dataset.from_list([{"question": "Return window?", "answer": "30 days"}])
+local.to_json("qa.jsonl")                                          # JSON Lines
+df = split["train"].to_pandas()
+```
+H: `map(fn, batched=True)` applies tokenisation to many rows at once, and caches the result.
+H: Local files: `load_dataset("json", data_files="train.jsonl")`, also csv and parquet.
+H: Read the dataset card for licence and how labels were made, as for models.
+S: I load and transform training and eval data with the datasets library: sliced loading, batched map, filter and seeded splits, exported to JSON Lines.
+CK: How do you load only 1% of a large training split? || `load_dataset(name, split="train[:1%]")`.
+X: load_dataset(id or "json", split="train[:1%]"); map(batched=True); filter; train_test_split(seed); to_pandas / to_json.
+R: hfds
+
+## Running a small model yourself
+TAG: core
+L: S
+K: For full control, load a model with `AutoModelForCausalLM` and call `generate`. This is how fine-tuned models are tested (chapter 18). For serving, use a server such as vLLM or Ollama instead (chapter 17).
+EX:
+```
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+model_id = "Qwen/Qwen2.5-0.5B-Instruct"
+tok = AutoTokenizer.from_pretrained(model_id)
+model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.bfloat16, device_map="auto")
+messages = [{"role": "user", "content": "One tip for clean Java code?"}]
+inputs = tok.apply_chat_template(messages, add_generation_prompt=True, return_tensors="pt").to(model.device)
+with torch.inference_mode():
+    output = model.generate(inputs, max_new_tokens=60, do_sample=True, temperature=0.7)
+print(tok.decode(output[0][inputs.shape[-1]:], skip_special_tokens=True))
+```
+H: `device_map="auto"` places layers on available GPUs (and CPU if needed); bfloat16 halves memory.
+H: `generate` options map to the sampling ideas in AI with Java chapter 12: do_sample, temperature, top_p, max_new_tokens.
+H: Slice off the prompt tokens before decoding, or the output repeats the prompt.
+I: Colab: run this on a free GPU runtime; a 0.5B model also runs on CPU, slowly.
+S: I load small open models with AutoModelForCausalLM in bfloat16, build inputs with the chat template, and generate under inference_mode to test them.
+CK: Why slice `output[0][inputs.shape[-1]:]` before decoding? || generate returns the prompt tokens followed by the new tokens; slicing keeps only the answer.
+X: AutoModelForCausalLM.from_pretrained(id, torch_dtype=bfloat16, device_map="auto"); apply_chat_template → generate(max_new_tokens, temperature) → decode new tokens.
+R: hf
+
+IQ: often : M : When would you use an open model from Hugging Face instead of a hosted API?
+IA: When data must stay in-house, when volume makes per-token prices expensive, when a small task model (classifier, embedder) is enough, or when I need to fine-tune. I check the licence, memory needs and quality on my eval set, and serve it with vLLM or Ollama.
+IN: What does the model card tell you?
+
+QZ: pick : often : Where do you check whether a Hub model may be used commercially?
+QO: The licence on its model card || The tokenizer config || The number of downloads || The file size
+QF: Licences vary between open-weight models.
+QP: 1
+QZ: pick : follow : Why build chat prompts with apply_chat_template?
+QO: It reproduces the special-token format the model was trained on || It makes prompts shorter || It encrypts the prompt || It is required by pandas
+QF: Wrong formats degrade chat models.
+QP: 3
+QZ: out : code : What does this print?
+QC:
+```
+import numpy as np
+v = np.array([3.0, 4.0])
+print(v / np.linalg.norm(v))
+```
+QO: [0.6 0.8] || [3. 4.] || 5.0 || [0.75 1.  ]
+QF: Dividing by the norm (5) gives a unit vector.
+QP: 4
+QZ: pick : often : After switching embedding models, what must you do?
+QO: Re-embed every document || Nothing || Only re-embed new documents || Change the chunk size
+QF: Old and new vectors are not comparable.
+QP: 4
+
+@ 14
+## LangChain and LlamaIndex: what each is for
+TAG: often
+L: M
+K: Two large Python frameworks wrap models, retrieval and tools. **LlamaIndex** focuses on connecting your data: loading, indexing and querying documents (RAG). **LangChain** focuses on composing model calls, prompts, tools and integrations; LangGraph (chapter 16) is its agent and workflow layer. They are the Python counterparts of Spring AI and LangChain4j.
+EX:
+```
+# LlamaIndex: documents → index → query engine
+from llama_index.core import SimpleDirectoryReader, VectorStoreIndex
+
+docs = SimpleDirectoryReader("policies").load_data()
+index = VectorStoreIndex.from_documents(docs)
+engine = index.as_query_engine(similarity_top_k=5)
+response = engine.query("How many days do I have to return a laptop?")
+print(response, [n.metadata.get("file_name") for n in response.source_nodes])
+```
+XE: LangChain
+```
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_openai import ChatOpenAI
+
+prompt = ChatPromptTemplate.from_messages([
+    ("system", "Answer only from the context.\n\nContext:\n{context}"),
+    ("human", "{question}"),
+])
+chain = prompt | ChatOpenAI(model=MODEL, temperature=0) | StrOutputParser()
+print(chain.invoke({"context": "Returns are accepted within 30 days.", "question": "Return window?"}))
+```
+H: Use a framework for its integrations (loaders, vector stores, providers) and ready patterns; drop to plain SDK code where you need control.
+H: Both change fast: pin versions and read the docs for your version.
+H: Plain Python is a fine choice for simple RAG (point 5); many teams use only parts of these frameworks.
+S: I pick LlamaIndex for document-heavy RAG, LangChain/LangGraph for composing calls, tools and agents, and plain SDK code when the flow is simple, pinning versions either way.
+CK: Which Python framework corresponds most closely to Spring AI's ChatClient + advisors + vector store? || Both overlap; LangChain for composing prompts, models and tools; LlamaIndex for the document and retrieval side.
+X: LlamaIndex = data/RAG (reader → index → query engine). LangChain = composition (prompt | model | parser), integrations; LangGraph = agents. Pin versions.
+R: llamaindex, langchain
+
+## Loading and chunking documents
+TAG: core
+L: S
+K: RAG quality starts with clean text and good chunks. Extract text (PDF, HTML, Word), split it by structure into chunks of a few hundred tokens with some overlap, and keep metadata for citations and filters. Concepts: AI with Java chapters 7 and 14.
+EX:
+```
+import re
+
+def chunk_markdown(text: str, source: str, max_chars: int = 400, overlap: int = 80) -> list[dict]:
+    chunks = []
+    for section in re.split(r"\n(?=#+ )", text):                # split at headings
+        title = section.splitlines()[0].lstrip("# ").strip()
+        start = 0
+        while start < len(section):
+            piece = section[start:start + max_chars]
+            chunks.append({"text": piece, "source": source, "section": title})
+            if start + max_chars >= len(section):
+                break
+            start += max_chars - overlap
+    return chunks
+
+doc = "# Returns\nLaptops can be returned within 30 days.\n# Shipping\nMetro Manila orders arrive in 2 days."
+for c in chunk_markdown(doc, "policy.md"):
+    print(c["section"], "|", c["text"].splitlines()[-1])
+# Returns | Laptops can be returned within 30 days.
+# Shipping | Metro Manila orders arrive in 2 days.
+```
+XE: LangChain
+```
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+splitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=100)
+pieces = splitter.split_text(long_text)       # tries paragraphs, then lines, then words
+```
+H: Extraction tools: pypdf or pymupdf for PDFs, BeautifulSoup for HTML, python-docx for Word; layout-aware parsers for tables and scans.
+H: Recursive splitting tries big separators first (paragraphs), then smaller ones, so chunks end at natural breaks.
+H: Store metadata (source, section, page, date, permissions) with every chunk.
+S: I extract clean text, split by headings and paragraphs with overlap, and attach source, section and access metadata to every chunk.
+CK: Why split at headings before splitting by size? || So chunks stay within one topic and carry a meaningful section title for retrieval and citations.
+X: Extract → split by structure → size limit + overlap → metadata (source, section, page, date, access). RecursiveCharacterTextSplitter.
+R: langchain
+
+## Vector stores in Python
+TAG: core
+L: S
+K: A vector store keeps chunk embeddings and finds the nearest ones to a query. In Python you will meet in-memory NumPy for small sets, **FAISS** (a fast local library), **Chroma** (a simple embedded database) and **pgvector** (vectors inside PostgreSQL, shared with Java services).
+EX:
+```
+import numpy as np
+
+class TinyVectorStore:
+    def __init__(self, dim: int):
+        self.vectors = np.empty((0, dim))
+        self.items: list[dict] = []
+
+    def add(self, vectors: np.ndarray, items: list[dict]) -> None:
+        unit = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+        self.vectors = np.vstack([self.vectors, unit])
+        self.items.extend(items)
+
+    def search(self, query: np.ndarray, k: int = 2, tenant: str | None = None) -> list[tuple[str, float]]:
+        scores = self.vectors @ (query / np.linalg.norm(query))
+        order = np.argsort(scores)[::-1]
+        hits = [i for i in order if tenant is None or self.items[i]["tenant"] == tenant]
+        return [(self.items[i]["id"], round(float(scores[i]), 3)) for i in hits[:k]]
+
+store = TinyVectorStore(dim=2)
+store.add(np.array([[1.0, 0.0], [0.7, 0.7], [0.0, 1.0]]),
+          [{"id": "a", "tenant": "t1"}, {"id": "b", "tenant": "t2"}, {"id": "c", "tenant": "t1"}])
+print(store.search(np.array([1.0, 0.2])), store.search(np.array([1.0, 0.2]), tenant="t1"))
+# [('a', 0.981), ('b', 0.832)] [('a', 0.981), ('c', 0.196)]
+```
+XE: Chroma
+```
+import chromadb
+
+client = chromadb.PersistentClient(path="vector-db")
+docs = client.get_or_create_collection("policies")
+docs.add(ids=["r1", "s1"],
+         documents=["Laptops can be returned within 30 days.", "Metro Manila orders arrive in 2 days."],
+         metadatas=[{"tenant": "t1"}, {"tenant": "t1"}])
+hits = docs.query(query_texts=["return window"], n_results=1, where={"tenant": "t1"})
+print(hits["ids"], hits["documents"])
+```
+H: Filter inside the search (tenant, permissions), never afterwards in the prompt (AI with Java chapter 14).
+H: FAISS: `IndexFlatIP` for exact search on normalised vectors; approximate indexes (HNSW, IVF) for millions.
+H: pgvector from Python: psycopg plus the pgvector package; the same table can serve a Spring AI app.
+S: I use NumPy or FAISS for small local indexes, Chroma for quick prototypes, and pgvector when the index must be shared and filtered with the rest of the data.
+CK: Why might a team choose pgvector over FAISS? || The vectors live in the same PostgreSQL as the data, with SQL filters, transactions, backups and access from Java and Python services.
+X: NumPy (tiny), FAISS (fast local, IndexFlatIP/HNSW), Chroma (embedded prototype), pgvector (shared, SQL filters). Filter in the query.
+R: chroma, faiss
+
+## Hybrid search and reranking in Python
+TAG: core
+L: S
+K: Combine keyword and vector results with reciprocal rank fusion, then rerank the short list with a cross-encoder. Concepts and formulas: AI with Java chapter 14.
+EX:
+```
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+docs = ["Error ERR-4012 means the card was declined.",
+        "Payment problems: try another card or GCash.",
+        "Refunds take 5-7 working days."]
+query = "ERR-4012 payment failed"
+tfidf = TfidfVectorizer(token_pattern=r"[\w-]+").fit(docs)
+keyword_scores = (tfidf.transform(docs) @ tfidf.transform([query]).T).toarray().ravel()
+keyword_rank = sorted(range(len(docs)), key=lambda i: -keyword_scores[i])
+vector_rank = [1, 0, 2]                    # from embedding search (pretend)
+
+def rrf(rankings: list[list[int]], k: int = 60) -> list[int]:
+    score: dict[int, float] = {}
+    for ranking in rankings:
+        for pos, doc_id in enumerate(ranking):
+            score[doc_id] = score.get(doc_id, 0.0) + 1 / (k + pos + 1)
+    return sorted(score, key=score.get, reverse=True)
+
+print(keyword_rank, rrf([keyword_rank, vector_rank]))
+# [0, 1, 2] [0, 1, 2]
+```
+XE: Reranker
+```
+from sentence_transformers import CrossEncoder
+
+reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+candidates = [docs[i] for i in fused[:20]]
+scores = reranker.predict([(query, c) for c in candidates])
+best = [c for _, c in sorted(zip(scores, candidates), reverse=True)[:5]]
+```
+H: Keyword side in production: BM25 from your search engine (Elasticsearch, OpenSearch, PostgreSQL full text) or the rank_bm25 package; TF-IDF shows the idea.
+H: Cross-encoders score (query, chunk) pairs together: accurate but slow, so only on the fused top 20-50.
+S: I fuse keyword and vector rankings with RRF and rerank the top candidates with a cross-encoder before building the prompt.
+CK: Why did the keyword ranking put the ERR-4012 document first? || The exact token "ERR-4012" matches only that document, which vector search may miss; that is why hybrid search helps.
+X: Keyword (BM25/TF-IDF) + vector → RRF (1/(k+rank)) → CrossEncoder rerank top 20-50 → top 5 to the prompt.
+R: sbert
+
+## A minimal RAG pipeline in plain Python
+TAG: often
+L: S
+K: Without any framework, RAG is four small functions: retrieve, build the prompt with numbered sources, call the model, and return the answer with citations. Writing it once makes every framework easier to understand.
+EX:
+```
+from dataclasses import dataclass
+
+@dataclass
+class Chunk:
+    id: str
+    text: str
+    source: str
+
+def build_prompt(question: str, chunks: list[Chunk]) -> list[dict]:
+    context = "\n".join(f"[{i}] {c.text} (source: {c.source})" for i, c in enumerate(chunks, 1))
+    system = ("Answer only from the numbered sources. Cite them like [1]. "
+              "If the sources do not contain the answer, say you do not know.")
+    return [{"role": "system", "content": system},
+            {"role": "user", "content": f"Sources:\n{context}\n\nQuestion: {question}"}]
+
+def answer(question: str, retrieve, ask_model) -> dict:
+    chunks = retrieve(question)
+    if not chunks:
+        return {"answer": "I don't know.", "sources": []}
+    text = ask_model(build_prompt(question, chunks))
+    return {"answer": text, "sources": [c.source for c in chunks]}
+
+fake_retrieve = lambda q: [Chunk("r1", "Laptops can be returned within 30 days.", "returns.md")]
+fake_model = lambda messages: "You have 30 days [1]."
+print(answer("Return window for laptops?", fake_retrieve, fake_model))
+# {'answer': 'You have 30 days [1].', 'sources': ['returns.md']}
+```
+H: Pass retrieve and ask_model in as functions: tests use fakes; production passes the vector store search and the SDK call.
+H: Numbered sources let the model cite and let you check that every [n] exists.
+H: "Say you do not know" plus an empty-retrieval branch reduces made-up answers.
+S: My minimal RAG is retrieve, build a prompt with numbered sources and a "don't know" rule, call the model, and return the answer with sources, with retriever and model injected for testing.
+CK: Why inject retrieve and ask_model as parameters? || So tests can use fakes without network calls, and production can swap vector stores or models without changing the logic.
+X: retrieve → numbered sources prompt (cite, "don't know") → model → answer + sources. Inject functions for tests.
+R: huyenpy
+
+## Evaluating RAG in Python
+TAG: core
+L: S
+K: Evaluate the two halves separately: retrieval with recall@k and MRR on labelled questions, and answers with checks for faithfulness (supported by the sources) and relevance, using code checks and a judge model. Concepts: AI with Java chapters 14 and 16.
+EX:
+```
+def recall_at_k(results: dict[str, list[str]], relevant: dict[str, set[str]], k: int) -> float:
+    hits = sum(1 for q, ids in results.items() if relevant[q] & set(ids[:k]))
+    return hits / len(results)
+
+def mrr(results: dict[str, list[str]], relevant: dict[str, set[str]]) -> float:
+    total = 0.0
+    for q, ids in results.items():
+        rank = next((i + 1 for i, d in enumerate(ids) if d in relevant[q]), None)
+        total += 1 / rank if rank else 0.0
+    return total / len(results)
+
+results = {"q1": ["c3", "c1", "c9"], "q2": ["c4", "c5", "c6"], "q3": ["c7", "c8", "c2"]}
+relevant = {"q1": {"c1"}, "q2": {"c2"}, "q3": {"c7"}}
+print(round(recall_at_k(results, relevant, 2), 3), round(mrr(results, relevant), 3))
+# 0.667 0.5
+```
+H: Answer checks in code: every cited [n] exists; required facts appear; no answer when retrieval is empty.
+H: Judge checks: "Is every claim supported by the sources?" (faithfulness), "Does it answer the question?" (relevance).
+H: Libraries such as ragas and DeepEval package these metrics; understand them before trusting their numbers.
+S: I measure retrieval with recall@k and MRR on labelled questions and answers with code checks plus judge-based faithfulness and relevance, tracked per release.
+CK: Recall@5 is 95% but answers are often wrong. Where do you look? || At generation: the prompt, the number and order of chunks, the model, and faithfulness checks; retrieval already finds the right chunks.
+X: Retrieval: recall@k, MRR. Answers: code checks (citations, facts) + judge (faithfulness, relevance). ragas/DeepEval.
+R: huyenpy
+
+IQ: often : S : Build a RAG system in Python: what are the parts and choices?
+IA: Ingestion (extract text, chunk by structure with metadata, embed with a chosen model, store in FAISS, Chroma or pgvector), retrieval (query rewriting, hybrid search with RRF, reranking, permission filters), generation (numbered sources, cite, "don't know" rule, structured output), and evaluation (recall@k, MRR, faithfulness, relevance). LlamaIndex or LangChain can provide parts; plain Python is fine for a simple pipeline.
+IN: How would you share the index with a Java service?
+
+IQ: follow : M : LangChain or LlamaIndex: how do you choose?
+IA: LlamaIndex when the work is mainly ingesting and querying documents; LangChain (with LangGraph) when composing many calls, tools and agents. For a simple flow, plain SDK code is easier to debug. Either way pin versions and keep the core logic framework-independent.
+IN: What are the risks of depending on a fast-moving framework?
+
+QZ: pick : often : Which framework centres on loading, indexing and querying your documents?
+QO: LlamaIndex || pandas || FastAPI || scikit-learn
+QF: LlamaIndex is data- and retrieval-focused.
+QP: 1
+QZ: pick : follow : Where should tenant filtering happen in a Python RAG system?
+QO: In the vector store query (where / filter) || In the system prompt || After the answer is generated || In the chunker
+QF: Unauthorised chunks must never reach the prompt.
+QP: 3
+QZ: out : code : What does this print?
+QC:
+```
+ranks = [2, None, 1]
+print(sum(1 / r if r else 0 for r in ranks) / len(ranks))
+```
+QO: 0.5 || 1.5 || 0.333 || 1.0
+QF: (1/2 + 0 + 1) / 3 = 0.5: the MRR of three questions.
+QP: 6
+QZ: explain : often : What makes a minimal RAG prompt trustworthy?
+QK: Numbered sources the model must cite || A rule to say "I don't know" when sources lack the answer || A code check that cited numbers exist || Retrieval filtered by permissions before the prompt
+QP: 5

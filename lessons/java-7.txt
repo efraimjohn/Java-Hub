@@ -1,0 +1,239 @@
+// Java deck chapter 15 (index 14): the OCP objectives the rest of the deck did not teach —
+// modules, I/O and NIO.2, localization, JDBC. Added 2026-11-12.
+
+@ 14
+## Modules: module-info.java
+TAG: core
+L: M
+V: Java 9
+K: A module is a named set of packages with a `module-info.java` that says what it needs and what it lets others use. Packages are hidden unless exported.
+EX:
+```
+module com.shop.orders {
+    requires java.sql;                     // I need this module
+    requires transitive com.shop.model;    // and whoever needs me gets it too
+    exports com.shop.orders.api;           // public types here are usable by others
+    exports com.shop.orders.spi to com.shop.billing;   // only by this module
+    opens com.shop.orders.entity;          // deep reflection at run time (JPA, Jackson)
+    uses com.shop.orders.spi.TaxRule;      // I look up implementations with ServiceLoader
+    provides com.shop.orders.spi.TaxRule with com.shop.orders.internal.VatRule;
+}
+```
+T: Directive | Meaning
+T: `requires` | Compile-time and run-time dependency
+T: `requires transitive` | Dependency passed on to my readers
+T: `requires static` | Needed at compile time only
+T: `exports` | Public types of the package are accessible
+T: `opens` | Reflection, including private members, at run time
+T: `uses` / `provides … with` | Service consumer / service provider
+W: `exports` names one package, never a wildcard, and it does not cover sub-packages.
+CK: `exports` vs `opens`? || `exports` gives compile-time and run-time access to public types; `opens` gives run-time reflective access, including private members.
+X: `module-info.java`: `requires` (`transitive`, `static`), `exports` (… `to`), `opens`, `uses`, `provides … with`. Packages are hidden unless exported.
+R: jls
+
+## Modules: commands, automatic and unnamed modules
+TAG: core
+L: M
+V: Java 9
+K: Modules live on the module path. Plain JARs still work: on the class path they form the unnamed module, on the module path they become automatic modules.
+T: Command | What it does
+T: `javac -d out --module-source-path src -m com.shop.orders` | Compile a module
+T: `java -p mods -m com.shop.orders/com.shop.Main` | Run: `--module-path`, `--module`
+T: `jar --create --file mods/orders.jar -C out/com.shop.orders .` | Package a modular JAR
+T: `java --describe-module java.sql` | Show a module's descriptor
+T: `java --list-modules` | Modules in the runtime
+T: `jdeps --jdk-internals app.jar` | Find use of JDK internal APIs
+T: `jlink --add-modules com.shop.orders --output image` | Build a trimmed runtime image
+T: Kind | Where | Reads | Exports
+T: Named | Module path, has module-info | What it requires | What it exports
+T: Automatic | Plain JAR on the module path | Everything | All its packages
+T: Unnamed | Everything on the class path | Everything | All, but named modules cannot require it
+H: Bottom-up migration: modularise the libraries with no dependencies first.
+H: Top-down migration: modularise the application first; unconverted JARs go on the module path as automatic modules.
+CK: What name does an automatic module get? || `Automatic-Module-Name` from the manifest if present, otherwise one derived from the JAR file name.
+X: `java -p mods -m module/Main`. `jdeps` analyses, `jlink` builds a runtime image. Named, automatic (JAR on module path), unnamed (class path).
+R: jls
+
+## NIO.2: Path and Files
+TAG: core
+L: M
+K: `Path` is a location; `Files` does the work. Both replace most uses of `java.io.File`.
+EX:
+```
+Path p = Path.of("data", "orders", "2025.csv");          // relative path
+p.getFileName();       // 2025.csv
+p.getParent();         // data/orders
+p.toAbsolutePath();    // resolved against the working directory
+Path.of("/a/b/../c").normalize();                        // /a/c
+Path.of("/a/b").resolve("c.txt");                        // /a/b/c.txt
+Path.of("/a/b").relativize(Path.of("/a/c"));             // ../c
+
+Files.exists(p);
+Files.createDirectories(p.getParent());
+Files.writeString(p, "id,total\n");
+List<String> all = Files.readAllLines(p);                // whole file in memory
+try (Stream<String> lines = Files.lines(p)) {            // lazy; must be closed
+    long n = lines.filter(l -> !l.isBlank()).count();
+}
+Files.copy(p, Path.of("backup.csv"), StandardCopyOption.REPLACE_EXISTING);
+Files.move(p, Path.of("old.csv"), StandardCopyOption.ATOMIC_MOVE);
+Files.delete(p);                                         // throws if missing; deleteIfExists does not
+```
+T: Method | Depth | Returns
+T: `Files.list(dir)` | One level | `Stream<Path>`
+T: `Files.walk(dir)` | Recursive | `Stream<Path>`
+T: `Files.find(dir, depth, matcher)` | Recursive with a filter | `Stream<Path>`
+W: `Path` methods such as `normalize` and `resolve` are pure string operations; they do not check the file system. `resolve` with an absolute argument returns that argument.
+W: `Files.lines`, `list`, `walk` and `find` hold the directory or file open: use try-with-resources.
+CK: `Files.readAllLines` vs `Files.lines`? || `readAllLines` loads the whole file into a List; `lines` is a lazy Stream that must be closed.
+X: `Path.of`, `resolve`, `relativize`, `normalize` (no file-system access). `Files.readString/lines/walk/copy/move/delete`; close the streams.
+R: api
+
+## I/O streams, readers and serialization
+TAG: core
+L: M
+K: Byte streams (`InputStream`, `OutputStream`) move raw bytes; character streams (`Reader`, `Writer`) apply a charset. Wrap them in buffered versions and close them with try-with-resources.
+EX:
+```
+try (BufferedReader in = Files.newBufferedReader(Path.of("in.txt"));
+     BufferedWriter out = Files.newBufferedWriter(Path.of("out.txt"))) {
+    for (String line; (line = in.readLine()) != null; ) {
+        out.write(line.toUpperCase());
+        out.newLine();
+    }
+}
+
+try (var oos = new ObjectOutputStream(new FileOutputStream("o.bin"))) {
+    oos.writeObject(order);            // Order implements Serializable
+}
+```
+T: Serialization rule | Detail
+T: `Serializable` | Marker interface; all non-transient fields must be serializable too
+T: `transient`, `static` | Not written; transient fields come back as default values
+T: Deserialization | Does not run the class's constructors or initialisers
+T: Non-serializable parent | Its no-arg constructor does run
+T: `serialVersionUID` | Version check; a mismatch throws InvalidClassException
+T: Console | Detail
+T: `System.console()` | May return null (IDE, redirected input)
+T: `readLine()`, `readPassword()` | The password is a `char[]`
+W: Deserialising untrusted data is a security hole. Prefer JSON, and use serialization filters if you must.
+CK: What value does a transient int have after deserialization? || 0, the default: it was not written and no initialiser runs.
+X: Byte vs character streams; buffer and close. Serializable: transient/static skipped, no constructor on read, `serialVersionUID`. `Console` may be null.
+R: api
+
+## Localization: Locale and resource bundles
+TAG: core
+L: M
+K: A `Locale` is a language plus optional region. A `ResourceBundle` picks the best matching properties file for it and falls back along a fixed chain.
+EX:
+```
+Locale ph = Locale.of("en", "PH");                 // Java 19+; also Locale.forLanguageTag("en-PH")
+Locale fr = Locale.FRANCE;                         // fr_FR
+ResourceBundle rb = ResourceBundle.getBundle("Msg", Locale.of("fr", "CA"));
+String hello = rb.getString("hello");              // MissingResourceException if no bundle has the key
+```
+H: Search order for fr_CA with default en_US: Msg_fr_CA, Msg_fr, Msg_en_US, Msg_en, Msg.
+H: Once a bundle is chosen, a missing key is looked up in its parents only: Msg_fr_CA → Msg_fr → Msg.
+H: Format is `key=value`; the base name has no locale suffix and no `.properties`.
+W: The default locale is tried before the base bundle. A request for `fr_CA` can come back in English from `Msg_en` even though `Msg.properties` exists.
+CK: Bundles Msg, Msg_en, Msg_fr exist. Which is used for locale fr_CA? || Msg_fr, with Msg as its parent for missing keys.
+X: `Locale.of(lang, region)`. `ResourceBundle.getBundle(base, locale)`: requested locale chain, then default locale chain, then base. Keys fall back to parents.
+R: api
+
+## Localization: formatting numbers, dates and messages
+TAG: core
+L: M
+K: Formatters turn values into locale-specific text. `NumberFormat` and `DateTimeFormatter` do the work; `MessageFormat` fills placeholders.
+EX:
+```
+NumberFormat.getInstance(Locale.GERMANY).format(1234.5);          // 1.234,5
+NumberFormat.getCurrencyInstance(Locale.US).format(1234.5);       // $1,234.50
+NumberFormat.getPercentInstance(Locale.US).format(0.25);          // 25%
+NumberFormat.getCompactNumberInstance(Locale.US, NumberFormat.Style.SHORT).format(7_100_000);   // 7M
+
+DateTimeFormatter f = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US);
+LocalDate.of(2025, 1, 5).format(f);                               // Jan 5, 2025
+DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.FRANCE);
+
+MessageFormat.format("{1} has {0} items", 3, "Ana");              // Ana has 3 items
+```
+T: Pattern letter | Meaning
+T: `y`, `M`, `d` | Year, month, day (`MM` number, `MMM` short name, `MMMM` full name)
+T: `H`, `h`, `m`, `s`, `a` | Hour 0–23, hour 1–12, minute, second, AM/PM
+T: `z`, `Z` | Zone name, zone offset
+T: `'text'` | Literal text
+W: A pattern must match the type: time letters with a `LocalDate` throw UnsupportedTemporalTypeException at run time.
+W: `NumberFormat.parse` reads as much as it can and stops: `parse("12abc")` gives 12.
+CK: What does `{1}` mean in a MessageFormat pattern? || The second argument: indexes are zero-based.
+X: `NumberFormat.getCurrencyInstance/getPercentInstance/getCompactNumberInstance`. `DateTimeFormatter.ofPattern` (`MMM d, yyyy`). `MessageFormat` `{0}`.
+R: api
+
+## JDBC essentials
+TAG: core
+L: M
+K: JDBC is the low-level database API under JPA and Spring. Get a `Connection`, prepare a statement with `?` parameters, execute, read the `ResultSet`, and close everything.
+EX:
+```
+String sql = "SELECT id, name FROM emp WHERE dept = ? AND salary > ?";
+try (Connection c = dataSource.getConnection();
+     PreparedStatement ps = c.prepareStatement(sql)) {
+    ps.setString(1, "IT");                       // indexes start at 1
+    ps.setBigDecimal(2, new BigDecimal("50000"));
+    try (ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {                      // the cursor starts before the first row
+            long id = rs.getLong("id");
+            String name = rs.getString(2);
+        }
+    }
+}
+
+c.setAutoCommit(false);                          // manual transaction
+try {
+    update1(c);
+    update2(c);
+    c.commit();
+}
+catch (SQLException e) {
+    c.rollback();
+    throw e;
+}
+```
+T: Method | Use | Returns
+T: `executeQuery` | SELECT | `ResultSet`
+T: `executeUpdate` | INSERT, UPDATE, DELETE, DDL | Row count
+T: `execute` | Anything | true if the first result is a ResultSet
+T: `prepareCall("{call p(?, ?)}")` | Stored procedure | `CallableStatement`; `registerOutParameter` for OUT
+W: Build SQL with `?` parameters, never string concatenation: that is how SQL injection happens.
+LG: The Java SE 17 exam (1Z0-829) tests JDBC; the Java 21 exam dropped it.
+CK: Why must you call `rs.next()` before reading? || The cursor starts before the first row; `next()` moves to a row and returns false when there are none.
+X: `Connection` → `PreparedStatement` (`?`, index from 1) → `executeQuery`/`executeUpdate` → `ResultSet.next()`. try-with-resources. `setAutoCommit(false)`, `commit`, `rollback`.
+R: api
+
+QZ: pick : often : A framework fails with InaccessibleObjectException when it reflects on your entity's private fields. Which module directive fixes it?
+QO: `opens com.shop.entity;` || `exports com.shop.entity;` || `requires com.shop.entity;` || `uses com.shop.entity;`
+QF: `exports` gives access to public types only; deep reflection needs `opens`.
+QP: 1
+QZ: pick : code : Which command runs class `com.shop.Main` in module `com.shop.orders` from directory `mods`?
+QO: `java -p mods -m com.shop.orders/com.shop.Main` || `java -cp mods com.shop.Main` || `java -m mods -p com.shop.orders` || `java --module com.shop.Main`
+QF: `-p` is the module path; `-m` takes module/main-class.
+QP: 2
+QZ: out : code : What does this print?
+QC:
+```
+System.out.println(Path.of("/a/b").resolve("../c").normalize());
+```
+QO: /a/c || /a/b/c || /c || /a/b/../c
+QF: `resolve` appends to give /a/b/../c; `normalize` removes the `b/..` pair.
+QP: 3
+QZ: pick : often : A stream from `Files.walk` is used without try-with-resources in a long-running service. What is the risk?
+QO: Open directory handles leak || The walk skips hidden files || It reads files twice || Nothing; the stream closes itself
+QF: The stream holds open directories until it is closed.
+QP: 3
+QZ: pick : code : Bundles `Msg.properties` and `Msg_en.properties` exist and the default locale is en_US. Which bundle answers a request for locale `ja_JP`?
+QO: Msg_en || Msg || A MissingResourceException is thrown || Msg_ja
+QF: No Japanese bundle exists, so the default locale chain is tried before the base bundle.
+QP: 5
+QZ: pick : follow : Why is the password returned by `Console.readPassword()` a `char[]`?
+QO: It can be overwritten after use; a String would stay in memory until collected || Strings cannot hold symbols || It is faster to compare || The console only supports arrays
+QF: Strings are immutable and may sit in the heap (and in heap dumps) for a long time.
+QP: 4

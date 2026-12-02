@@ -1,0 +1,885 @@
+// Jakarta EE deck (includes JPA & Hibernate).
+
+@ 0
+## Java EE became Jakarta EE
+TAG: often
+L: M
+K: Oracle handed Java EE to the Eclipse Foundation. Jakarta EE 8 is Java EE 8 renamed; Jakarta EE 9 moved every package from `javax.*` to `jakarta.*`.
+T: Release | Year | Namespace | Java
+T: Java EE 8 / Jakarta EE 8 | 2017 / 2019 | `javax` | 8
+T: Jakarta EE 9 | 2020 | `jakarta` (rename only) | 8, 11
+T: Jakarta EE 10 | 2022 | `jakarta` + Core Profile | 11+
+T: Jakarta EE 11 | 2025 | `jakarta` + Jakarta Data | 17+
+S: EE 9 was a pure package rename; the new features came in 10 and 11.
+F: Which stacks require jakarta?
+CK: What changed in Jakarta EE 9? || Only package names: javax.* became jakarta.*.
+X: EE 8 = javax · EE 9 = rename to jakarta · 10 Core Profile · 11 Jakarta Data, Java 17.
+R: jspec
+
+## The javax → jakarta line
+TAG: often
+L: S
+K: Spring Boot 3, Spring 6, Hibernate 6, Tomcat 10 and WildFly 27+ are jakarta. Boot 2, Hibernate 5, Tomcat 9 and WebLogic 12/14 are javax. You can't mix the two in one app.
+H: Upgrade: move dependencies to their jakarta versions.
+H: Rename: imports, XML descriptors and string property names (`javax.persistence.*` → `jakarta.persistence.*`).
+H: Automate: OpenRewrite recipes or the Eclipse Transformer.
+W: Packages that belong to Java SE stay `javax`: `javax.sql`, `javax.crypto`, `javax.naming`.
+S: The migration is mechanical but all-or-nothing per app, so I upgrade libraries first and run OpenRewrite.
+CK: Does `javax.sql.DataSource` become `jakarta.sql`? || No — it's part of Java SE and stays javax.
+X: Boot 3/Hibernate 6/Tomcat 10 = jakarta; SE packages stay javax.
+R: jspec
+
+## Profiles: Platform, Web, Core
+TAG: core
+L: M
+V: EE 10
+K: Platform has every spec. Web Profile covers web apps (Servlet, CDI, REST, JPA, JTA, Validation). Core Profile (EE 10) is a small set for microservices.
+CK: Which profile is aimed at microservices? || Core Profile (Jakarta EE 10).
+X: Platform ⊃ Web ⊃ Core.
+R: jspec
+
+## MicroProfile and runtimes
+TAG: core
+L: M
+K: MicroProfile adds cloud specs (Config, Health, Fault Tolerance, Rest Client, OpenAPI, JWT, Telemetry) on top of Jakarta EE. Runtimes include WildFly/JBoss EAP, Payara, Open Liberty, GlassFish, TomEE and WebLogic.
+CK: Name two MicroProfile specs. || Any of Config, Health, Fault Tolerance, Rest Client, OpenAPI, JWT, Telemetry.
+X: MicroProfile = cloud add-ons; many runtimes implement both.
+R: mp, jspec
+
+QZ: pick : often : Which needs jakarta.* packages?
+QO: Spring Boot 3 || Spring Boot 2.7 || Tomcat 9 || WebLogic 14
+QF: Boot 3 is built on Jakarta EE 9+.
+QP: 2
+QZ: pick : code : What did Jakarta EE 9 change?
+QO: Only package names (javax → jakarta) || Added Jakarta Data || Removed EJB || Required Java 21
+QF: It was the rename release.
+QP: 1
+QZ: explain : follow : How would you migrate an app from javax to jakarta?
+QK: Upgrade dependencies to jakarta versions || Rename imports and descriptor/property names || Automate with OpenRewrite or the Eclipse Transformer
+QP: 2
+
+@ 1
+## What an app server gives you
+TAG: often
+L: M
+K: Tomcat is a servlet container. Full servers (WebLogic, WebSphere, JBoss EAP) add EJB, JTA transactions, JMS, JNDI data sources, clustering and admin consoles.
+T: | Tomcat | Full app server
+T: Servlet, JSP | yes | yes
+T: EJB, JTA, JMS | no | yes
+T: Server data sources (JNDI) | basic | full, pooled, XA
+T: Clustering, session replication | limited | yes
+S: Banks and telcos often run WebLogic or WebSphere because of managed transactions, JMS and ops tooling.
+CK: What does WebLogic give you that Tomcat doesn't? || EJB, JTA/XA transactions, JMS, managed data sources, clustering.
+X: Tomcat = web container; full servers add EJB/JTA/JMS/clustering.
+R: jtut
+
+## JNDI data sources
+TAG: often
+L: M
+K: The server owns the connection pool and credentials; the app looks the data source up by JNDI name.
+EX:
+```
+@Resource(lookup = "jdbc/AppDS")
+private DataSource ds;
+```
+H: Configure: pool size, test-on-reserve, statement cache and leak detection in the server console.
+H: Bind: the app refers only to the JNDI name.
+S: Credentials and pool tuning stay with ops, and the same WAR runs in every environment.
+CK: Where do DB credentials live with a JNDI data source? || In the server configuration, not in the app.
+X: Server owns the pool; app looks up jdbc/… by name.
+R: jtut
+
+## Packaging and classloading
+TAG: core
+L: S
+K: A WAR is one web module; an EAR bundles WARs and EJB JARs. App servers ship their own libraries, so classloading order decides which version wins.
+W: "NoSuchMethodError" on WebLogic/WebSphere usually means the server's copy of a library was loaded. Use `prefer-application-packages` (WebLogic) or parent-last (WebSphere).
+S: Version clashes on app servers come from parent-first classloading; I tell the server to prefer the app's packages.
+CK: Why do you get NoSuchMethodError only on the app server? || The server's own (older) copy of the library is loaded first.
+X: WAR vs EAR; parent-first loading → prefer-application-packages.
+R: jtut
+
+## Operating WebLogic/WebSphere apps
+TAG: core
+L: S
+K: Most production issues show up as stuck threads, an exhausted data source pool, or a classloader leak after redeploys.
+H: Stuck threads: WebLogic warns after 600 s; take thread dumps.
+H: Pool: watch active connections and wait time on the data source.
+H: Metaspace: repeated redeploys leak classloaders — restart the managed server.
+S: I check thread dumps, pool metrics and GC logs before touching the code.
+CK: A WebLogic app hangs and logs "STUCK" threads. First step? || Take thread dumps and see what the stuck threads are waiting on (often DB or a remote call).
+X: Stuck threads → dumps; pool usage; redeploy leaks → restart.
+R: jtut
+
+QZ: pick : often : A WAR works on Tomcat but throws NoSuchMethodError on WebLogic. Likely cause?
+QO: WebLogic loaded its own older copy of a library || The WAR is corrupted || Tomcat compiled it differently || Java version too new
+QF: Use prefer-application-packages or remove the clash.
+QP: 3
+QZ: pick : code : How should the app get its DataSource on an app server?
+QO: JNDI lookup of a server-managed data source || Hard-code the JDBC URL and password || Open DriverManager connections || Read them from a system property
+QF: The server owns the pool and credentials.
+QP: 2
+QZ: explain : often : What do you check when a WebLogic app becomes slow?
+QK: Thread dumps for stuck threads || Data source pool usage and wait time || GC logs / heap
+QP: 4
+
+@ 2
+## Servlet lifecycle and threading
+TAG: often
+L: M
+K: The container creates one servlet instance and calls `service()` on many threads at once. `init()` and `destroy()` run once.
+W: Instance fields in a servlet are shared by every request — keep request data in locals.
+S: A servlet is a singleton served by many threads, so it must be stateless.
+CK: How many instances of a servlet handle concurrent requests? || One instance, many threads.
+X: One instance, many threads — no mutable fields.
+R: jspec
+
+## Filters, listeners, scopes
+TAG: core
+L: M
+K: Filters wrap requests for cross-cutting work and call `chain.doFilter`. Listeners react to app or session events. Data lives in request, session or application scope.
+T: Scope | Lives for
+T: Request | one HTTP request
+T: Session | one user across requests
+T: Application (`ServletContext`) | the whole app
+W: `@WebFilter` gives no reliable order; declare order in `web.xml`.
+CK: Where do you put a request id that every filter and servlet should see? || A request attribute (or MDC) set in the first filter.
+X: Filters = around requests; scopes request/session/application.
+R: jspec
+
+## Sessions and redirects
+TAG: core
+L: M
+K: The container tracks a session with the `JSESSIONID` cookie. Redirect after POST so a refresh doesn't resubmit.
+H: Secure: HttpOnly + Secure cookies; new session id after login (prevents fixation).
+H: Forward: server-side, same request. Redirect: 302, browser sends a new request.
+W: Session attributes must be Serializable for clustered session replication.
+CK: Why redirect after a successful form POST? || So refreshing the page doesn't resubmit (Post/Redirect/Get).
+X: JSESSIONID · new id on login · PRG pattern.
+R: jspec
+
+QZ: bug : often : What's wrong?
+QC:
+```
+public class ReportServlet extends HttpServlet {
+  private String userId;
+  protected void doGet(HttpServletRequest rq, HttpServletResponse rs) {
+    userId = rq.getParameter("user");
+    write(rs, load(userId));
+  }
+}
+```
+QO: userId is shared by all threads, so users can see each other's reports || doGet can't read parameters || The servlet needs a constructor || Nothing
+QF: One servlet instance serves all requests concurrently.
+QP: 1
+QZ: pick : code : Forward or redirect after a successful payment POST?
+QO: Redirect (PRG) || Forward || Either || Neither, return 500
+QF: A redirect stops a refresh from paying twice.
+QP: 3
+QZ: explain : follow : How do you secure HTTP sessions?
+QK: HttpOnly and Secure cookie flags || New session id after login (prevent fixation) || Timeouts and invalidate on logout
+QP: 3
+
+@ 3
+## CDI basics and scopes
+TAG: often
+L: M
+K: CDI injects beans by type (plus qualifiers) and manages their lifetime by scope. The default scope is `@Dependent`.
+T: Scope | Lives for | Proxy
+T: `@RequestScoped` | one request | yes
+T: `@SessionScoped` | one HTTP session | yes
+T: `@ApplicationScoped` | the app | yes
+T: `@Dependent` | its owner | no
+S: I make services @ApplicationScoped and stateless, and use request scope only for per-request data.
+CK: What's the default CDI scope? || @Dependent.
+X: Request · Session · Application · Dependent (default, no proxy).
+R: jspec
+
+## Client proxies
+TAG: often
+L: S
+K: For normal scopes CDI injects a proxy; each call goes to the bean of the current context. That's why a request-scoped bean can be injected into an application-scoped one.
+W: A normal-scoped bean can't be `final` and needs a non-private no-arg constructor, because CDI subclasses it.
+CK: How can an @ApplicationScoped bean use a @RequestScoped one safely? || CDI injects a client proxy that routes each call to the current request's instance.
+X: Normal scopes = proxy per call; no final classes.
+R: jspec
+
+## Qualifiers, producers, alternatives
+TAG: core
+L: S
+K: A qualifier picks one of several beans of a type; a producer method creates beans CDI can't build; an alternative swaps an implementation (e.g. in tests).
+EX:
+```
+@Inject @Named("sms") Notifier notifier;
+
+@Produces @ApplicationScoped
+HttpClient httpClient() {
+    return HttpClient.newHttpClient();
+}
+```
+CK: Two beans implement Notifier. How do you choose one? || A qualifier (@Named or a custom @Qualifier) at the injection point.
+X: Qualifier = choose · @Produces = create · @Alternative = swap.
+R: jspec
+
+## Interceptors, decorators, events
+TAG: core
+L: S
+K: Interceptors add generic behaviour around any bean (logging, timing). Decorators wrap one interface with business logic. Events decouple producers from observers.
+EX:
+```
+@Inject Event<OrderPlaced> events;
+void place(Order o) {
+    events.fire(new OrderPlaced(o.id()));
+}
+void onPlaced(@Observes OrderPlaced e) {
+    mailer.send(e);
+}
+```
+CK: Interceptor or decorator for timing every service call? || Interceptor — it's generic, not tied to one interface.
+X: Interceptor = generic · Decorator = one interface · Events = @Observes.
+R: jspec
+
+QZ: pick : often : What's CDI's default scope?
+QO: @Dependent || @ApplicationScoped || @RequestScoped || @Singleton
+QF: Dependent beans live as long as the bean they're injected into.
+QP: 1
+QZ: pick : follow : Why can't an @ApplicationScoped bean class be final?
+QO: CDI creates a proxy subclass for it || CDI forbids all final classes || It would leak memory || Final classes can't be injected by type
+QF: Proxies subclass the bean.
+QP: 2
+QZ: pick : code : Which mechanism logs the duration of every service method?
+QO: An interceptor || A decorator || A producer || A qualifier
+QF: Interceptors apply generic behaviour across beans.
+QP: 4
+QZ: explain : follow : CDI @ApplicationScoped vs EJB @Singleton?
+QK: CDI: proxied, lazy, no built-in locking || EJB singleton: container-managed locking (@Lock) || EJB can start eagerly with @Startup
+QP: 1
+
+@ 4
+## Jakarta REST resources
+TAG: often
+L: M
+K: Annotated classes map HTTP to methods. A new resource instance is created per request by default.
+EX:
+```
+@Path("/orders")
+@Produces(MediaType.APPLICATION_JSON)
+public class OrderResource {
+  @GET @Path("/{id}")
+  public Order get(@PathParam("id") long id) {
+    return service.find(id);
+  }
+}
+```
+T: Annotation | Reads
+T: `@PathParam` | `/orders/{id}`
+T: `@QueryParam` | `?page=2`
+T: `@HeaderParam` | a request header
+T: `@BeanParam` | several params in one class
+CK: Path or query param for "page 2 of results"? || Query param (?page=2).
+X: @Path + HTTP method annotations; per-request instances.
+R: jspec
+
+## Responses and errors
+TAG: often
+L: M
+K: Return `Response` for status and headers; turn exceptions into responses with an `ExceptionMapper`.
+EX:
+```
+return Response.created(UriBuilder.fromResource(OrderResource.class).path("{id}").build(id)).build();
+
+@Provider
+public class NotFoundMapper implements ExceptionMapper<NotFoundException> {
+  public Response toResponse(NotFoundException e) {
+    return Response.status(404).entity(e.getMessage()).build();
+  }
+}
+```
+CK: How do you map an exception type to HTTP 404 for every resource? || An @Provider ExceptionMapper for that type.
+X: Response.created/status · ExceptionMapper for errors.
+R: jspec
+
+## Filters and the client API
+TAG: core
+L: S
+K: `ContainerRequestFilter` runs before resource methods (auth, request ids). The client API or MicroProfile Rest Client calls other services.
+EX:
+```
+Order o = ClientBuilder.newClient()
+    .target("https://api.example.com/orders/{id}").resolveTemplate("id", id)
+    .request(MediaType.APPLICATION_JSON).get(Order.class);
+```
+W: Set connect and read timeouts on clients — the defaults may wait forever.
+CK: Where would you check an API key for every request? || A ContainerRequestFilter.
+X: Request filters for cross-cutting; client API / MP Rest Client outbound.
+R: jspec, mp
+
+QZ: pick : code : Which status should create-order return?
+QO: 201 Created with a Location header || 200 OK with no body || 204 No Content || 302 Found
+QF: Response.created(uri) builds it.
+QP: 2
+QZ: pick : often : How do you return a JSON 404 for NotFoundException from every resource?
+QO: An ExceptionMapper<NotFoundException> annotated @Provider || try/catch in every method || A servlet filter || web.xml error page only
+QF: Mappers centralise error handling.
+QP: 2
+QZ: explain : follow : What should every outbound REST client call have?
+QK: Connect and read timeouts || Error handling for 4xx/5xx || Retries only for idempotent calls (with backoff)
+QP: 3
+
+@ 5
+## Bean Validation essentials
+TAG: often
+L: M
+K: Constraints on fields (`@NotNull`, `@Size`, `@Email`…) are checked when you put `@Valid` on a parameter. `@Valid` on a nested field cascades into it.
+T: Constraint | Rejects
+T: `@NotNull` | null
+T: `@NotEmpty` | null or empty
+T: `@NotBlank` | null, empty or whitespace (strings)
+W: Without `@Valid` on a nested object field, its constraints are skipped.
+CK: Which constraint rejects "   " for a name? || @NotBlank.
+X: @Valid triggers + cascades; NotNull < NotEmpty < NotBlank.
+R: jspec
+
+## Custom and group validation
+TAG: core
+L: S
+K: A custom constraint is an annotation plus a `ConstraintValidator`. Groups validate different rules for create vs update.
+EX:
+```
+@Constraint(validatedBy = TinValidator.class)
+@Target(FIELD) @Retention(RUNTIME)
+public @interface ValidTin {
+  String message() default "invalid TIN";
+  Class<?>[] groups() default {};
+  Class<? extends Payload>[] payload() default {};
+}
+```
+H: Groups: `@NotNull(groups = Update.class) Long id;` then validate `Update.class`.
+H: Cross-field: a class-level constraint checks e.g. start before end.
+CK: How do you require an id on update but not on create? || Validation groups.
+X: Custom = annotation + validator; groups for create/update; class-level for cross-field.
+R: jspec
+
+QZ: pick : code : Which constraint fails for an empty list but allows a list with items?
+QO: @NotEmpty || @NotNull || @NotBlank || @Size(max = 0)
+QF: NotEmpty rejects null or size 0.
+QP: 1
+QZ: bug : code : Why aren't the address constraints checked?
+QC:
+```
+public class Customer {
+  @NotBlank String name;
+  Address address;    // Address has @NotBlank fields
+}
+```
+QO: address isn't annotated with @Valid || @NotBlank only works on records || Address needs @Entity || Nothing is wrong
+QF: @Valid is needed to cascade into nested objects.
+QP: 1
+
+@ 6
+## Entity states and the persistence context
+TAG: often
+L: S
+K: An entity is new, managed, detached or removed. The persistence context holds managed entities — one instance per id — and tracks their changes.
+T: State | How you get there | Saved at flush?
+T: New | `new Order()` | no
+T: Managed | `persist`, `find`, query | yes, changes tracked
+T: Detached | context closed, `detach`, `clear` | no
+T: Removed | `remove` | deleted
+S: Inside a transaction, loaded entities are managed, so changing a field is enough — no save call.
+F: What is the first-level cache?
+CK: Why is a changed entity saved without calling save? || It's managed; dirty checking writes the change at flush.
+X: new → managed → detached / removed; managed changes auto-saved.
+R: jpaspec, hib
+
+## Dirty checking and flush
+TAG: often
+L: S
+K: At flush Hibernate compares each managed entity with its loaded snapshot and issues UPDATEs. Flush happens at commit, before queries that touch changed tables, or on `flush()`.
+PC:
+```
+@Transactional
+void rename(long id, String name) {
+  User u = em.find(User.class, id);
+  u.setName(name);
+}
+```
+PO: The UPDATE runs at commit || Nothing is saved without merge || It throws, u is detached || It saves only after flush() is called manually
+PF: u is managed inside the transaction, so dirty checking writes it.
+W: Bulk JPQL `UPDATE/DELETE` bypass the context — loaded entities become stale.
+CK: Name three moments Hibernate flushes. || Commit, before an affected query (AUTO), explicit flush().
+X: Dirty checking at flush; flush at commit / before queries / flush().
+R: hib
+
+## persist vs merge, find vs getReference
+TAG: core
+L: S
+K: `persist` makes a new instance managed. `merge` copies a detached entity onto a managed copy and returns it. `find` queries now; `getReference` returns a lazy proxy.
+W: After `merge`, use the returned object — the argument stays detached.
+CK: After `em.merge(dto)`, which object is managed? || The one merge returns, not the argument.
+X: persist new · merge returns managed copy · getReference = lazy proxy.
+R: jpaspec
+
+## EntityManager in containers
+TAG: core
+L: M
+K: The container injects a transaction-scoped EntityManager with `@PersistenceContext`. The injected proxy is thread-safe; a raw EntityManager is not.
+H: JTA unit: server transactions and data source (app servers).
+H: RESOURCE_LOCAL: the app manages transactions (plain Java SE).
+H: Batch: call `flush()` + `clear()` every N rows to keep memory flat.
+CK: Is an EntityManager thread-safe? || No — the container-injected proxy is, because it routes to one per transaction.
+X: @PersistenceContext proxy; JTA vs RESOURCE_LOCAL; flush+clear in batches.
+R: jpaspec
+
+QZ: pick : often : What happens to a managed entity's changed field at commit?
+QO: Hibernate writes an UPDATE (dirty checking) || Nothing without save() || It's rolled back || It throws LazyInitializationException
+QF: Managed entities are tracked.
+QP: 2
+QZ: bug : code : Why are the totals wrong after this?
+QC:
+```
+Order o = em.find(Order.class, 1L);
+em.createQuery("update Order set total = 0").executeUpdate();
+System.out.println(o.getTotal());   // still old value
+```
+QO: Bulk updates bypass the persistence context || find doesn't load totals || executeUpdate needs flush || Nothing is wrong
+QF: Refresh or clear the context after bulk operations.
+QP: 2
+QZ: pick : code : After `Order m = em.merge(detached)`, what should you keep using?
+QO: m || detached || both are managed || neither
+QF: merge returns the managed copy.
+QP: 3
+QZ: explain : often : Explain the JPA entity lifecycle.
+QK: New, managed, detached, removed || Managed entities are tracked and saved at flush || Entities detach when the persistence context closes
+QP: 1
+
+@ 7
+## Owning side and mappedBy
+TAG: often
+L: S
+K: The owning side holds the foreign key and is the side without `mappedBy`. Only the owning side is written to the database.
+EX:
+```
+@Entity class Order {
+  @OneToMany(mappedBy = "order", cascade = ALL, orphanRemoval = true)
+  List<Item> items = new ArrayList<>();
+  void addItem(Item i) {
+    items.add(i);
+    i.setOrder(this);
+  }
+}
+@Entity class Item {
+  @ManyToOne(fetch = LAZY) Order order;
+}
+```
+W: Adding to `items` without setting `item.order` saves no link.
+S: I keep both sides in sync with helper methods like addItem.
+CK: In Order/Item, which side owns the relationship? || Item — it has the order_id foreign key.
+X: Owning side = FK, no mappedBy; sync both sides with helpers.
+R: jpaspec, hpjp
+
+## Fetch defaults
+TAG: often
+L: S
+K: `@ManyToOne` and `@OneToOne` default to EAGER; `@OneToMany` and `@ManyToMany` default to LAZY.
+S: I set every ManyToOne to LAZY explicitly and fetch per use case.
+W: EAGER loads on every query, even where unused, and can itself cause N+1.
+CK: What's the default fetch type of @ManyToOne? || EAGER.
+X: To-one = EAGER, to-many = LAZY by default; make to-one LAZY.
+R: jpaspec
+
+## Cascades and orphan removal
+TAG: core
+L: S
+K: `CascadeType.REMOVE` deletes children when the parent is deleted; `orphanRemoval = true` also deletes a child removed from the collection.
+W: Never cascade REMOVE from a child to a shared parent (e.g. Item → Order).
+CK: You remove an item from order.items. Which setting deletes its row? || orphanRemoval = true.
+X: REMOVE = with parent; orphanRemoval = when unlinked too.
+R: jpaspec
+
+## Ids and batching
+TAG: often
+L: S
+K: `IDENTITY` makes Hibernate insert immediately to get the id, which disables JDBC batch inserts. `SEQUENCE` allows batching.
+T: Strategy | DBs | Batching
+T: SEQUENCE | Oracle, Postgres, SQL Server | yes
+T: IDENTITY | MySQL, SQL Server | no
+T: TABLE | any | slow, avoid
+S: On Oracle I use a sequence with an allocation size so inserts batch.
+CK: Why can't Hibernate batch inserts with IDENTITY? || It needs each generated id right away, so it must execute each insert immediately.
+X: SEQUENCE batches; IDENTITY doesn't.
+R: hib, hpjp
+
+## Embeddables, enums, inheritance
+TAG: core
+L: S
+K: `@Embeddable` value objects live in the owner's table. Map enums with `EnumType.STRING`. Inheritance: SINGLE_TABLE (fastest), JOINED (normalized), TABLE_PER_CLASS (rare).
+W: The default `EnumType.ORDINAL` breaks when someone reorders constants.
+CK: Why map enums as STRING? || ORDINAL stores positions, which change when constants are reordered or inserted.
+X: @Embeddable values · EnumType.STRING · SINGLE_TABLE by default.
+R: jpaspec
+
+## Entity equals and hashCode
+TAG: core
+L: X
+K: With generated ids, compare by id only when it's non-null and return a constant hashCode, so the entity stays findable in a Set before and after persist.
+EX:
+```
+@Override public boolean equals(Object o) {
+  return o instanceof Order other && id != null && id.equals(other.id);
+}
+@Override public int hashCode() {
+  return getClass().hashCode();
+}
+```
+CK: Why a constant hashCode for entities with generated ids? || The id is null before persist; a hash based on it would change and lose the entity in a HashSet.
+X: equals on non-null id; constant hashCode.
+R: hpjp
+
+QZ: pick : often : What's the default fetch type of @ManyToOne?
+QO: EAGER || LAZY || Depends on the provider || NONE
+QF: To-one associations are eager by default.
+QP: 2
+QZ: bug : code : Why isn't the item linked to the order in the DB?
+QC:
+```
+order.getItems().add(item);   // Item.order is the @ManyToOne
+em.persist(item);
+```
+QO: The owning side (item.order) was never set || persist needs merge || The list must be a Set || Nothing is wrong
+QF: Only the owning side's FK is written.
+QP: 1
+QZ: pick : code : Which id strategy lets Hibernate batch inserts on Oracle?
+QO: SEQUENCE || IDENTITY || TABLE || AUTO with MySQL dialect
+QF: IDENTITY forces an immediate insert per row.
+QP: 4
+QZ: pick : code : Removing an item from order.items should delete its row. Which setting?
+QO: orphanRemoval = true || CascadeType.PERSIST || FetchType.LAZY || mappedBy
+QF: orphanRemoval deletes unlinked children.
+QP: 3
+QZ: explain : follow : Why is EnumType.ORDINAL dangerous?
+QK: It stores the constant's position || Reordering or inserting constants changes the meaning of stored rows || Use EnumType.STRING
+QP: 5
+
+@ 8
+## The N+1 problem
+TAG: often
+L: S
+K: One query loads N parents, then one extra query per parent loads its children.
+PC:
+```
+List<Order> orders = em.createQuery("select o from Order o", Order.class).getResultList();
+for (Order o : orders) o.getItems().size();
+```
+PO: 1 + N queries || 1 query || 2 queries || N queries
+PF: Each lazy collection fires its own SELECT.
+H: Spot: SQL logs or Hibernate statistics show the same SELECT repeated.
+H: Fix: `JOIN FETCH`, an `@EntityGraph`, or `@BatchSize` for IN-batches.
+EX:
+```
+select o from Order o join fetch o.items where o.status = :s
+```
+S: N+1 comes from lazy loading in a loop; I fetch what the use case needs in one query and assert query counts in tests.
+F: What's wrong with switching to EAGER?
+F: JOIN FETCH with pagination?
+CK: How do you fix N+1 for orders and their items? || JOIN FETCH (or an entity graph / BatchSize) to load them together.
+X: Lazy in a loop = N+1; fix with JOIN FETCH / EntityGraph / BatchSize.
+R: hib, hpjp
+
+## LazyInitializationException
+TAG: often
+L: S
+K: Touching a lazy association after the persistence context closed — usually in the view or JSON layer.
+S: Fetch it inside the transaction or map to a DTO there; don't switch to EAGER and don't rely on open-session-in-view.
+CK: Why does LazyInitializationException happen? || A lazy proxy is accessed after the session/transaction closed.
+X: Fetch or map to DTO inside the transaction.
+R: hib
+
+## Fetch joins and pagination
+TAG: core
+L: X
+K: Hibernate can't LIMIT rows of a collection fetch join, so it loads everything and pages in memory (warning HHH000104). Joining two bag collections at once throws MultipleBagFetchException.
+S: Page the parent ids first, then fetch their children for that page.
+CK: How do you page orders with their items efficiently? || Page order ids first, then fetch items for those ids in a second query.
+X: Never page a collection fetch join; two-step instead.
+R: hib, hpjp
+
+## Proxies and DTO projections
+TAG: core
+L: S
+K: Lazy to-one fields are proxies that load on first access. For read screens, select DTOs: only needed columns, nothing tracked.
+EX:
+```
+select new com.app.OrderRow(o.id, o.total, c.name)
+from Order o join o.customer c
+```
+CK: Why use DTO projections for a list screen? || Fewer columns, no dirty checking, no lazy loading surprises.
+X: Read screens → DTO projections.
+R: hib, hpjp
+
+QZ: explain : often : What is the N+1 problem and how do you fix it?
+QK: 1 query for parents + 1 per parent for children || Caused by lazy loading in a loop || Fix with JOIN FETCH / EntityGraph / BatchSize
+QP: 1
+QZ: pick : follow : Why not fix N+1 by making the association EAGER?
+QO: It loads the data on every query, even where unused || EAGER is deprecated || It throws exceptions || It disables the cache
+QF: Fetch per use case instead.
+QP: 1
+QZ: pick : code : LazyInitializationException appears when rendering JSON. Best fix?
+QO: Fetch the data or build a DTO inside the transaction || Turn every relation EAGER || Catch the exception || Make the entity Serializable
+QF: The session is closed by the time JSON is written.
+QP: 2
+QZ: pick : follow : What happens when you paginate a JOIN FETCH on a collection?
+QO: Hibernate loads all rows and pages in memory || The DB pages correctly || It throws immediately || It ignores the fetch
+QF: Warning HHH000104 — page ids first.
+QP: 3
+
+@ 9
+## Optimistic locking
+TAG: often
+L: S
+K: A `@Version` column is checked in the UPDATE's WHERE clause. If someone else changed the row, you get `OptimisticLockException`.
+EX:
+```
+@Version private long version;
+-- update orders set status=?, version=6 where id=? and version=5
+```
+S: For user edits I use optimistic locking and tell the user the record changed; for hot counters I use pessimistic locks or atomic updates.
+CK: What does Hibernate add to the UPDATE for @Version? || A WHERE version = ? check and an incremented version.
+X: @Version = check on update; conflict → retry or tell the user.
+R: jpaspec
+
+## Pessimistic locking
+TAG: core
+L: S
+K: `PESSIMISTIC_WRITE` issues `SELECT … FOR UPDATE`, blocking other writers until commit. Use it when conflicts are frequent and retries costly, like stock decrements.
+EX:
+```
+Item i = em.find(Item.class, id, LockModeType.PESSIMISTIC_WRITE);
+i.decrementStock(qty);
+```
+W: Long transactions holding row locks cause timeouts and deadlocks.
+CK: When do you prefer pessimistic over optimistic locking? || When conflicts are frequent and a retry is expensive.
+X: PESSIMISTIC_WRITE = FOR UPDATE; keep it short.
+R: jpaspec
+
+## JPQL, native and Criteria
+TAG: core
+L: M
+K: JPQL queries entities and is portable. Native SQL uses vendor features. Criteria builds dynamic queries with type safety.
+W: Never concatenate user input into a query string — use named parameters (`:email`).
+CK: Which query style for a search screen with many optional filters? || Criteria API (or Spring Specifications).
+X: JPQL portable · native for vendor SQL · Criteria for dynamic · always bind params.
+R: jpaspec
+
+## Caching: first and second level
+TAG: core
+L: S
+K: The first-level cache is the persistence context (always on, per transaction). The second-level cache is shared and off by default; good for read-mostly reference data.
+W: In a cluster, the second-level cache must be distributed or invalidated, or nodes serve stale data.
+CK: Which entities suit the second-level cache? || Read-mostly reference data like countries, product types, settings.
+X: L1 = per context; L2 = shared, opt-in, read-mostly data.
+R: hib
+
+## Batch writes and schema changes
+TAG: core
+L: S
+K: Fast bulk inserts need JDBC batching (`hibernate.jdbc.batch_size`), a sequence id, and `flush()` + `clear()` every N rows. Schema changes go through Flyway or Liquibase, not `hbm2ddl.auto=update`.
+CK: Three settings for a fast Hibernate import job? || batch_size, sequence ids, flush+clear every N rows.
+X: batch_size + sequence + flush/clear; migrations via Flyway/Liquibase.
+R: hib, hpjp
+
+QZ: pick : often : Two users edit the same order. The second save throws OptimisticLockException. Why?
+QO: The @Version value changed since the second user loaded it || The DB is locked || The entity is detached || A bug in Hibernate
+QF: That's optimistic locking doing its job.
+QP: 1
+QZ: pick : code : Decrementing stock under heavy concurrency. Which lock?
+QO: PESSIMISTIC_WRITE (or an atomic UPDATE) || No lock || OPTIMISTIC only || READ
+QF: Frequent conflicts make optimistic retries expensive.
+QP: 2
+QZ: bug : often : What's the risk?
+QC:
+```
+em.createQuery("select u from User u where u.email = '" + email + "'");
+```
+QO: JPQL injection via string concatenation || It returns too many rows || JPQL can't compare strings || Nothing
+QF: Use a named parameter.
+QP: 3
+QZ: explain : follow : When would you enable the second-level cache?
+QK: Read-mostly reference data || Accept staleness rules / eviction || Distributed or invalidated across cluster nodes
+QP: 4
+
+@ 10
+## JTA transaction attributes
+TAG: often
+L: S
+K: The attribute decides what happens when a method is called with or without a transaction.
+T: Attribute | Caller has tx | Caller has none
+T: REQUIRED (default) | join it | start one
+T: REQUIRES_NEW | suspend, start new | start one
+T: MANDATORY | join it | throw
+T: SUPPORTS | join it | run without
+T: NOT_SUPPORTED | suspend, run without | run without
+T: NEVER | throw | run without
+S: REQUIRED for normal service methods; REQUIRES_NEW for audit logs that must survive a rollback.
+CK: Which attribute keeps an audit row even if the caller rolls back? || REQUIRES_NEW.
+X: REQUIRED default · REQUIRES_NEW independent · MANDATORY must exist.
+R: jspec
+
+## Rollback rules
+TAG: often
+L: S
+K: Container transactions roll back on unchecked exceptions and commit on checked (application) exceptions unless configured otherwise.
+H: EJB: `@ApplicationException(rollback = true)` on the exception.
+H: CDI `@Transactional`: `rollbackOn = MyChecked.class`.
+H: Manual: `setRollbackOnly()`.
+W: Spring follows the same default — a checked exception commits.
+CK: A method throws a checked exception. Does the container roll back? || No, by default it commits.
+X: Unchecked → rollback; checked → commit (unless configured).
+R: jspec
+
+## EJB types
+TAG: core
+L: M
+K: Stateless beans are pooled and hold no client state. Stateful beans keep one conversation per client. Singletons are one per app with container-managed locking. MDBs consume JMS messages.
+T: Type | Instances | Typical use
+T: `@Stateless` | pooled | services
+T: `@Stateful` | one per client | multi-step wizards
+T: `@Singleton` | one per app | caches, startup tasks (`@Startup`)
+T: MDB | pooled | JMS consumers
+CK: How do you run code at app startup with EJB? || @Singleton @Startup with a @PostConstruct method.
+X: Stateless pooled · Stateful per client · Singleton one · MDB for JMS.
+R: jspec
+
+## Timers and async EJBs
+TAG: core
+L: S
+K: `@Schedule` runs container timers with cron-like fields; `@Asynchronous` runs a method on another thread and returns a Future.
+W: In a cluster a timer may fire on every node unless it's persistent and cluster-aware.
+CK: A nightly @Schedule job runs three times in a 3-node cluster. Why? || Non-persistent timers fire on every node.
+X: @Schedule (cluster-aware!) · @Asynchronous returns Future.
+R: jspec
+
+## XA and two-phase commit
+TAG: core
+L: X
+K: A transaction manager coordinates several resources (two DBs, or DB + JMS) so they all commit or all roll back.
+W: XA is slow and couples systems; new designs usually use the outbox pattern instead.
+CK: Why do many teams avoid XA? || It's slow, complex to operate, and blocks if the coordinator fails.
+X: XA = 2PC across resources; prefer outbox.
+R: jspec
+
+QZ: pick : often : Which attribute makes a method run in its own transaction?
+QO: REQUIRES_NEW || REQUIRED || SUPPORTS || MANDATORY
+QF: It suspends the caller's transaction.
+QP: 1
+QZ: pick : often : A container-managed method throws a checked exception. What happens to the transaction?
+QO: It commits by default || It always rolls back || It's suspended || It throws IllegalStateException
+QF: Mark the exception or set rollbackOn to change it.
+QP: 2
+QZ: pick : code : Which EJB fits a JMS consumer?
+QO: Message-driven bean || Stateful bean || Singleton bean || Stateless bean with a loop
+QF: MDBs receive messages via onMessage.
+QP: 3
+QZ: explain : follow : Why does a @Schedule job run on every cluster node and how do you fix it?
+QK: Non-persistent timers are per server || Use persistent, cluster-aware timers || Or a DB lock / single scheduler node
+QP: 4
+
+@ 11
+## JMS basics
+TAG: core
+L: M
+K: Queues deliver each message to one consumer; topics deliver a copy to every subscriber. In Jakarta EE you send with an injected `JMSContext`.
+EX:
+```
+@Inject JMSContext ctx;
+@Resource(lookup = "jms/OrderQueue") Queue queue;
+ctx.createProducer().send(queue, json);
+```
+W: When an MDB throws, the message is redelivered; after the limit it goes to a dead-letter destination.
+CK: Queue or topic to notify three independent systems of a new order? || Topic.
+X: Queue = one consumer · Topic = all subscribers · DLQ after retries.
+R: jspec
+
+## JSON-B and JSON-P
+TAG: core
+L: M
+K: JSON-B binds JSON to objects (`@JsonbProperty`, `@JsonbTransient`, `@JsonbDateFormat`). JSON-P builds or streams JSON as a tree.
+CK: Which annotation hides a field from JSON-B output? || @JsonbTransient.
+X: JSON-B = binding · JSON-P = tree/stream.
+R: jspec
+
+## MicroProfile Config, Health, Fault Tolerance
+TAG: core
+L: S
+K: Config injects settings from properties and env vars; Health exposes liveness/readiness; Fault Tolerance adds `@Timeout`, `@Retry`, `@CircuitBreaker`, `@Fallback`, `@Bulkhead`.
+EX:
+```
+@Inject @ConfigProperty(name = "partner.url") String url;
+
+@Retry(maxRetries = 2) @Timeout(2000) @Fallback(fallbackMethod = "cached")
+public Rate fetchRate() { ... }
+```
+CK: Which endpoint does Kubernetes use to decide whether to send traffic? || Readiness (/health/ready).
+X: @ConfigProperty · /health/live + /ready · @Retry @Timeout @CircuitBreaker @Fallback.
+R: mp
+
+## Managed concurrency and batch
+TAG: core
+L: S
+K: Use `ManagedExecutorService` instead of creating threads — the container can't manage your own threads. Jakarta Batch runs chunked jobs (reader → processor → writer) with restart.
+CK: Why not `new Thread()` inside an app server? || The container can't propagate context, manage or stop it; use ManagedExecutorService.
+X: ManagedExecutorService for threads; Jakarta Batch for chunked jobs.
+R: jspec
+
+QZ: pick : code : Which MicroProfile annotation returns a cached value when the partner API fails?
+QO: @Fallback || @Retry || @Timeout || @Bulkhead
+QF: Fallback names the method to call on failure.
+QP: 3
+QZ: pick : often : Queue or topic for "every subscriber gets a copy"?
+QO: Topic || Queue || Either || Neither
+QF: Topics are publish–subscribe.
+QP: 1
+QZ: explain : follow : Why not start your own threads in a Jakarta EE app?
+QK: The container can't manage or stop them || Security and transaction context isn't propagated || Use ManagedExecutorService
+QP: 4
+
+// ── look-alikes ──
+LA: persist || merge
+LD: Makes a new instance managed (the same object). || Copies a detached object onto a managed copy and returns that copy.
+LH: merge returns a **different** object — use the return value.
+LQ: You have a detached DTO-like entity from a form || merge || persist
+
+LA: find || getReference
+LD: Queries now (or uses the cache); returns null if absent. || Returns a lazy proxy, no query; fails later if absent.
+LH: getReference = an IOU for the entity.
+LQ: You only need the FK to set item.order || getReference || find
+
+LA: CascadeType.REMOVE || orphanRemoval
+LD: Deletes children when the parent is deleted. || Also deletes a child removed from the collection.
+LH: Orphans are children who lost their parent link.
+LQ: Removing an item from the list should delete it || orphanRemoval || CascadeType.REMOVE
+
+LA: REQUIRED || REQUIRES_NEW
+LD: Join the caller's transaction (or start one). || Always start a separate transaction, suspending the caller's.
+LH: NEW = its own commit, its own fate.
+LQ: An audit row must survive the caller's rollback || REQUIRES_NEW || REQUIRED
+
+LA: @RequestScoped || @ApplicationScoped
+LD: One instance per HTTP request. || One instance for the whole app (must be thread-safe).
+LH: Request = per visit, Application = shared by all.
+LQ: A stateless service || @ApplicationScoped || @RequestScoped
+
+LA: Queue || Topic
+LD: Each message goes to one consumer. || Each subscriber gets its own copy.
+LH: Queue = a line at one counter; topic = a broadcast.
+LQ: Spread work across 5 workers || Queue || Topic
+
+LA: Optimistic lock || Pessimistic lock
+LD: Check a @Version on update; fail on conflict. || SELECT … FOR UPDATE; block other writers.
+LH: Optimistic hopes no one else edits; pessimistic assumes they will.
+LQ: Stock decrements on a flash sale || Pessimistic lock || Optimistic lock
+
+LA: JPQL || native query
+LD: Queries entities; portable across databases. || Raw SQL; vendor features, tied to one DB.
+LH: JPQL speaks entities; native speaks tables.
+LQ: You need Oracle's hierarchical CONNECT BY || native query || JPQL

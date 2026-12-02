@@ -1,0 +1,235 @@
+// Interview-only rounds, part 2 (2026-11-12). @ = round: 0 coding, 1 system design, 2 behavioural. Coding solutions run on JDK 21.
+
+@ 0
+IQ: often : M : Implement binary search on a sorted int array.
+IA: Keep a low and high index, compare the middle element, and discard half each step. O(log n).
+IC:
+```
+static int search(int[] a, int target) {
+    int lo = 0, hi = a.length - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;          // avoids int overflow of (lo + hi)
+        if (a[mid] == target) return mid;
+        if (a[mid] < target) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return -1;
+}
+```
+IE: Classic bugs: `(lo + hi) / 2` overflow, `lo < hi` instead of `<=`, not moving past `mid`.
+IN: Find the first occurrence when there are duplicates.
+
+IQ: often : M : Check whether a string is a palindrome, ignoring case and punctuation.
+IA: Two pointers from both ends: skip characters that are not letters or digits, compare the rest in lower case. O(n) time, O(1) space.
+IC:
+```
+static boolean isPalindrome(String s) {
+    int i = 0, j = s.length() - 1;
+    while (i < j) {
+        if (!Character.isLetterOrDigit(s.charAt(i))) {
+            i++;
+            continue;
+        }
+        if (!Character.isLetterOrDigit(s.charAt(j))) {
+            j--;
+            continue;
+        }
+        if (Character.toLowerCase(s.charAt(i++)) != Character.toLowerCase(s.charAt(j--))) return false;
+    }
+    return true;
+}
+```
+IE: The short version, `new StringBuilder(clean).reverse().toString().equals(clean)`, uses O(n) extra space; say so.
+
+IQ: often : M : Check whether two lowercase words are anagrams.
+IA: Count letters of the first word in an `int[26]`, subtract for the second; any negative count means no. O(n), no sorting.
+IC:
+```
+static boolean anagram(String a, String b) {
+    if (a.length() != b.length()) return false;
+    int[] count = new int[26];
+    for (char c : a.toCharArray()) count[c - 'a']++;
+    for (char c : b.toCharArray()) if (--count[c - 'a'] < 0) return false;
+    return true;
+}
+```
+IE: Sorting both and comparing is O(n log n) but shorter. For any Unicode text use a `Map<Character, Integer>`.
+
+IQ: often : M : Return the nth Fibonacci number.
+IA: Iterate with two variables: O(n) time, O(1) space. The naive recursion is O(2^n).
+IC:
+```
+static long fib(int n) {
+    long a = 0, b = 1;
+    for (int i = 0; i < n; i++) {
+        long t = a + b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+```
+IE: `long` overflows after fib(92); use `BigInteger` beyond that.
+IN: Add memoisation to the recursive version. What does it change?
+
+IQ: often : M : An array holds the numbers 1 to n with one missing. Find it.
+IA: Subtract every element from the expected sum n(n+1)/2. O(n) time, O(1) space.
+IC:
+```
+static int missing(int[] a) {
+    int n = a.length + 1;
+    long sum = (long) n * (n + 1) / 2;
+    for (int v : a) sum -= v;
+    return (int) sum;
+}
+```
+IE: XOR of all indexes and values also works and cannot overflow.
+IN: What if two numbers are missing?
+
+IQ: often : S : Find the largest sum of a contiguous subarray.
+IA: Kadane's algorithm: at each element either extend the current run or start a new one, and track the best seen. O(n).
+IC:
+```
+static int maxSubarray(int[] a) {
+    int best = a[0], cur = a[0];
+    for (int i = 1; i < a.length; i++) {
+        cur = Math.max(a[i], cur + a[i]);
+        best = Math.max(best, cur);
+    }
+    return best;
+}
+```
+IE: Start from `a[0]`, not 0, so an all-negative array returns its largest element.
+IN: Return the start and end indexes too.
+
+IQ: often : M : Merge two sorted arrays into one sorted array.
+IA: Walk both with two indexes, always taking the smaller head. O(n + m).
+IC:
+```
+static int[] merge(int[] a, int[] b) {
+    int[] out = new int[a.length + b.length];
+    int i = 0, j = 0, k = 0;
+    while (i < a.length && j < b.length) out[k++] = a[i] <= b[j] ? a[i++] : b[j++];
+    while (i < a.length) out[k++] = a[i++];
+    while (j < b.length) out[k++] = b[j++];
+    return out;
+}
+```
+IE: `<=` keeps the merge stable. This is the merge step of merge sort.
+IN: Merge k sorted lists. (a PriorityQueue of the list heads)
+
+IQ: often : M : Remove duplicates from a list while keeping the first occurrence order.
+IA: Pass it through a `LinkedHashSet`, or `stream().distinct()`. O(n).
+IC:
+```
+static <T> List<T> dedupe(List<T> in) {
+    return new ArrayList<>(new LinkedHashSet<>(in));
+}
+// or: in.stream().distinct().toList();
+```
+IE: Both rely on the elements' `equals` and `hashCode`.
+IN: Dedupe objects by one field, such as email.
+
+IQ: often : S : Find the length of the longest substring without repeating characters.
+IA: A sliding window: remember the last index of each character; when one repeats inside the window, move the window start just past its previous position. O(n).
+IC:
+```
+static int lengthOfLongest(String s) {
+    Map<Character, Integer> last = new HashMap<>();
+    int best = 0, start = 0;
+    for (int i = 0; i < s.length(); i++) {
+        Integer prev = last.put(s.charAt(i), i);
+        if (prev != null && prev >= start) start = prev + 1;
+        best = Math.max(best, i - start + 1);
+    }
+    return best;
+}
+```
+IE: The `prev >= start` test matters: a repeat that lies before the window must not move the start backwards ("abba").
+
+IQ: follow : S : Print odd and even numbers from 1 to 10 alternately using two threads.
+IA: Both threads share a lock and a counter. Each waits until the counter has its parity, prints, increments and notifies the other.
+IC:
+```
+class Alternator {
+    private int n = 1;
+    private final int max = 10;
+
+    synchronized void print(boolean odd) throws InterruptedException {
+        while (n <= max) {
+            while (n <= max && (n % 2 == 1) != odd) wait();
+            if (n > max) break;
+            System.out.println(Thread.currentThread().getName() + " " + n++);
+            notifyAll();
+        }
+        notifyAll();
+    }
+}
+// new Thread(() -> run(() -> alt.print(true)), "odd").start();   same with false for "even"
+```
+IE: Wait in a loop on the condition; call `notifyAll` after changing the state, and once more at the end so the other thread can exit.
+IN: Do it with a Semaphore or a Lock with two Conditions.
+
+@ 1
+IQ: often : S : Design the checkout of an online shop so stock is never oversold.
+IA: Reserve stock with an atomic conditional update inside the order transaction, make the request idempotent, and release reservations that are not paid within a time limit.
+IE: **Reserve:** `UPDATE stock SET qty = qty - :n WHERE sku = :sku AND qty >= :n`; zero rows updated means sold out.
+IE: **Idempotency:** an order key from the client so a retry does not create a second order.
+IE: **Payment:** asynchronous and unreliable: order states PENDING, PAID, EXPIRED; a job releases stock for expired orders.
+IE: **Flash sale:** queue the requests or pre-allocate stock in Redis to protect the database, then confirm in the database.
+IN: What if payment succeeds after the reservation expired?
+IN: How do you keep the product page's stock count fast?
+
+IQ: often : S : Design a file upload service for documents up to 1 GB.
+IA: Keep file bytes out of the application servers: the API issues a pre-signed URL, the client uploads straight to object storage, and metadata lives in the database.
+IE: **Flow:** request upload → API creates a record and returns a pre-signed URL → client uploads (multipart, resumable) → storage event or client callback marks it complete.
+IE: **Safety:** size and type limits, virus scan before the file becomes available, private buckets, short-lived download URLs.
+IE: **Scale:** CDN for downloads, lifecycle rules for old files, async processing (thumbnails, text extraction) through a queue.
+IN: How do you resume a failed upload?
+IN: How do you check that the uploaded file is what the client declared?
+
+IQ: follow : S : Design an audit log that records who changed what.
+IA: An append-only store written in the same transaction as the change (or through an outbox), with actor, action, entity, before and after values, and time. Nothing updates or deletes it.
+IE: **Capture:** in the service layer for business meaning, or with database change data capture for completeness.
+IE: **Integrity:** restricted write access, hash chaining or write-once storage if tampering is a concern.
+IE: **Volume:** partition by time, archive to cheap storage, index by entity and by actor.
+IE: **Privacy:** mask sensitive fields; define retention.
+IN: Why not rely on application logs for this?
+
+IQ: often : S : Your service must handle ten times its normal traffic for a one-hour sale. How do you prepare?
+IA: Find the bottleneck with a load test, remove or protect it, scale what can scale, and shed load gracefully for the rest.
+IE: **Measure:** load test with realistic data; watch the database, connection pools and downstream services first.
+IE: **Reduce work:** cache hot reads, CDN for static content, precompute.
+IE: **Absorb:** queue writes that can be deferred; autoscale stateless services ahead of time, not during the spike.
+IE: **Protect:** rate limits, circuit breakers, a waiting room, feature flags to switch off non-essential features.
+IN: The database is the limit. What are your options?
+
+@ 2
+IQ: often : M : Why should we hire you for this senior role?
+IA: Match three things you have done to three things they need, with evidence, then say what you would bring to the team beyond code.
+IE: Read the job post and pick the top needs: for example Spring Boot migration, performance, mentoring.
+IE: One concrete result for each, with a number.
+IE: Close with how you work: ownership, communication, raising the team's level.
+IN: What is your biggest weakness?
+
+IQ: often : S : Tell me about a conflict in your team and how you handled it.
+IA: Show that you address it early and directly, listen first, focus on the problem rather than the person, and reach a working agreement.
+IE: The situation in neutral terms: both sides had a reasonable goal.
+IE: What you did: a one-to-one conversation, restating their view, agreeing on a shared goal and a test or trial.
+IE: The result, and what changed in how the team works.
+IN: What if the other person would not move?
+
+IQ: often : S : You have three urgent tasks and time for one. How do you decide?
+IA: Clarify impact and real deadlines, pick by business impact and risk, communicate the order to everyone affected, and renegotiate the rest.
+IE: Ask: who is blocked, what breaks and when, what is reversible.
+IE: A production incident beats a deadline; a customer-facing deadline beats internal work.
+IE: Say no or "not today" explicitly and early; do not silently drop things.
+IN: Your manager and the product owner disagree about the priority. What now?
+
+IQ: follow : M : Do you have any questions for us?
+IA: Always yes. Ask about the work and the team, in a way that shows how you think.
+IE: The system: architecture, biggest technical challenge, how deployments and incidents work.
+IE: The team: size, how work is planned, code review and testing practice, on-call.
+IE: The role: what success looks like in six months, why the position is open.
+IE: Leave salary and benefits for the HR stage unless they raise it.
+IN: What would make you turn an offer down?

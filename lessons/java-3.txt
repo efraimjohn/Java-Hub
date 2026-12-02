@@ -1,0 +1,432 @@
+// Java deck — chapters 11–14 + look-alikes.
+
+@ 10
+## Heap, stack, metaspace
+TAG: often
+L: M
+K:
+- Stack: per-thread frames with locals and references.
+- Heap: all objects, shared, managed by GC.
+- Metaspace: class metadata in native memory.
+T: Area | Holds | Error when full
+T: Stack | frames, locals | `StackOverflowError`
+T: Heap | objects | `OutOfMemoryError: Java heap space`
+T: Metaspace | class metadata | `OutOfMemoryError: Metaspace`
+LG: Java 7: class metadata lived in PermGen, capped by `-XX:MaxPermSize`; Java 8 replaced it with Metaspace.
+S: Deep recursion blows the stack, too many live objects fill the heap, and classloader leaks fill metaspace.
+CK: Redeploying an app many times on the same server ends in which OOM? || OutOfMemoryError: Metaspace (classloader leak).
+X: Stack = frames · Heap = objects · Metaspace = classes.
+R: jls, jep
+
+## Garbage collection basics
+TAG: often
+L: S
+K: The GC frees objects unreachable from GC roots. Generational collectors collect the young generation often, because most objects die young.
+H: Roots: thread stacks, static fields, JNI refs.
+H: Young: new objects; cheap, frequent minor GCs.
+H: Old: survivors; rarer, costlier collections.
+T: Collector | Default | Best for
+T: Parallel | Java 8 | batch throughput
+T: G1 | Java 9+ | balanced default
+T: ZGC | opt-in | very low pauses, big heaps
+S: G1 is the default since Java 9; I only switch to ZGC when pause times matter more than throughput.
+CK: Why are young collections cheap? || Most objects are already dead, so little has to be copied.
+X: Reachable from roots = alive; G1 default; ZGC for low pause.
+R: jep, api
+
+## Memory leaks in Java
+TAG: often
+L: S
+K: A leak is an object still reachable but no longer needed.
+T: Cause | Fix
+T: Static map that only grows | bounded cache with eviction
+T: Listeners never removed | unregister, or weak refs
+T: ThreadLocal in pools | `remove()` in finally
+T: Inner class holding outer | static nested class
+T: Unclosed resources | try-with-resources
+S: I take a heap dump, open it in Eclipse MAT, and look at the biggest retained sizes and their GC root paths.
+CK: What tool shows which objects keep memory alive? || A heap dump analysed in Eclipse MAT (dominator tree, paths to GC roots).
+X: Leak = reachable but unused; heap dump + MAT.
+R: ej3, api
+
+## Diagnosing a slow or stuck JVM
+TAG: often
+L: S
+K: Several thread dumps a few seconds apart, GC logs and a JFR recording answer most production questions.
+H: CPU high: repeated thread dumps — the stack that stays hot is the culprit.
+H: Pauses: GC logs show long or frequent collections.
+H: OOM: `-XX:+HeapDumpOnOutOfMemoryError`, then MAT.
+EX:
+```
+jcmd <pid> Thread.print
+jcmd <pid> GC.heap_info
+jcmd <pid> JFR.start duration=60s filename=rec.jfr
+```
+S: I take three thread dumps ten seconds apart, check GC logs, and record JFR if it isn't obvious.
+CK: Why take several thread dumps instead of one? || One is a snapshot; repeats show which threads stay stuck or busy.
+X: Thread dumps ×3 · GC logs · JFR · heap dump on OOM.
+R: api
+
+## JVM flags that matter in containers
+TAG: core
+L: S
+K: Set the heap as a share of the container limit with `-XX:MaxRAMPercentage`; fixed `-Xmx` ignores the container size.
+T: Flag | Purpose
+T: `-Xms` / `-Xmx` | initial / max heap
+T: `-XX:MaxRAMPercentage=75` | heap as % of container memory
+T: `-Xss` | stack size per thread
+T: `-XX:+HeapDumpOnOutOfMemoryError` | dump on OOM
+W: Leave room outside the heap: metaspace, thread stacks, direct buffers and the code cache.
+CK: Why not set -Xmx to the full container limit? || Non-heap memory would push the process over the limit and the container gets killed.
+X: MaxRAMPercentage ~75%; leave room for non-heap.
+R: api
+
+## Class loading and JIT
+TAG: core
+L: S
+K: Classloaders ask their parent first (delegation). The JIT compiles hot methods to native code at runtime, tier by tier.
+H: Load: bootstrap → platform → application classloader.
+H: Interpret: bytecode runs interpreted at first.
+H: Compile: hot code goes to C1, then optimized by C2 (inlining, escape analysis).
+S: That's why Java services get faster after warm-up.
+CK: Why can't an app replace java.lang.String? || Parent-first delegation loads it from the bootstrap loader first.
+X: Parent-first delegation; JIT warms up hot code.
+R: jls
+
+QZ: pick : often : An app server gets `OutOfMemoryError: Metaspace` after many redeploys. Likely cause?
+QO: A classloader leak || Too many objects on the heap || Deep recursion || Too many threads
+QF: Something outside the app keeps the old classloader alive.
+QP: 1
+QZ: explain : often : Production CPU is at 100%. What do you do?
+QK: Take several thread dumps seconds apart || Find the stack that stays hot || Check GC logs to rule out GC thrashing
+QP: 4
+QZ: pick : code : Which is a classic memory leak?
+QO: A static HashMap cache with no eviction || A local ArrayList in a method || A record with final fields || A try-with-resources block
+QF: Static references live forever.
+QP: 3
+QZ: pick : follow : Which GC is the default from Java 9?
+QO: G1 || Parallel || ZGC || Serial
+QF: Java 8's default was Parallel.
+QP: 2
+QZ: explain : follow : How do you set heap size for a Java app in Docker?
+QK: Use -XX:MaxRAMPercentage rather than a fixed -Xmx || Leave room for metaspace, stacks, direct memory || Watch container memory, not just heap
+QP: 5
+
+@ 11
+## Java 8 → 11: what breaks
+TAG: often
+L: S
+V: Java 11
+K: Java 11 removed the Java EE modules (JAXB, JAX-WS, `javax.annotation`, CORBA). Code that used them stops compiling.
+T: Missing | Add
+T: `javax.xml.bind` (JAXB) | `jakarta.xml.bind-api` + runtime
+T: `javax.annotation.PostConstruct` | `javax.annotation-api` / `jakarta.annotation-api`
+T: `sun.misc.BASE64Encoder` | `java.util.Base64`
+S: Most 8→11 breaks are removed modules and old libraries; add the API dependencies and upgrade libraries.
+CK: @PostConstruct no longer compiles after upgrading to Java 11. Why? || javax.annotation was removed from the JDK; add the annotation-api dependency.
+X: 11 removed Java EE modules — add them as dependencies.
+R: jep
+
+## Java 11 → 17: strong encapsulation
+TAG: often
+L: S
+V: Java 17
+K: Java 17 blocks reflective access to JDK internals unless you add `--add-opens`. Old Lombok, Spring 4 and Hibernate 5 versions often hit this.
+H: Find: `jdeps --jdk-internals app.jar` lists internal API use.
+H: Fix: upgrade the library; use `--add-opens` only as a stopgap.
+W: Java 18 also made UTF-8 the default charset — code reading files without a charset can change behaviour on Windows servers.
+CK: Which tool lists uses of JDK internals? || jdeps --jdk-internals.
+X: 17 = strong encapsulation; jdeps; upgrade libs; 18 = UTF-8 default.
+R: jep
+
+## Upgrade plan
+TAG: often
+L: S
+K: Upgrade tools and libraries first, then run on the new JDK, then compile for it, then adopt new features.
+H: Prepare: latest Maven/Gradle, plugins, Lombok, Spring, Hibernate that support the target.
+H: Run: run tests on the new JDK while still targeting the old one.
+H: Compile: raise `--release`; fix warnings and removed APIs.
+H: Adopt: records, switch patterns, virtual threads — one at a time.
+EX:
+```
+<maven.compiler.release>21</maven.compiler.release>
+```
+S: I upgrade LTS to LTS — 8, 11, 17, 21 — and keep each step releasable.
+F: How do you test a Java upgrade safely?
+F: What about the Docker base image?
+CK: What's the order of an upgrade? || Tools and libraries → run on new JDK → compile for it → adopt features.
+X: Libs first · run · compile · adopt. LTS: 8, 11, 17, 21, 25.
+R: jep
+
+QZ: pick : often : Which LTS versions exist?
+QO: 8, 11, 17, 21, 25 || 8, 9, 10, 11 || 11, 15, 19, 23 || Every version is LTS
+QF: LTS releases come every two years now.
+QP: 3
+QZ: pick : code : After moving to Java 17, a library fails with InaccessibleObjectException. Best fix?
+QO: Upgrade the library; use --add-opens only as a stopgap || Downgrade to Java 8 forever || Catch the exception || Use reflection harder
+QF: Strong encapsulation blocks illegal reflective access.
+QP: 2
+QZ: explain : often : How would you upgrade a Java 8 Spring Boot 2 app to Java 21?
+QK: Upgrade build tools and libraries first || Run the tests on the new JDK, then raise --release || Fix removed modules and internal API use (jdeps) || Move to Boot 3 / jakarta as a separate step
+QP: 3
+
+@ 12
+## SOLID
+TAG: often
+L: M
+K: Five design principles for code that's easy to change.
+T: Letter | Principle | One line
+T: S | Single responsibility | one reason to change
+T: O | Open/closed | extend with new code, don't edit working code
+T: L | Liskov substitution | subtypes work wherever the parent does
+T: I | Interface segregation | small, focused interfaces
+T: D | Dependency inversion | depend on abstractions
+W: Classic Liskov break: Square extends Rectangle — setting the width also changes the height.
+S: I name each principle with a quick example from my own code.
+CK: Give a Liskov violation. || Square extending Rectangle; setWidth breaks Rectangle's expectations.
+X: SRP · OCP · LSP · ISP · DIP.
+R: ej3
+
+## Creational patterns
+TAG: often
+L: M
+K: Builder for many optional parameters; Factory to hide which class gets created; Singleton only via the DI container or an enum.
+T: Pattern | Solves | Java example
+T: Builder | telescoping constructors | `HttpClient.newBuilder()`
+T: Factory method | pick implementation | `List.of`, `PaymentGateway.of(type)`
+T: Singleton | one instance | Spring beans, enum singleton
+W: Hand-rolled singletons are global state — hard to test and they hide dependencies.
+CK: When do you reach for a Builder? || When an object has many optional parameters.
+X: Builder · Factory · Singleton = DI or enum.
+R: ej3
+
+## Behavioural patterns
+TAG: often
+L: M
+K: Strategy swaps an algorithm; Template method fixes the steps; Observer notifies subscribers; Chain of responsibility passes a request along.
+T: Pattern | Java you already use
+T: Strategy | `Comparator`, payment providers
+T: Template method | `JdbcTemplate`, abstract base jobs
+T: Observer | event listeners, Spring events
+T: Chain of responsibility | servlet filters, Spring Security
+T: Command | `Runnable` tasks in a queue
+S: In modern Java, a strategy is often just a lambda.
+CK: Which pattern are servlet filters? || Chain of responsibility.
+X: Strategy · Template · Observer · Chain · Command.
+R: ej3
+
+## Structural patterns
+TAG: core
+L: M
+K: Adapter fits one interface to another; Decorator adds behaviour with the same interface; Proxy controls access; Facade simplifies a subsystem.
+T: Pattern | Example
+T: Adapter | legacy SOAP client behind a new interface
+T: Decorator | `BufferedInputStream`
+T: Proxy | Spring `@Transactional`, Hibernate lazy proxies
+T: Facade | one service hiding several APIs
+CK: Decorator vs Proxy? || Both wrap the same interface; decorator adds behaviour, proxy controls access.
+X: Adapter fits · Decorator adds · Proxy controls · Facade simplifies.
+R: ej3
+
+## Clean code principles
+TAG: core
+L: M
+K: KISS, DRY and YAGNI, plus the Law of Demeter: talk to direct collaborators only.
+H: KISS: the simplest thing that works.
+H: DRY: one place for each piece of knowledge.
+H: YAGNI: don't build it before it's needed.
+W: Over-applying DRY creates the wrong abstraction; duplication is cheaper than a bad shared one.
+CK: What does `a.getB().getC().doIt()` break? || The Law of Demeter.
+X: KISS · DRY (not too early) · YAGNI · Demeter.
+R: ej3
+
+QZ: pick : often : Square extends Rectangle and overrides setWidth to also set height. Which principle breaks?
+QO: Liskov substitution || Single responsibility || Interface segregation || Dependency inversion
+QF: Code written for Rectangle no longer behaves correctly with a Square.
+QP: 1
+QZ: pick : code : Which pattern is `Comparator.comparing(User::age)` passed to sort?
+QO: Strategy || Observer || Builder || Facade
+QF: The sort algorithm stays the same; the comparison strategy changes.
+QP: 3
+QZ: pick : often : Spring's @Transactional works through which pattern?
+QO: Proxy || Adapter || Builder || Prototype
+QF: A proxy wraps the bean and starts/commits the transaction around the call.
+QP: 4
+QZ: explain : often : Explain dependency inversion with an example.
+QK: High-level code depends on an interface, not a concrete class || E.g. a service depends on PaymentGateway, not on a specific bank client || The implementation is injected, so it's swappable and testable
+QP: 1
+QZ: explain : follow : Why is the Singleton pattern discouraged?
+QK: It's global state || Hard to test and mock || Hides dependencies; let the DI container manage one instance
+QP: 2
+
+@ 13
+## BigDecimal for money
+TAG: often
+L: M
+K: `double` can't store most decimals exactly. Use `BigDecimal`, built from a String or `valueOf`, with an explicit scale and rounding.
+PC:
+```
+BigDecimal total = BigDecimal.ZERO;
+total.add(new BigDecimal("10"));
+System.out.println(total);
+```
+PO: 0 || 10 || 10.0 || null
+PF: BigDecimal is immutable — `add` returns a new value you must assign.
+H: Create: `new BigDecimal("0.10")` or `BigDecimal.valueOf(0.1)`, never `new BigDecimal(0.1)`.
+H: Compare: `compareTo(...) == 0`; `equals` also compares scale (2.0 ≠ 2.00).
+H: Divide: always pass a scale and RoundingMode, or 1/3 throws.
+EX:
+```
+BigDecimal vat = price.multiply(new BigDecimal("0.12")).setScale(2, RoundingMode.HALF_UP);
+```
+S: For money I use BigDecimal from strings, assign every result, compare with compareTo and always set scale and rounding.
+F: HALF_UP vs HALF_EVEN?
+F: Why store money as DECIMAL in the database?
+CK: Why is `new BigDecimal(0.1)` wrong? || It copies the double's binary error: 0.1000000000000000055…
+X: From String/valueOf · assign results · compareTo · scale + RoundingMode.
+R: api
+
+## Time zones and formatting
+TAG: core
+L: M
+V: Java 8
+K: Store UTC (`Instant`), convert to a zone for display, and inject a `Clock` so time is testable.
+EX:
+```
+ZonedDateTime manila = Instant.now().atZone(ZoneId.of("Asia/Manila"));
+DateTimeFormatter f = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+LocalDate due = LocalDate.now(clock).plusMonths(1);
+```
+W: `YYYY` is week-based year — near New Year it prints the wrong year. Use `yyyy`.
+W: `LocalDate.of(2026, 1, 31).plusMonths(1)` is Feb 28 — it clamps.
+CK: How do you make code that uses "now" testable? || Inject a java.time.Clock and use Clock.fixed in tests.
+X: Store UTC · zone for display · yyyy not YYYY · inject Clock.
+R: api
+
+## Reflection, annotations, proxies
+TAG: core
+L: S
+K: Frameworks read annotations at runtime with reflection and wrap beans in dynamic proxies. App code rarely needs either.
+H: Retention: `@Retention(RUNTIME)` keeps an annotation readable by reflection.
+H: JDK proxy: `Proxy.newProxyInstance` implements interfaces and routes calls to an InvocationHandler.
+H: CGLIB/ByteBuddy: subclass proxies for classes (Spring, Hibernate).
+W: Reflection is slower, bypasses encapsulation and breaks silently on refactoring.
+CK: How does Spring add a transaction around your method? || It wraps the bean in a proxy that starts and commits around the call.
+X: RUNTIME retention · JDK proxy = interfaces · CGLIB = classes.
+R: api
+
+## Serialization risks
+TAG: core
+L: S
+K: Java's built-in serialization can run attacker code when it reads untrusted bytes. Use JSON or another explicit format.
+W: `serialVersionUID` mismatches throw InvalidClassException after a class changes.
+S: I never deserialize untrusted Java objects; APIs and caches use JSON or protobuf.
+CK: Why is Java deserialization of untrusted data dangerous? || Gadget chains in libraries on the classpath can execute code during readObject.
+X: Don't deserialize untrusted bytes; prefer JSON.
+R: ej3
+
+QZ: out : code : What prints?
+QC:
+```
+System.out.println(new BigDecimal("2.0").equals(new BigDecimal("2.00")));
+```
+QO: false || true || 0 || compile error
+QF: equals compares scale too; use compareTo.
+QP: 1
+QZ: bug : often : What's wrong with this VAT calculation?
+QC:
+```
+double price = 199.99;
+double vat = price * 0.12;
+```
+QO: double can't represent money exactly || 0.12 must be a float || It needs Math.round || Nothing
+QF: Use BigDecimal with an explicit scale and rounding.
+QP: 1
+QZ: pick : code : Which pattern prints 2026 for 31 Dec 2026?
+QO: yyyy-MM-dd || YYYY-MM-dd || yy-MM-DD || YYYY-mm-dd
+QF: YYYY is week-based year and can roll to 2027 at year end.
+QP: 2
+QZ: explain : follow : How do you design time handling for an app used in Manila with servers in UTC?
+QK: Store Instants in UTC || Convert to Asia/Manila only for display || Inject a Clock for testability
+QP: 2
+
+// ── look-alikes (deck level) ──
+LA: == || equals()
+LD: Compares references: same object? || Compares values, as the class defines it.
+LC:
+```
+new String("a") == "a";      // false
+new String("a").equals("a"); // true
+```
+LH: == asks "same box?", equals asks "same contents?"
+LQ: Compare two Strings for the same text || equals() || ==
+
+LA: orElse || orElseGet
+LD: Always evaluates its argument, even when a value is present. || Calls the supplier only when empty.
+LC:
+```
+opt.orElse(loadFromDb());      // always runs
+opt.orElseGet(this::loadFromDb); // only if empty
+```
+LH: orElse**Get** = only **get** it when needed.
+LQ: The fallback hits the database || orElseGet || orElse
+
+LA: map || flatMap
+LD: One element → one value. || One element → a stream (or Optional), flattened.
+LC:
+```
+orders.stream().map(Order::id);               // Stream<Long>
+orders.stream().flatMap(o -> o.items().stream()); // Stream<Item>
+```
+LH: flat = squash the nested lists into one.
+LQ: Each order has a list of items; you want one stream of items || flatMap || map
+
+LA: Comparable || Comparator
+LD: The type's own natural order (`compareTo`). || An external order you pass in.
+LC:
+```
+class Money implements Comparable<Money> { ... }
+users.sort(Comparator.comparing(User::lastName));
+```
+LH: Comparable is built in; Comparator is plugged in.
+LQ: Sort users by last name without changing User || Comparator || Comparable
+
+LA: ArrayList || LinkedList
+LD: Array-backed: O(1) index access, cache-friendly. || Node-backed: O(1) insert at a known node, O(n) access.
+LH: Default to ArrayList; for queues use ArrayDeque.
+LQ: A list you mostly read by index || ArrayList || LinkedList
+
+LA: HashMap || ConcurrentHashMap
+LD: Not thread-safe; allows one null key and null values. || Thread-safe with atomic compute/merge; no nulls.
+LH: Concurrent = shared between threads.
+LQ: A cache shared by request threads || ConcurrentHashMap || HashMap
+
+LA: volatile || synchronized
+LD: Visibility and ordering only. || Visibility plus mutual exclusion (atomic blocks).
+LH: volatile = everyone sees it; synchronized = one at a time.
+LQ: Make `count++` thread-safe || synchronized (or AtomicInteger) || volatile
+
+LA: Runnable || Callable
+LD: `run()`: no result, no checked exceptions. || `call()`: returns a value, may throw.
+LH: Callable calls back with a result.
+LQ: A task that returns a price || Callable || Runnable
+
+LA: thenApply || thenCompose
+LD: Transform the result with a plain function. || Chain a function that itself returns a CompletableFuture.
+LH: compose = flatMap for futures.
+LQ: The next step is an async HTTP call returning a future || thenCompose || thenApply
+
+LA: checked || unchecked exception
+LD: Must be caught or declared (`IOException`). || No declaration needed (`RuntimeException`).
+LH: Checked = the compiler checks you handled it.
+LQ: A bug like a null argument || unchecked || checked
+
+LA: StringBuilder || String +=
+LD: One mutable buffer, O(n) total. || New String each time, O(n²) in a loop.
+LH: Build, then toString once.
+LQ: Join 10,000 lines in a loop || StringBuilder || String +=
+
+LA: Collectors.toList() || Stream.toList()
+LD: Mutable in practice (no guarantee). || Unmodifiable (Java 16+).
+LH: The shiny new one is read-only.
+LQ: You will add to the list afterwards || Collectors.toList() (or new ArrayList<>) || Stream.toList()

@@ -1,0 +1,124 @@
+// Jakarta EE deck additions (2026-11-12): interview questions with model answers (IQ) and code drills (DR). AT: n re-opens a point.
+
+@ 0
+AT: 2
+IQ: often : M : What is the javax to jakarta change, and why does it matter?
+IA: After Oracle gave Java EE to the Eclipse Foundation, the API packages were renamed from `javax.*` to `jakarta.*` in Jakarta EE 9. Code and libraries compiled against one do not work with the other.
+IE: It hits everything that touches the APIs: servlets, JPA, validation, JAX-RS, JMS.
+IE: Spring Boot 3, Hibernate 6 and Tomcat 10 are on `jakarta`; Boot 2 and Tomcat 9 are on `javax`.
+IE: Not everything moved: `javax.sql`, `javax.crypto` and other Java SE packages stay.
+IN: How do you migrate a large code base? (OpenRewrite or the Eclipse Transformer, library versions first)
+
+@ 2
+AT: 1
+IQ: often : M : Is a servlet thread-safe?
+IA: No. The container creates one instance per servlet and calls `service()` from many threads at once, so instance fields are shared by all requests.
+IE: Keep per-request data in local variables or request attributes.
+IE: Spring controllers and services are singletons with the same rule: no mutable instance state.
+IN: What is the servlet lifecycle?
+
+@ 6
+AT: 1
+IQ: often : S : Explain the JPA entity states.
+IA: New (transient), managed, detached and removed. Only managed entities are tracked: changes to them are written at flush without calling save.
+IE: `persist` makes a new entity managed; `find` and queries return managed entities.
+IE: Closing or clearing the persistence context detaches them; `merge` copies a detached entity's state onto a managed copy.
+IE: `remove` schedules a delete at flush.
+IN: What is the persistence context?
+IN: persist vs merge?
+
+AT: 2
+IQ: follow : S : What is dirty checking, and when does Hibernate flush?
+IA: Hibernate keeps a snapshot of each managed entity and compares it at flush time; changed entities get an UPDATE without any explicit call.
+IE: Flush happens before commit, before a query that could be affected (AUTO mode), or on `flush()`.
+IE: Cost grows with the number of managed entities: use read-only transactions, DTO projections, or clear the context in batches.
+IN: Why can calling `save()` on a managed entity be pointless?
+
+@ 7
+AT: 1
+IQ: often : S : What is the owning side of a relationship, and what does mappedBy do?
+IA: The owning side holds the foreign key and is the only side Hibernate reads when writing it. `mappedBy` marks the other side as a mirror.
+IE: In a one-to-many, the many side (`@ManyToOne`) owns the relationship.
+IE: Setting only the inverse collection saves nothing: keep both sides in sync with helper methods.
+IE: A one-to-many without `mappedBy` creates a join table and extra statements.
+IN: Why is unidirectional `@OneToMany` with `@JoinColumn` inefficient?
+
+AT: 6
+IQ: follow : S : How do you implement equals and hashCode for a JPA entity?
+IA: Use a business key if a real immutable one exists. Otherwise compare the id, treat a null id as not equal, and return a constant hash code such as `getClass().hashCode()`.
+IE: A generated id is null before persist, so a hash based on it changes and the entity is lost in a HashSet.
+IE: Compare with `instanceof` or the Hibernate class helper, not `getClass()`, because of proxies.
+IE: Never include lazy associations: `equals` would trigger loading.
+IN: Why not use Lombok's `@Data` on entities?
+
+@ 8
+AT: 1
+IQ: often : S : What is the N+1 problem, and how do you fix it?
+IA: One query loads N parents, then a lazy association fires one more query per parent. Fix it by fetching the association in the first query or in batches.
+IE: Options: `JOIN FETCH`, `@EntityGraph`, batch fetching (`@BatchSize` or `default_batch_fetch_size`), or a DTO projection.
+IE: Changing the mapping to EAGER does not fix it: it hides it and applies everywhere.
+IE: Detect it by logging or counting SQL per request in tests.
+IN: What goes wrong with `JOIN FETCH` of a collection plus pagination?
+DR: bug : Listing 100 orders runs 101 queries. Fix the repository method.
+DC:
+```
+@Entity class Order {
+    @ManyToOne(fetch = FetchType.LAZY) Customer customer;
+}
+interface OrderRepo extends JpaRepository<Order, Long> {
+    List<Order> findByStatus(Status status);
+}
+// service: orders.forEach(o -> dto.add(o.getCustomer().getName()));
+```
+DS:
+```
+interface OrderRepo extends JpaRepository<Order, Long> {
+    @Query("select o from Order o join fetch o.customer where o.status = :status")
+    List<Order> findByStatus(@Param("status") Status status);
+
+    // or
+    @EntityGraph(attributePaths = "customer")
+    List<Order> findWithCustomerByStatus(Status status);
+}
+```
+DF: The fetch join loads each order's customer in the same query. Keep the mapping LAZY and choose the fetch plan per use case.
+
+AT: 2
+IQ: often : S : What causes LazyInitializationException?
+IA: Touching a lazy association after the persistence context that loaded the entity has closed, typically in a controller or while serialising to JSON.
+IE: Fix by loading what you need inside the transaction: fetch join, entity graph, or map to a DTO in the service.
+IE: Do not fix it with EAGER or with open-session-in-view: both trade the error for hidden queries.
+IN: Why are DTOs better than returning entities from a REST controller?
+
+AT: 3
+IQ: follow : S : Why is JOIN FETCH on a collection with pagination dangerous?
+IA: The join multiplies rows, so the database cannot page by parent. Hibernate loads everything and pages in memory (warning HHH90003004).
+IE: Fix: page the parent ids first, then fetch the collections for those ids with a second query or batch fetching.
+IE: Two collection fetch joins in one query give a Cartesian product (or MultipleBagFetchException).
+IN: How would you load a parent with two collections efficiently?
+
+@ 9
+AT: 1
+IQ: often : S : Optimistic vs pessimistic locking?
+IA:
+- Optimistic: a `@Version` column; the update checks the version and fails with OptimisticLockException if someone else changed the row.
+- Pessimistic: lock the row in the database with `SELECT … FOR UPDATE`.
+IE: Optimistic suits rare conflicts and long user think-time; handle the failure by retrying or telling the user.
+IE: Pessimistic suits frequent conflicts on short transactions, such as a balance; watch for deadlocks and timeouts.
+IN: How do you prevent a lost update without either? (an atomic `UPDATE … SET x = x - 1 WHERE x >= 1`)
+
+AT: 4
+IQ: follow : S : First-level vs second-level cache?
+IA: The first-level cache is the persistence context: per transaction, always on. The second-level cache is shared across sessions, optional, and keyed by entity id.
+IE: The first level guarantees one instance per id within a transaction.
+IE: The second level suits read-mostly reference data; it needs an invalidation strategy and care in clusters.
+IE: Queries are not cached by it unless the query cache is on, which is rarely worth it.
+IN: Why can a native update leave stale entities in the cache?
+
+@ 10
+AT: 1
+IQ: follow : M : Container-managed vs bean-managed transactions?
+IA: With container-managed transactions the container starts and ends the transaction around the method from a declared attribute (`REQUIRED`, `REQUIRES_NEW`). With bean-managed you call `UserTransaction` yourself.
+IE: `@Transactional` in CDI and Spring's `@Transactional` are the same idea: declarative boundaries through an interceptor.
+IE: System (runtime) exceptions roll back; application (checked) exceptions do not unless marked.
+IN: What is XA, and why avoid it?

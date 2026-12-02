@@ -1,0 +1,1419 @@
+// AI with Java deck, part 2 (2026-11-14): chapters 4-8.
+// Spring AI code follows the 2.0.2 reference; LangChain4j code follows the 1.x tutorials. Read from the docs, not compiled.
+
+@ 3
+## What Spring AI gives you
+TAG: often
+L: M
+V: Spring AI 2.0
+K: **Spring AI** is the Spring project for calling AI models. It gives one API for many providers, Boot starters and auto-configuration, and ready parts for memory, document search and tools.
+T: Part | Job
+T: `ChatModel` | Low-level call to one provider's chat model
+T: `ChatClient` | Fluent API on top of a `ChatModel`: the one you use most
+T: `EmbeddingModel` | Text to vector
+T: `VectorStore` | Save and search vectors
+T: Advisors | Reusable steps around a call: memory, document search, logging
+EX:
+```
+<!-- pom.xml: the BOM sets the versions, then one starter per provider -->
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.ai</groupId>
+      <artifactId>spring-ai-bom</artifactId>
+      <version>2.0.0</version>
+      <type>pom</type>
+      <scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+
+<dependency>
+  <groupId>org.springframework.ai</groupId>
+  <artifactId>spring-ai-starter-model-ollama</artifactId>
+</dependency>
+```
+H: Versions: Spring AI 2.0.x runs on Spring Boot 4.0 and 4.1. Spring AI 1.x is the line for Boot 3.
+H: Start: on start.spring.io pick a model provider under AI and it adds the starter and BOM.
+W: This project moves fast. Class and property names changed between 1.0, 1.1 and 2.0. Always read the docs for the version in your `pom.xml`.
+I: Tablet: read and drill. Compare each example with the plain HTTP version from chapter 2.
+I: PC later: generate a project on start.spring.io with the Ollama starter and run the examples.
+S: Spring AI is to model providers what Spring Data is to databases: one programming model, with starters and auto-configuration per provider.
+CK: Which Spring AI type do you normally inject to talk to a chat model? || `ChatClient`, built from the auto-configured `ChatClient.Builder`.
+X: Spring AI = portable API + starters. ChatClient on ChatModel; EmbeddingModel; VectorStore; advisors.
+R: sai
+
+## ChatClient: the first call
+TAG: often
+L: M
+V: Spring AI 2.0
+K: Inject `ChatClient.Builder`, build a `ChatClient`, then chain `prompt()`, `user(...)`, `call()` and `content()`. That is the whole chapter 2 HTTP call in one statement.
+EX:
+```
+@RestController
+class ChatController {
+
+    private final ChatClient chatClient;
+
+    ChatController(ChatClient.Builder builder) {
+        this.chatClient = builder
+            .defaultSystem("You are a concise assistant for a Java team.")
+            .build();
+    }
+
+    @GetMapping("/ai")
+    String ask(@RequestParam String question) {
+        return chatClient.prompt()
+            .user(question)
+            .call()
+            .content();
+    }
+}
+```
+XE: With parameters
+```
+String answer = chatClient.prompt()
+    .user(u -> u.text("Explain {topic} to a {level} developer in three sentences.")
+                .param("topic", "virtual threads")
+                .param("level", "junior"))
+    .call()
+    .content();
+```
+XE: Low level: ChatModel
+```
+String text = chatModel.call("Explain dependency injection in one sentence.");
+
+ChatResponse response = chatModel.call(new Prompt(new UserMessage("Tell me a joke")));
+String joke = response.getResults().get(0).getOutput().getText();
+```
+H: Builder: the injected `ChatClient.Builder` is already connected to the configured provider, logging and metrics.
+H: Defaults: `defaultSystem(...)` and other `default...` methods apply to every call from that client.
+W: `call()` blocks the thread until the full answer arrives, often for several seconds. Do not run it inside a database transaction.
+S: I inject `ChatClient.Builder`, set defaults once, and keep each call as a short fluent chain in a service, not in the controller.
+CK: What does `.call().content()` return? || The answer text as a `String`, after the whole answer has arrived.
+X: builder.build() → prompt().user(...).call().content().
+R: sai
+DR: write : Write a Spring service method `summarise(String text)` that returns a three-bullet summary using an injected `ChatClient`.
+DS:
+```
+@Service
+class SummaryService {
+
+    private final ChatClient chatClient;
+
+    SummaryService(ChatClient.Builder builder) {
+        this.chatClient = builder.build();
+    }
+
+    String summarise(String text) {
+        return chatClient.prompt()
+            .system("Summarise the text between the <text> tags in exactly three bullet points.")
+            .user(u -> u.text("<text>{text}</text>").param("text", text))
+            .call()
+            .content();
+    }
+}
+```
+DF: The instruction is in the system message and the input is passed as a parameter inside tags, so the data stays separate from the instructions.
+
+## Model options and switching providers
+TAG: core
+L: M
+V: Spring AI 2.0
+K: Provider, model name and options live in configuration. To change provider you change the starter and the properties; code written against `ChatClient` stays the same.
+EX:
+```
+# application.properties: local Ollama
+spring.ai.ollama.base-url=http://localhost:11434
+# the model name and temperature are set under spring.ai.ollama.chat
+# (the exact keys differ between Spring AI versions: copy them from the Ollama page of the docs)
+
+# two starters on the classpath: choose the active chat provider
+spring.ai.model.chat=ollama
+```
+H: Per profile: use a local model in the `dev` profile and a hosted one in `prod`.
+H: Per call: `ChatClient` and `Prompt` accept options (model, temperature, max tokens) for one request. Provider-specific option classes exist, for example `OllamaChatOptions`.
+H: Keys: hosted providers take the API key from a property. Supply it from an environment variable, never from the file in git.
+W: "Portable" covers the common features. Provider-specific features (special tools, caching flags) need provider option classes, and those lines are not portable.
+CK: You move from Ollama to a hosted provider. What changes in code that only uses `ChatClient`? || Nothing: you change the starter dependency and the configuration properties.
+X: Provider and options in config. Swap starter + properties, keep ChatClient code.
+R: sai
+
+## Structured output to records
+Q: How do you turn a model answer into a Java object?
+TAG: often
+L: M
+V: Spring AI 2.0
+K: End the chain with `.entity(SomeRecord.class)` instead of `.content()`. Spring AI tells the model which JSON shape to return and converts the answer to your type.
+EX:
+```
+record ActorFilms(String actor, List<String> movies) {}
+
+ActorFilms films = chatClient.prompt()
+    .user("Generate the filmography for a random actor.")
+    .call()
+    .entity(ActorFilms.class);
+```
+XE: A list
+```
+List<ActorFilms> all = chatClient.prompt()
+    .user("Generate the filmography of 5 movies for Tom Hanks and Bill Murray.")
+    .call()
+    .entity(new ParameterizedTypeReference<List<ActorFilms>>() {});
+```
+XE: Extraction service
+```
+record Invoice(String vendor, BigDecimal total, String currency, LocalDate dueDate) {}
+
+Invoice extract(String invoiceText) {
+    Invoice inv = chatClient.prompt()
+        .system("Extract invoice fields from the text. Use null when a field is missing. Do not guess.")
+        .user(invoiceText)
+        .call()
+        .entity(Invoice.class);
+    if (inv == null || inv.vendor() == null || inv.total() == null)
+        throw new IllegalArgumentException("invoice could not be read");
+    return inv;
+}
+```
+H: How: the record's shape is turned into a JSON schema and added to the request; the JSON answer is mapped back with Jackson.
+H: Still validate: the type is right, the values may not be. Check business rules in code.
+S: I map answers straight to records with `.entity(...)` and then validate the values, because the schema guarantees shape, not truth.
+CK: Which method replaces `.content()` when you want a Java object back? || `.entity(MyRecord.class)` (or a `ParameterizedTypeReference` for generic types).
+X: .entity(Record.class) = JSON schema out, typed object back. Validate values.
+R: sai
+
+## Streaming with ChatClient
+TAG: core
+L: M
+V: Spring AI 2.0
+K: Replace `call()` with `stream()` to get a `Flux<String>` that emits the answer in pieces. Return it from a controller as server-sent events and the browser shows text as it arrives.
+EX:
+```
+@GetMapping(value = "/ai/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+Flux<String> stream(@RequestParam String question) {
+    return chatClient.prompt()
+        .user(question)
+        .stream()
+        .content();
+}
+```
+H: Flux: a Reactor type for many values over time. You need `spring-boot-starter-webflux`, or Spring MVC with Reactor on the classpath, to return it.
+H: Front end: Angular reads it with `EventSource` or `fetch` and appends each piece.
+W: `.entity(...)` needs the complete answer. Stream for people, use `call()` for programs.
+CK: What type does `.stream().content()` return? || `Flux<String>`: the answer in pieces as they are generated.
+X: stream().content() → Flux<String>; produce text/event-stream.
+R: sai
+
+## Chat memory
+Q: How does a Spring AI chatbot remember the conversation?
+TAG: often
+L: M
+V: Spring AI 2.0
+K: A `ChatMemory` stores the messages of each conversation, and `MessageChatMemoryAdvisor` adds them to every request. You pass a **conversation id** so users do not see each other's history.
+EX:
+```
+@Service
+class Assistant {
+
+    private final ChatClient chatClient;
+
+    Assistant(ChatClient.Builder builder) {
+        ChatMemory memory = MessageWindowChatMemory.builder()
+            .maxMessages(10)                       // keep the last 10 messages
+            .build();
+        this.chatClient = builder
+            .defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build())
+            .build();
+    }
+
+    String chat(String conversationId, String message) {
+        return chatClient.prompt()
+            .user(message)
+            .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
+            .call()
+            .content();
+    }
+}
+```
+H: Window: `MessageWindowChatMemory` keeps the newest messages (20 by default) and drops older ones, so the context window is not exceeded.
+H: Storage: in memory by default (`InMemoryChatMemoryRepository`). Use a JDBC or other repository so history survives a restart and works with several instances.
+W: The conversation id is required on every call when a memory advisor is used. Without it Spring AI 2.0 throws `IllegalArgumentException`.
+W: Take the conversation id from the logged-in user's session on the server. If the client can send any id, one user can read another user's chat.
+S: Memory is an advisor that replays stored messages per conversation id. I keep a bounded window and store it in a database for anything beyond a demo.
+CK: Two instances of your service run behind a load balancer with in-memory chat memory. What goes wrong? || The history lives in one instance only, so the next request may reach the other instance and the bot "forgets". Use a shared repository such as JDBC.
+X: ChatMemory + MessageChatMemoryAdvisor + conversation id. Window bounded; store in a DB.
+R: sai
+
+## Advisors
+TAG: core
+L: M
+V: Spring AI 2.0
+K: An **advisor** wraps a model call the way a servlet filter or an interceptor wraps a request: it can change the prompt before the call and read the answer after it.
+T: Advisor | What it adds
+T: `MessageChatMemoryAdvisor` | Conversation history
+T: `QuestionAnswerAdvisor` | Text found in a vector store (RAG, chapter 7)
+T: `SimpleLoggerAdvisor` | Logs the request and the response
+EX:
+```
+String answer = chatClient.prompt()
+    .advisors(a -> a
+        .advisors(
+            MessageChatMemoryAdvisor.builder(chatMemory).build(),
+            QuestionAnswerAdvisor.builder(vectorStore).build())
+        .param(ChatMemory.CONVERSATION_ID, conversationId))
+    .user(userText)
+    .call()
+    .content();
+```
+H: Order: advisors run as a chain. Here memory is applied first, then the document search.
+H: Your own: implement an advisor for cross-cutting needs such as masking personal data or counting tokens.
+CK: What Spring MVC concept is an advisor closest to? || An interceptor or filter: code that runs around the call and can change the request and see the response.
+X: Advisor = interceptor around a model call. Memory, RAG, logging are advisors.
+R: sai
+
+## Testing code that uses ChatClient
+TAG: core
+L: S
+K: Split the tests. Your own logic (validation, mapping, error paths) is tested with a fake model and runs in milliseconds. A small separate set calls a real model and checks properties of the answer, not exact text.
+EX:
+```
+// business logic depends on a small interface of your own, not on the framework
+interface Summariser {
+    String summarise(String text);
+}
+
+@Test
+void rejectsEmptyInput() {
+    Summariser fake = text -> "- a\n- b\n- c";
+    var service = new ReportService(fake);
+    assertThrows(IllegalArgumentException.class, () -> service.report(""));
+}
+```
+XE: A real-model test
+```
+@SpringBootTest
+@Tag("llm")                                  // run on demand, not on every build
+class SummaryLlmTest {
+    @Autowired SummaryService service;
+
+    @Test
+    void returnsThreeBullets() {
+        String out = service.summarise(SAMPLE_INCIDENT_REPORT);
+        assertEquals(3, out.lines().filter(l -> l.startsWith("-")).count());
+        assertTrue(out.contains("payment-gateway"));       // a fact that must survive
+    }
+}
+```
+H: Assert properties: valid JSON, required fields, length, a fact that must appear. Never `assertEquals` on the whole text.
+H: Cost: real-model tests are slow and paid. Tag them and run them nightly or before a release.
+S: I unit-test my logic with a fake behind an interface, and keep a small tagged suite of real-model tests that assert properties of the output.
+CK: Why is `assertEquals(expectedText, modelAnswer)` a bad test? || Model output varies between calls, so the test fails at random. Assert properties (format, fields, key facts) instead.
+X: Fake for logic tests. Few tagged real-model tests asserting properties, not exact text.
+R: sai
+
+IQ: often : M : What is Spring AI and when would you use it?
+IA: Spring's library for model calls: a portable `ChatClient`, starters per provider, and built-in parts for structured output, memory, vector stores, document search and tools. I use it when the application is already Spring and needs these features without hand-written HTTP code.
+IE: Changing provider is a dependency and configuration change.
+IE: Advisors add memory and retrieval around a call, like interceptors.
+IE: It moves fast, so I pin the version and read the matching docs.
+IN: What does `ChatClient` add on top of `ChatModel`?
+
+IQ: follow : M : How does chat memory work in Spring AI, and what are the risks?
+IA: A `ChatMemory` stores messages per conversation id and a memory advisor adds them to each request. Risks are unbounded growth, lost history across instances, and leaking one user's history to another.
+IE: Use a message window or summaries to stay inside the context window and control cost.
+IE: Store memory in a shared repository (JDBC) for more than one instance.
+IE: Derive the conversation id on the server from the authenticated user.
+IN: How would you handle a conversation that is longer than the context window?
+
+QZ: pick : often : Which call returns a typed Java object from a model answer?
+QO: `.call().entity(Invoice.class)` || `.call().content(Invoice.class)` || `.stream().entity(Invoice.class)` || `.call().as(Invoice.class)`
+QF: `.entity(...)` adds the JSON schema to the request and maps the answer to the type.
+QP: 4
+QZ: pick : often : What must you pass on every call when a memory advisor is used?
+QO: A conversation id || The full message history || The model name || A system message
+QF: `ChatMemory.CONVERSATION_ID` selects which stored history is added. Without it the call fails in 2.0.
+QP: 6
+QZ: pick : follow : You switch a `ChatClient`-based service from a local model to a hosted provider. What changes?
+QO: The starter dependency and configuration properties || Every `prompt()` chain || The controller return types || Nothing at all, not even configuration
+QF: The portable API hides the provider. Dependency and properties select it.
+QP: 3
+QZ: bug : code : Users sometimes see answers that mention another customer's earlier question. What is wrong?
+QC:
+```
+String chat(String message) {
+    return chatClient.prompt()
+        .user(message)
+        .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, "default"))
+        .call()
+        .content();
+}
+```
+QO: Every user shares one conversation id, so they share one history || `call()` must be `stream()` || The advisor needs a larger window || The id must be a number
+QF: The conversation id must be different for each user or session and must come from the server side.
+QP: 6
+QZ: explain : follow : How do you test a feature built on a model call?
+QK: Put the model behind an interface and unit-test your logic with a fake || Keep a small tagged suite that calls a real model || Assert properties of the output, not exact text || Run the real-model suite on demand because it is slow and paid
+QP: 8
+
+@ 4
+## What LangChain4j is
+TAG: core
+L: M
+V: LangChain4j 1.x
+K: **LangChain4j** is an open-source Java library for model calls that works without Spring. Its main idea: you write a Java interface, and the library implements it with a model.
+T: Part | Job
+T: `ChatModel` | Call a chat model (`model.chat("...")`)
+T: AI Services | Your interface, implemented by the library
+T: `ChatMemory` | Conversation history
+T: `EmbeddingModel`, `EmbeddingStore` | Vectors and vector search
+T: `@Tool` | Methods the model may call
+EX:
+```
+// pom.xml: one module per provider, for example
+// dev.langchain4j : langchain4j            (core + AI Services)
+// dev.langchain4j : langchain4j-ollama     (Ollama models)
+
+ChatModel model = OllamaChatModel.builder()
+    .baseUrl("http://localhost:11434")
+    .modelName("MODEL_NAME")
+    .temperature(0.2)
+    .build();
+
+String answer = model.chat("Say hello in Tagalog.");
+```
+H: Not a port: it shares a name with the Python library LangChain but is its own project with its own API.
+H: Where it fits: plain Java, Quarkus, Micronaut, Jakarta EE, and Spring Boot through its starters.
+W: The chat model interface was called `ChatLanguageModel` before version 1.0. Old tutorials use that name.
+I: PC later: add `langchain4j` and `langchain4j-ollama` to a Maven project and run this `main`.
+CK: Does LangChain4j need Spring? || No. It is a plain Java library; Spring Boot and Quarkus integrations are optional.
+X: LangChain4j = framework-neutral Java AI library. Core idea: AI Services (interface → model).
+R: lc4j
+
+## AI Services
+Q: What is an AI Service in LangChain4j?
+TAG: often
+L: M
+V: LangChain4j 1.x
+K: You declare an interface with annotations for the prompts. `AiServices.create(...)` returns an object that implements it by calling the model. Callers see a normal Java interface.
+EX:
+```
+interface Assistant {
+    String chat(String userMessage);
+}
+
+Assistant assistant = AiServices.create(Assistant.class, model);
+String answer = assistant.chat("What is a record in Java?");
+```
+XE: System and user prompts
+```
+interface Translator {
+
+    @SystemMessage("You are a professional translator. Answer with the translation only.")
+    @UserMessage("Translate to {{language}}: {{text}}")
+    String translate(@V("language") String language, @V("text") String text);
+}
+
+Translator translator = AiServices.create(Translator.class, model);
+translator.translate("Tagalog", "Good morning");
+```
+H: Like Spring Data: you declare the method, the library supplies the implementation (a dynamic proxy).
+H: Placeholders: `{{name}}` in the text, bound to parameters with `@V("name")`.
+H: Testing: callers depend on your interface, so a test replaces it with a lambda or a mock.
+S: An AI Service is a declarative client: an annotated interface whose implementation is a model call, the way a Spring Data repository is a query.
+CK: Which annotation binds a method parameter to a `{{placeholder}}`? || `@V("name")`.
+X: Interface + @SystemMessage/@UserMessage + AiServices.create(...) = model-backed implementation.
+R: lc4j
+
+## Typed results
+TAG: core
+L: M
+V: LangChain4j 1.x
+K: The return type of an AI Service method says what you want back. Return a `boolean`, an enum or your own class and the library asks the model for that shape and converts the answer.
+EX:
+```
+enum Priority { CRITICAL, HIGH, LOW }
+
+class Person {
+    String firstName;
+    String lastName;
+    LocalDate birthDate;
+}
+
+interface Extractor {
+
+    @UserMessage("Is this review positive? {{it}}")
+    boolean isPositive(String text);
+
+    @UserMessage("Rate the priority of this ticket: {{it}}")
+    Priority priorityOf(String ticket);
+
+    @UserMessage("Extract the person described in: {{it}}")
+    Person extractPersonFrom(String text);
+}
+```
+H: `{{it}}`: refers to the single method parameter when you do not name it.
+H: Same rule as Spring AI: the type is guaranteed, the values are not. Validate them.
+CK: An AI Service method returns an enum. What does the library do with the model's answer? || It asks the model to answer with one of the enum constants and converts the text to that constant.
+X: Return type drives the output: boolean, enum, POJO.
+R: lc4j
+
+## Chat memory and many users
+TAG: core
+L: M
+V: LangChain4j 1.x
+K: Use the builder form to add memory. One `ChatMemory` serves one conversation; for many users give a `chatMemoryProvider` and mark the id parameter with `@MemoryId`.
+EX:
+```
+Assistant assistant = AiServices.builder(Assistant.class)
+    .chatModel(model)
+    .chatMemory(MessageWindowChatMemory.withMaxMessages(10))
+    .build();
+```
+XE: One memory per user
+```
+interface Assistant {
+    String chat(@MemoryId int memoryId, @UserMessage String message);
+}
+
+Assistant assistant = AiServices.builder(Assistant.class)
+    .chatModel(model)
+    .chatMemoryProvider(memoryId -> MessageWindowChatMemory.withMaxMessages(10))
+    .build();
+
+assistant.chat(1, "My name is Ana.");
+assistant.chat(2, "What is my name?");      // user 2 has a separate memory
+```
+W: With one shared `chatMemory(...)` all callers share a single conversation. In a web application use `chatMemoryProvider`.
+CK: Why use `chatMemoryProvider` instead of `chatMemory` in a web application? || `chatMemory` is one conversation shared by all callers. The provider creates a separate memory per `@MemoryId`.
+X: builder().chatMemory(...) for one chat; chatMemoryProvider + @MemoryId for many users.
+R: lc4j
+
+## Tools in LangChain4j
+TAG: core
+L: M
+V: LangChain4j 1.x
+K: Annotate a method with `@Tool` and register its object on the AI Service. The model can then ask for that method to be called, and the library runs it and sends the result back.
+EX:
+```
+class Calculator {
+
+    @Tool("Adds two numbers")
+    double add(double a, double b) {
+        return a + b;
+    }
+
+    @Tool("Returns the square root of a number")
+    double squareRoot(@P("the number") double x) {
+        return Math.sqrt(x);
+    }
+}
+
+interface MathGenius {
+    String ask(String question);
+}
+
+MathGenius genius = AiServices.builder(MathGenius.class)
+    .chatModel(model)
+    .tools(new Calculator())
+    .build();
+
+genius.ask("What is the square root of 475695037565?");
+```
+H: Description: the text in `@Tool` and `@P` is what the model reads to decide when and how to call the method. Write it carefully.
+H: Chapter 8 explains what happens on the wire.
+CK: What does the model use to decide whether to call a `@Tool` method? || The tool's name and description (and the parameter descriptions) that are sent with the request.
+X: @Tool methods + .tools(obj). Descriptions are the model's documentation.
+R: lc4j
+
+## Spring AI or LangChain4j?
+TAG: often
+L: M
+K: Both do the same jobs. Choose by the stack you are in and the style you prefer; the concepts move with you.
+T: | Spring AI | LangChain4j
+T: Needs Spring | Yes | No
+T: Main style | Fluent `ChatClient` chain | Annotated interface (AI Service)
+T: Around a call | Advisors | Builder options on the service
+T: Fits best | Existing Spring Boot systems | Quarkus, plain Java, or teams that like declarative clients
+T: Python cousin | (none: Spring-native design) | LangChain, in name and ideas
+H: Shared ideas: chat model, messages, memory, embeddings, vector store, retrieval, tools. Learn them once.
+H: Mixing: you can use LangChain4j inside Spring Boot through its starters.
+S: On a Spring Boot codebase I default to Spring AI for the auto-configuration and observability. Outside Spring, or when I want declarative AI Services, I use LangChain4j.
+CK: Name one concrete reason to pick LangChain4j over Spring AI. || The application does not use Spring (for example Quarkus or plain Java), or the team prefers annotated interfaces.
+X: Same concepts. Spring AI for Spring apps; LangChain4j anywhere, interface style.
+R: sai, lc4j
+
+IQ: often : M : Compare Spring AI and LangChain4j.
+IA: Both wrap model providers and offer memory, structured output, retrieval and tools. Spring AI is Spring-only with a fluent `ChatClient` and advisors; LangChain4j is framework-neutral and centres on annotated interfaces called AI Services.
+IE: Choose by the surrounding stack: Spring Boot leans to Spring AI, Quarkus or plain Java to LangChain4j.
+IE: The concepts are the same, so moving between them is mostly renaming.
+IN: What would you need to change to move one feature from one to the other?
+
+QZ: pick : often : In LangChain4j, what creates the implementation of your `Assistant` interface?
+QO: `AiServices.create(Assistant.class, model)` || `new Assistant(model)` || `@Autowired` on the interface || `model.implement(Assistant.class)`
+QF: `AiServices` builds a proxy that turns each method call into a model call.
+QP: 2
+QZ: pick : follow : In a web application every user gets answers that use other users' messages. Which LangChain4j setting fixes it?
+QO: `chatMemoryProvider` with a `@MemoryId` parameter || A larger `withMaxMessages` value || `temperature(0)` || A second `ChatModel`
+QF: One `chatMemory` is one shared conversation. The provider keeps one memory per id.
+QP: 4
+QZ: pick : often : Which library works without Spring?
+QO: LangChain4j || Spring AI || Both need Spring || Neither works in plain Java
+QF: LangChain4j is a plain Java library. Spring AI is built on Spring.
+QP: 6
+QZ: pick : code : What does `{{it}}` mean in `@UserMessage("Is this positive? {{it}}")`?
+QO: The method's single parameter || The previous answer || The system message || The model name
+QF: With one unnamed parameter, `{{it}}` is replaced by its value.
+QP: 3
+
+@ 5
+## What an embedding is
+Q: What is an embedding?
+TAG: often
+L: M
+K: An **embedding** is a list of numbers (a vector) that an embedding model produces for a piece of text. Texts with similar meaning get vectors that point in similar directions.
+H: Size: a few hundred to a few thousand numbers per text, fixed for a given model.
+H: Meaning, not words: "reset my password" and "I forgot my login" share no words but get close vectors.
+H: Use: search by meaning, grouping similar items, finding duplicates, recommendations.
+EX:
+```
+// Spring AI
+float[] vector = embeddingModel.embed("How do I reset my PIN?");
+int size = embeddingModel.dimensions();
+
+// several texts in one call
+List<float[]> vectors = embeddingModel.embed(List.of("first text", "second text"));
+```
+W: Vectors from different embedding models cannot be compared. If you change the model, embed all your stored text again.
+S: An embedding maps text to a point in a space where distance means difference in meaning. That is what makes semantic search possible.
+CK: You change the embedding model in a running system. What must you do with the vectors already stored? || Create them again with the new model: vectors from two models are not comparable.
+X: Embedding = text → vector. Close vectors = similar meaning. One model per index.
+R: sai
+
+## Cosine similarity
+TAG: often
+L: M
+K: **Cosine similarity** measures the angle between two vectors: 1 means the same direction, 0 means unrelated, -1 means opposite. It is the usual way to compare embeddings.
+PC:
+```
+static double cosine(float[] a, float[] b) {
+    double dot = 0, na = 0, nb = 0;
+    for (int i = 0; i < a.length; i++) {
+        dot += a[i] * b[i];
+        na  += a[i] * a[i];
+        nb  += b[i] * b[i];
+    }
+    return dot / (Math.sqrt(na) * Math.sqrt(nb));
+}
+// in main:
+float[] a = {1, 0, 1}, b = {1, 1, 0}, c = {2, 0, 2};
+System.out.printf("%.2f %.2f%n", cosine(a, b), cosine(a, c));
+```
+PO: 0.50 1.00 || 1.00 2.00 || 0.50 2.00 || 0.71 1.00
+PF: For a and b the dot product is 1 and both lengths are √2, so 1 / 2 = 0.50. Vector c is a scaled copy of a: the direction is the same, so the similarity is 1.00. Length does not matter, only direction.
+XE: Python (NumPy)
+```
+import numpy as np
+
+def cosine(a, b):
+    return a @ b / (np.linalg.norm(a) * np.linalg.norm(b))
+
+a, b, c = np.array([1, 0, 1]), np.array([1, 1, 0]), np.array([2, 0, 2])
+print(f"{cosine(a, b):.2f} {cosine(a, c):.2f}")      # 0.50 1.00
+```
+H: Dot product: multiply matching positions and add them up.
+H: Distance: stores often report cosine **distance**, which is 1 minus the similarity. Smaller distance means more similar.
+I: Tablet: this is plain Java. Type it into a file and run it in Termux.
+CK: Two embeddings have cosine similarity 0.95. What does that tell you? || The texts are very close in meaning (the vectors point in almost the same direction).
+X: cosine = dot / (|a|·|b|). 1 same, 0 unrelated. Distance = 1 − similarity.
+R: sai
+DR: write : Write `topK(float[] query, Map<String, float[]> docs, int k)` that returns the ids of the k most similar documents, best first. Assume `cosine(a, b)` exists.
+DS:
+```
+static List<String> topK(float[] query, Map<String, float[]> docs, int k) {
+    return docs.entrySet().stream()
+        .sorted(Comparator.comparingDouble(
+            (Map.Entry<String, float[]> e) -> cosine(query, e.getValue())).reversed())
+        .limit(k)
+        .map(Map.Entry::getKey)
+        .toList();
+}
+```
+DF: This is a complete (brute-force) vector search: score every document, sort, take k. Vector databases do the same job faster with an index.
+
+## Chunking documents
+TAG: often
+L: M
+K: Long documents are cut into **chunks** before embedding, because one vector for a whole manual is too vague and the chunk is what you later paste into the prompt.
+EX:
+```
+static List<String> chunk(String s, int size, int overlap) {
+    if (overlap >= size) throw new IllegalArgumentException("overlap must be smaller than size");
+    List<String> out = new ArrayList<>();
+    for (int i = 0; i < s.length(); i += size - overlap) {
+        int end = Math.min(s.length(), i + size);
+        out.add(s.substring(i, end));
+        if (end == s.length()) break;
+    }
+    return out;
+}
+
+chunk("abcdefghij", 4, 1);      // [abcd, defg, ghij]
+```
+H: Size: a few hundred tokens is a common start. Too small loses context; too large mixes topics and wastes prompt space.
+H: Overlap: repeat a little text between neighbours so a sentence cut at the border is whole in one of them.
+H: Better cuts: split on headings and paragraphs first, then by size. Spring AI's `TokenTextSplitter` cuts by tokens (800 by default).
+H: Metadata: store the source, page and section with each chunk for filters and citations.
+S: I chunk by document structure first and size second, with a small overlap, and I keep source metadata on every chunk.
+CK: Why add overlap between chunks? || So text cut at a chunk border still appears whole in one chunk, and its meaning is not lost.
+X: Chunk = unit you embed and later retrieve. Structure first, then size, small overlap, keep metadata.
+R: sai
+DR: bug : This chunker never returns for some arguments. Find the input that hangs it and fix it.
+DC:
+```
+static List<String> chunk(String s, int size, int overlap) {
+    List<String> out = new ArrayList<>();
+    for (int i = 0; i < s.length(); i += size - overlap) {
+        out.add(s.substring(i, Math.min(s.length(), i + size)));
+    }
+    return out;
+}
+```
+DS:
+```
+static List<String> chunk(String s, int size, int overlap) {
+    if (size <= 0 || overlap < 0 || overlap >= size)
+        throw new IllegalArgumentException("need 0 <= overlap < size");
+    List<String> out = new ArrayList<>();
+    for (int i = 0; i < s.length(); i += size - overlap) {
+        int end = Math.min(s.length(), i + size);
+        out.add(s.substring(i, end));
+        if (end == s.length()) break;
+    }
+    return out;
+}
+```
+DF: When `overlap == size` the step is 0, so `i` never grows and the list fills memory. The fix validates the arguments. It also stops at the end of the text so the last chunk is not followed by a tiny leftover.
+
+## Vector stores
+TAG: often
+L: M
+K: A **vector store** saves vectors with their text and metadata and finds the nearest ones to a query vector quickly. It can be a dedicated database or an extension of the one you already run.
+T: Kind | Examples | Good when
+T: Extension of your database | pgvector (PostgreSQL), Oracle, MariaDB, MongoDB Atlas | You already run it; data and vectors stay together
+T: Search engine | Elasticsearch, OpenSearch, Redis | You already use it for search
+T: Dedicated vector database | Qdrant, Milvus, Weaviate, Chroma, Pinecone | Very large collections or special features
+T: In memory | Spring AI `SimpleVectorStore` | Tests and demos only
+EX:
+```
+-- pgvector: a vector column in ordinary PostgreSQL
+CREATE EXTENSION vector;
+CREATE TABLE chunk (
+    id bigserial PRIMARY KEY,
+    content text,
+    source text,
+    embedding vector(768)             -- the size your embedding model returns
+);
+CREATE INDEX ON chunk USING hnsw (embedding vector_cosine_ops);
+
+-- the 5 nearest chunks; <=> is cosine distance
+SELECT content, source FROM chunk ORDER BY embedding <=> :queryVector LIMIT 5;
+```
+H: Index: an approximate nearest-neighbour index (HNSW is the common one) trades a little accuracy for a large gain in speed.
+H: Start simple: for a Java team on PostgreSQL, pgvector is usually enough.
+I: PC later: run PostgreSQL with pgvector in Docker and try these statements.
+S: A vector store is a database with a nearest-neighbour index. I start with pgvector when we already run PostgreSQL, because it keeps one system to operate.
+CK: What does the `<=>` operator mean in pgvector? || Cosine distance between two vectors (smaller is more similar).
+X: Vector store = vectors + text + metadata + nearest-neighbour index. pgvector first for Postgres shops.
+R: pgv, sai
+
+## Similarity search with Spring AI
+TAG: core
+L: M
+V: Spring AI 2.0
+K: `VectorStore` has two main operations: `add` embeds and saves documents, and `similaritySearch` embeds the query and returns the nearest documents.
+EX:
+```
+vectorStore.add(List.of(
+    new Document("To reset your PIN, open Cards and choose Reset PIN.", Map.of("product", "cards")),
+    new Document("Transfers above 50,000 need a one-time password.",    Map.of("product", "transfers"))));
+
+List<Document> hits = vectorStore.similaritySearch(
+    SearchRequest.builder()
+        .query("I forgot my card PIN")
+        .topK(5)
+        .similarityThreshold(0.7)
+        .build());
+```
+H: topK: how many results to return (4 by default).
+H: similarityThreshold: drop results below this score, from 0 to 1. The default 0 accepts everything.
+H: Embedding is automatic: the store calls the configured `EmbeddingModel` for documents and for the query.
+W: A search always returns the nearest items, even when nothing is relevant. Without a threshold, an off-topic question still gets "results".
+CK: A user asks something your documents do not cover. What does a search with no threshold return? || Still the top K nearest chunks, which are irrelevant. A similarity threshold filters them out.
+X: add(docs) embeds + saves. similaritySearch(query, topK, threshold) embeds + finds nearest.
+R: sai
+
+## Metadata filters
+TAG: core
+L: M
+V: Spring AI 2.0
+K: A **metadata filter** limits the search to documents whose metadata matches, before similarity is ranked. It is how you search inside one product, one language, or what one user may see.
+EX:
+```
+List<Document> hits = vectorStore.similaritySearch(
+    SearchRequest.builder()
+        .query("How do refunds work?")
+        .topK(5)
+        .filterExpression("country == 'PH' && year >= 2025")
+        .build());
+```
+H: Portable: Spring AI turns the expression into each store's own filter syntax.
+H: Access control: store the tenant or the allowed roles as metadata and always filter by the current user.
+W: Similarity does not respect permissions. If you do not filter, a user can be shown text from a document they may not open.
+S: I store tenant and permission data as chunk metadata and filter every search by the caller, because vector similarity knows nothing about access rights.
+CK: How do you stop search from returning another tenant's documents? || Store the tenant id as metadata on every chunk and add a filter for the current tenant to every search.
+X: Filter by metadata first, then rank by similarity. Use it for tenants and permissions.
+R: sai
+
+## Vector search or keyword search?
+TAG: core
+L: S
+K: Vector search finds text with the same meaning. Keyword search finds text with the same words. Each fails where the other works, so serious systems combine them (**hybrid search**).
+T: Query | Vector search | Keyword search
+T: "can't get into my account" | Finds "login problems" | Misses it: no shared words
+T: Error code `ORA-00942` | Often misses the exact code | Finds it
+T: A product name or id | Weak | Strong
+T: A question in another language | Often still works | Fails
+H: Hybrid: run both, merge the two result lists, and optionally let a **reranker** model reorder the merged list.
+H: PostgreSQL can do both: full-text search and pgvector in the same table.
+S: Semantic search handles paraphrase and keyword search handles exact terms like codes and ids, so I use hybrid search when users type both kinds.
+CK: Users search by exact error codes and get poor results from vector search. What do you add? || Keyword (full-text) search, combined with the vector results: hybrid search.
+X: Vectors = meaning. Keywords = exact terms. Hybrid = both, merged (+ reranker).
+R: pgv
+
+IQ: often : M : What is an embedding and what do you use it for?
+IA: A vector that an embedding model produces for a text, placed so that similar meanings are close together. It is used for semantic search, grouping, duplicate detection and as the retrieval step of RAG.
+IE: Similarity is measured with cosine similarity.
+IE: Vectors are stored in a vector store with an approximate nearest-neighbour index.
+IE: Vectors from different models cannot be mixed.
+IN: How do you choose the chunk size?
+
+IQ: follow : S : Why might a team choose pgvector over a dedicated vector database?
+IA: They already run PostgreSQL, so vectors live next to the relational data with the same backups, security, transactions and SQL joins, and there is no new system to operate.
+IE: Filtering by ordinary columns and joining to business tables is plain SQL.
+IE: A dedicated database earns its place at very large scale or for features PostgreSQL lacks.
+IN: What would make you move off pgvector?
+
+QZ: out : code : What does this print?
+QC:
+```
+static double cosine(float[] a, float[] b) {
+    double dot = 0, na = 0, nb = 0;
+    for (int i = 0; i < a.length; i++) {
+        dot += a[i] * b[i];
+        na += a[i] * a[i];
+        nb += b[i] * b[i];
+    }
+    return dot / (Math.sqrt(na) * Math.sqrt(nb));
+}
+// in main:
+System.out.printf("%.1f%n", cosine(new float[]{1, 0}, new float[]{0, 1}));
+```
+QO: 0.0 || 1.0 || 0.5 || -1.0
+QF: The vectors are at a right angle, so the dot product is 0 and the similarity is 0.0: unrelated.
+QP: 2
+QZ: pick : often : Why are documents split into chunks before embedding?
+QO: A vector for a whole document is too vague, and the chunk is what gets pasted into the prompt || Embedding models only accept one sentence || Chunks make the database smaller || It is required by HTTP
+QF: Smaller units give sharper matches and fit in the prompt.
+QP: 3
+QZ: pick : follow : You replace the embedding model. What must happen to existing vectors?
+QO: All stored text must be embedded again with the new model || Nothing: vectors are standard || Only new documents need the new model || Multiply the old vectors by a constant
+QF: Each model has its own vector space. Old and new vectors cannot be compared.
+QP: 1
+QZ: pick : often : Which search finds "login problems" for the query "can't get into my account"?
+QO: Vector (semantic) search || Keyword search || A SQL `LIKE` query || None of them
+QF: The texts share meaning but not words. That is what embeddings capture.
+QP: 7
+QZ: explain : follow : How do you keep vector search from leaking documents across tenants?
+QK: Store tenant or permission data as metadata on every chunk || Add a metadata filter for the current user to every search || Take the tenant from the authenticated session, not from the request body
+QP: 6
+
+@ 6
+## The RAG idea
+Q: What is RAG?
+TAG: often
+L: M
+K: **Retrieval-augmented generation (RAG)**: before you ask the model, search your own documents for text related to the question and put that text in the prompt. The model answers from it instead of from memory.
+H: 1. Retrieve: find the chunks most related to the question (chapter 6).
+H: 2. Augment: add those chunks to the prompt with an instruction to answer only from them.
+H: 3. Generate: the model writes the answer.
+EX:
+```
+Answer the question using only the context below.
+If the answer is not in the context, say "I don't know".
+
+<context>
+[1] To reset your PIN, open Cards and choose Reset PIN. (cards-faq.md)
+[2] A new PIN is active after 15 minutes. (cards-faq.md)
+</context>
+
+Question: I forgot my card PIN. What do I do?
+```
+H: Why: the model has a training cutoff and has never seen your private data. RAG supplies current, private facts without retraining anything.
+S: RAG is search plus a prompt: retrieve relevant chunks, add them as context, and have the model answer only from that context.
+F: How is this different from fine-tuning?
+CK: What are the three steps of RAG at question time? || Retrieve related chunks, augment the prompt with them, generate the answer.
+X: RAG = retrieve → augment → generate. Brings private, current facts to the model.
+R: sai
+
+## The ingestion pipeline
+TAG: often
+L: M
+V: Spring AI 2.0
+K: Before any question can be answered, documents are loaded, split into chunks, embedded and stored. This **ingestion** runs when documents change, not on each question.
+EX:
+```
+// read → split → store (the store embeds each chunk)
+List<Document> pages  = new PagePdfDocumentReader("classpath:/manual.pdf").get();
+List<Document> chunks = TokenTextSplitter.builder().build().apply(pages);
+vectorStore.add(chunks);
+```
+T: Step | Spring AI type | Examples
+T: Read | `DocumentReader` | `PagePdfDocumentReader`, `TikaDocumentReader` (Word, PowerPoint, HTML), `MarkdownDocumentReader`, `TextReader`, `JsonReader`
+T: Transform | `DocumentTransformer` | `TokenTextSplitter`
+T: Write | `DocumentWriter` | `VectorStore`
+H: Updates: when a document changes, delete its old chunks and ingest it again. Keep a document id in the metadata so you can find them.
+H: Quality: most bad RAG answers start here. Check that tables, headers and scanned pages were read properly.
+W: Ingestion calls the embedding model for every chunk. For a large library this takes time and money: run it as a batch job.
+I: PC later: ingest one PDF into `SimpleVectorStore`, then into pgvector.
+S: Ingestion is an ETL job: read, split, embed, store. I make it repeatable and track document ids so updates replace old chunks.
+CK: A manual is updated. What must the ingestion job do? || Delete the chunks of the old version (found by document id in metadata) and ingest the new version.
+X: Ingest = read → split → embed → store. Batch job; re-ingest on change.
+R: sai
+
+## RAG with QuestionAnswerAdvisor
+TAG: often
+L: M
+V: Spring AI 2.0
+K: `QuestionAnswerAdvisor` does retrieve and augment for you: it searches the `VectorStore` with the user's question and adds the found text to the prompt.
+EX:
+```
+// needs the spring-ai-vector-store-advisor dependency
+String answer = chatClient.prompt()
+    .advisors(QuestionAnswerAdvisor.builder(vectorStore).build())
+    .user(question)
+    .call()
+    .content();
+```
+XE: Tuned search
+```
+var qa = QuestionAnswerAdvisor.builder(vectorStore)
+    .searchRequest(SearchRequest.builder().similarityThreshold(0.8).topK(6).build())
+    .build();
+
+String answer = chatClient.prompt()
+    .advisors(qa)
+    .advisors(a -> a.param(QuestionAnswerAdvisor.FILTER_EXPRESSION, "product == 'cards'"))
+    .user(question)
+    .call()
+    .content();
+```
+XE: By hand
+```
+List<Document> hits = vectorStore.similaritySearch(
+    SearchRequest.builder().query(question).topK(4).build());
+
+String context = hits.stream().map(Document::getText).collect(Collectors.joining("\n---\n"));
+
+String answer = chatClient.prompt()
+    .system("Answer only from the context. If it is not there, say you do not know.")
+    .user(u -> u.text("<context>{context}</context>\nQuestion: {question}")
+                .param("context", context).param("question", question))
+    .call()
+    .content();
+```
+H: More control: `RetrievalAugmentationAdvisor` (dependency `spring-ai-rag`) is the modular version, with steps for rewriting the query and joining results.
+H: Know the manual version: the "By hand" tab is all that the advisor does. Use it to debug.
+CK: What two RAG steps does `QuestionAnswerAdvisor` perform? || Retrieve (search the vector store with the question) and augment (add the found text to the prompt).
+X: QuestionAnswerAdvisor(vectorStore) = retrieve + augment in one advisor.
+R: sai
+DR: write : Without an advisor, write `answer(String question)` that retrieves 4 chunks and asks the model to answer only from them. `vectorStore` and `chatClient` are fields.
+DS:
+```
+String answer(String question) {
+    List<Document> hits = vectorStore.similaritySearch(
+        SearchRequest.builder().query(question).topK(4).similarityThreshold(0.7).build());
+    if (hits.isEmpty()) return "I could not find that in the documents.";
+
+    String context = hits.stream().map(Document::getText).collect(Collectors.joining("\n---\n"));
+    return chatClient.prompt()
+        .system("Answer only from the context. If the answer is not there, say you do not know.")
+        .user(u -> u.text("<context>{context}</context>\nQuestion: {question}")
+                    .param("context", context).param("question", question))
+        .call()
+        .content();
+}
+```
+DF: The threshold removes weak matches, and the empty check answers without a model call when nothing relevant was found. That saves money and avoids an invented answer.
+
+## Citations and "I don't know"
+TAG: core
+L: M
+K: A RAG answer should show where it came from and should refuse when the documents do not contain the answer. Both make wrong answers visible instead of hidden.
+EX:
+```
+// number the chunks and keep their sources
+StringBuilder context = new StringBuilder();
+for (int i = 0; i < hits.size(); i++) {
+    Document d = hits.get(i);
+    context.append("[%d] %s (source: %s)%n".formatted(i + 1, d.getText(), d.getMetadata().get("source")));
+}
+// system prompt:
+// "Answer only from the numbered context. After each claim add its number, like [2].
+//  If the context does not contain the answer, reply exactly: I don't know."
+```
+H: Show sources: return the source list with the answer so the UI can link to the documents.
+H: Check in code: confirm that every cited number exists in the context you sent.
+H: Refusal path: treat "I don't know" as a normal result and offer a next step, such as a human agent.
+S: I make RAG answers cite numbered chunks and return the sources to the UI, and I treat "not in the documents" as a valid answer.
+CK: Why ask the model to cite chunk numbers? || Users and code can check each claim against its source, and an answer with no valid citation is easy to flag.
+X: Number the chunks, require citations, allow "I don't know", return sources to the UI.
+R: sai
+
+## Why RAG fails
+Q: Your RAG system gives wrong answers. Where do you look?
+TAG: often
+L: S
+K: Check the retrieval first. If the right chunk was not found, no prompt can fix the answer. Only when the right chunk is in the context is the problem in generation.
+T: Symptom | Likely cause | Fix
+T: The right text was never retrieved | Bad chunking, weak query, missing document | Re-chunk, hybrid search, rewrite the query, fix ingestion
+T: Right text retrieved but ranked low and cut off | Too few results or no reranking | Raise topK, add a reranker
+T: Right text in context, answer still wrong | Prompt or model | Stricter instructions, fewer and cleaner chunks, stronger model
+T: Answers from old content | Stale index | Re-ingest on change; delete old chunks
+T: Confident answer to an off-topic question | No threshold, no refusal rule | Similarity threshold and "I don't know"
+H: Debug: log the question, the retrieved chunks with scores, and the final prompt. Most problems are visible there.
+H: Follow-up questions: "and for business accounts?" is a poor search query. Rewrite it into a full question using the chat history first.
+S: I debug RAG in order: was the right chunk retrieved, was it in the final context, did the model use it. Most failures are in retrieval and ingestion, not in the model.
+CK: A RAG answer is wrong. What do you check first? || Whether the chunk that contains the right answer was retrieved at all.
+X: Debug retrieval before generation. Log question, chunks + scores, final prompt.
+R: sai
+
+## Measuring RAG quality
+TAG: core
+L: S
+K: Build a test set of real questions with the expected answer and the document that contains it. Measure retrieval and answers separately, and re-run the set after every change.
+T: Measure | Question it answers
+T: Retrieval hit rate | Was the right document in the top K results?
+T: Faithfulness | Is every claim in the answer supported by the context?
+T: Answer correctness | Does the answer match the expected one?
+T: Refusal rate | Does it say "I don't know" when it should?
+EX:
+```
+record Case(String question, String expectedSource) {}
+
+static double hitRate(List<Case> cases, Function<String, List<String>> retrieveSources) {
+    long hits = cases.stream()
+        .filter(c -> retrieveSources.apply(c.question()).contains(c.expectedSource()))
+        .count();
+    return (double) hits / cases.size();
+}
+```
+H: Hit rate is plain code and cheap. Start there.
+H: Judging answers: correctness and faithfulness are often scored by a second model call (a "judge"). Check a sample of its scores by hand.
+S: I keep a labelled question set and track retrieval hit rate and answer quality separately, so I know which half a change improved or broke.
+CK: Which RAG metric can you compute without any model call for scoring? || Retrieval hit rate: whether the expected source appears in the top K results.
+X: Labelled question set. Retrieval hit rate + faithfulness + correctness + refusals. Re-run on every change.
+R: sai
+DR: out : Retrieval hit rate.
+DC:
+```
+record Case(String question, String expectedSource) {}
+
+Map<String, List<String>> found = Map.of(
+    "q1", List.of("a.md", "b.md"),
+    "q2", List.of("c.md"),
+    "q3", List.of("a.md"),
+    "q4", List.of());
+List<Case> cases = List.of(new Case("q1", "b.md"), new Case("q2", "a.md"),
+                           new Case("q3", "a.md"), new Case("q4", "d.md"));
+long hits = cases.stream().filter(c -> found.get(c.question()).contains(c.expectedSource())).count();
+System.out.println((double) hits / cases.size());
+```
+DO: 0.5 || 0.75 || 0.25 || 0
+DF: q1 and q3 find their expected source; q2 and q4 do not. Two of four is 0.5. The cast to `double` matters: `hits / cases.size()` in long arithmetic would print 0.
+
+## RAG or fine-tuning?
+TAG: often
+L: M
+K: RAG gives the model **knowledge** at question time. Fine-tuning changes the model's **behaviour** by training it further on examples. For company knowledge, start with RAG.
+T: | RAG | Fine-tuning
+T: Adds | Facts from your documents | A style, format or skill
+T: Update the knowledge | Re-ingest a document | Train again
+T: Shows sources | Yes | No
+T: Cost to start | Low: an index and a prompt | Higher: training data, training runs, evaluation
+T: Typical use | Support answers, policy questions, code search | Fixed tone, special output format, narrow classification
+H: Order to try: better prompt, then RAG, then fine-tuning.
+H: They combine: a fine-tuned model can still use retrieved context.
+S: I reach for RAG when the model lacks knowledge and for fine-tuning only when it lacks a behaviour that prompting cannot produce. RAG is cheaper to build and to keep current.
+CK: Your policies change every month and answers must cite the source. RAG or fine-tuning? || RAG: updating is a re-ingest, and it can show sources.
+X: RAG = knowledge, cheap to update, citable. Fine-tuning = behaviour, costly. Prompt → RAG → fine-tune.
+R: sai
+
+## Preparing documents well
+TAG: core
+L: M
+K: Retrieval can only find what ingestion produced. Clean text, sensible chunks and good metadata improve answers more than a larger model does.
+H: Clean: remove page headers, footers, menus and repeated legal text before chunking.
+H: Keep structure: put the section title at the start of each chunk so a chunk makes sense alone.
+H: Tables and scans: check how they come out. A table read as one long line is useless; scanned pages need OCR.
+H: Metadata: source, title, section, date, language, tenant, access rights.
+H: Remove duplicates: old versions and copies compete with the current text.
+W: Do not ingest secrets or personal data that the chat users are not allowed to see. Anything in the index can end up in an answer.
+CK: Why prepend the section title to each chunk? || A chunk is read alone by the embedding model and the LLM; the title gives it the context it lost when the document was cut.
+X: Clean, keep headings, check tables/scans, rich metadata, no duplicates, no secrets.
+R: sai
+
+IQ: often : M : Explain RAG and when you would use it.
+IA: Retrieval-augmented generation: search your own documents for text related to the question, add it to the prompt, and have the model answer from it. I use it when answers must come from private or current information and should show sources.
+IE: Ingestion: read, chunk, embed, store. Question time: retrieve, augment, generate.
+IE: It reduces hallucination and needs no model training.
+IE: Quality depends mostly on chunking and retrieval.
+IN: How do you evaluate whether it works?
+
+IQ: often : S : A RAG chatbot gives wrong answers. How do you debug it?
+IA: In order: check that the right chunk was retrieved, then that it reached the final prompt, then whether the model used it. I log the question, retrieved chunks with scores and the final prompt for each failing case.
+IE: Not retrieved: fix chunking, add hybrid search, rewrite follow-up questions, check ingestion.
+IE: Retrieved but ignored: tighten the instructions, reduce noise in the context, try a stronger model.
+IE: Then add the case to the evaluation set so it stays fixed.
+IN: How do you handle questions the documents do not cover?
+
+IQ: follow : M : RAG or fine-tuning: how do you decide?
+IA: RAG when the model lacks knowledge, fine-tuning when it lacks a behaviour that prompting cannot produce. RAG is cheaper, easy to update and can cite sources, so it comes first.
+IE: Fine-tuning needs training data and repeated training when things change.
+IE: The two can be combined.
+IN: Give an example where fine-tuning is the right tool.
+
+QZ: pick : often : In RAG, where does the model get the facts for its answer?
+QO: From document chunks that the application adds to the prompt || From extra training on your documents || From the model's own search of your database || From the embedding model
+QF: The application retrieves the text and puts it in the prompt. The model is not retrained.
+QP: 1
+QZ: pick : often : A RAG answer is wrong. What do you check first?
+QO: Whether the correct chunk was retrieved || The temperature setting || The size of the model || The streaming configuration
+QF: If retrieval missed the right text, the model had no chance. Debug retrieval before generation.
+QP: 5
+QZ: pick : follow : Which need points to fine-tuning and not to RAG?
+QO: The model must always answer in a fixed house style that prompts cannot achieve || Answers must reflect this week's policy documents || Answers must show their sources || Each tenant must only see its own documents
+QF: Fine-tuning changes behaviour. Current, citable, per-tenant knowledge is what RAG is for.
+QP: 7
+QZ: explain : often : Describe the ingestion pipeline of a RAG system.
+QK: Read documents with a reader for each format || Split them into chunks with some overlap || Embed each chunk and store vector, text and metadata || Re-ingest and delete old chunks when a document changes
+QP: 2
+QZ: bug : code : This hit-rate method always returns 0.0 or 1.0. Why?
+QC:
+```
+static double hitRate(long hits, int total) {
+    return hits / total;
+}
+```
+QO: Integer division happens before the result becomes a double || `long` cannot be divided by `int` || The method needs `Math.round` || `double` cannot hold fractions
+QF: `hits / total` is long division. Cast one side first: `(double) hits / total`.
+QP: 6
+
+@ 7
+## Tool calling
+Q: How can a model get live data or perform an action?
+TAG: often
+L: M
+K: You describe functions (**tools**) to the model. When it needs one, it does not run anything: it answers with the tool's name and arguments. Your code runs the function and sends the result back, and the model then writes the final answer.
+H: 1. Request: the question plus a list of tools (name, description, parameters as a JSON schema).
+H: 2. Model: replies with a tool call, for example `getOrderStatus` with `{"orderId": "A-1042"}`.
+H: 3. Your code: runs the real method and sends the result as a new message.
+H: 4. Model: uses the result to answer, or asks for another tool.
+EX:
+```
+// the model's reply in step 2 (chat completions shape, shortened)
+{"choices": [{
+   "finish_reason": "tool_calls",
+   "message": {"role": "assistant", "tool_calls": [{
+       "id": "call_1", "type": "function",
+       "function": {"name": "getOrderStatus", "arguments": "{\"orderId\": \"A-1042\"}"}}]}}]}
+
+// step 3: your code adds the result and calls the model again
+{"role": "tool", "tool_call_id": "call_1", "content": "{\"status\": \"SHIPPED\", \"eta\": \"2026-11-18\"}"}
+```
+W: The model chooses the arguments. Treat them like input from an untrusted client: validate them and check that this user may do this.
+S: Tool calling is a loop: the model proposes a function call, my code executes it under my rules, and the result goes back to the model. The model never runs code itself.
+F: Who checks permissions for a tool call? (Your code, with the real user's identity.)
+CK: Who executes a tool: the model or your application? || Your application. The model only returns the tool name and arguments.
+X: Model proposes (name + args) → your code runs it → result back → model answers.
+R: oai, sai
+
+## Tools in Spring AI
+TAG: often
+L: M
+V: Spring AI 2.0
+K: Put `@Tool` on a method, describe it, and pass the object to `.tools(...)`. Spring AI sends the description to the model and runs the whole call loop for you.
+EX:
+```
+class OrderTools {
+
+    private final OrderService orders;
+    OrderTools(OrderService orders) {
+        this.orders = orders;
+    }
+
+    @Tool(description = "Get the delivery status of an order by its order id")
+    OrderStatus getOrderStatus(@ToolParam(description = "Order id, for example A-1042") String orderId) {
+        return orders.statusOf(orderId);
+    }
+}
+
+String answer = chatClient.prompt()
+    .user("Where is my order A-1042?")
+    .tools(new OrderTools(orderService))
+    .call()
+    .content();
+```
+XE: Default tools
+```
+ChatClient client = ChatClient.builder(chatModel)
+    .defaultTools(new OrderTools(orderService))        // available on every call
+    .build();
+// tools passed with .tools(...) on a call are added to the defaults
+```
+XE: Trusted context
+```
+class CustomerTools {
+
+    @Tool(description = "Retrieve customer information")
+    Customer getCustomerInfo(Long id, ToolContext toolContext) {
+        return customerRepository.findById(id, toolContext.getContext().get("tenantId"));
+    }
+}
+
+String response = chatClient.prompt("Tell me more about the customer with ID 42")
+    .tools(new CustomerTools())
+    .toolContext(Map.of("tenantId", "acme"))           // from your code; never sent to the model
+    .call()
+    .content();
+```
+H: Description: it is the model's only documentation. Say what the tool does, when to use it and what the parameters mean.
+H: Return value: converted to JSON and sent to the model. Return small, relevant objects, not whole entities.
+H: `returnDirect = true`: the tool's result goes to the caller without another model call.
+S: I expose narrow, well-described `@Tool` methods and pass identity through `ToolContext`, so the tenant and user never come from the model.
+CK: Where should a tool get the current tenant or user id from? || From `ToolContext` (set by your code from the authenticated session), not from an argument the model supplies.
+X: @Tool(description) + .tools(obj). ToolContext carries trusted data. Small return values.
+R: sai
+DR: bug : This tool lets a user read any customer's balance. Explain the problem and fix it.
+DC:
+```
+class AccountTools {
+
+    @Tool(description = "Get the account balance for a customer id")
+    BigDecimal getBalance(String customerId) {
+        return accounts.balanceOf(customerId);
+    }
+}
+```
+DS:
+```
+class AccountTools {
+
+    @Tool(description = "Get the account balance of the current customer")
+    BigDecimal getBalance(ToolContext toolContext) {
+        String customerId = (String) toolContext.getContext().get("customerId");
+        return accounts.balanceOf(customerId);
+    }
+}
+
+// at the call site, from the authenticated session:
+chatClient.prompt().user(message)
+    .tools(accountTools)
+    .toolContext(Map.of("customerId", currentUser.customerId()))
+    .call().content();
+```
+DF: The model fills in `customerId` from the conversation, so a user can simply ask for another id (or a prompt injection can). The identity must come from the server-side session through `ToolContext`.
+
+## The agent loop
+Q: What is an AI agent?
+TAG: often
+L: M
+K: An **agent** is a model that runs in a loop with tools: it decides the next step, calls a tool, reads the result, and repeats until the task is done. The model, not your code, chooses the order of the steps.
+EX:
+```
+List<Message> messages = new ArrayList<>(List.of(system(instructions), user(task)));
+for (int step = 0; step < MAX_STEPS; step++) {
+    Reply reply = model.chat(messages, tools);
+    messages.add(reply.message());
+    if (reply.toolCalls().isEmpty()) return reply.text();        // finished
+    for (ToolCall call : reply.toolCalls()) {
+        String result = execute(call);                           // your code, your rules
+        messages.add(toolResult(call.id(), result));
+    }
+}
+throw new IllegalStateException("step limit reached");
+```
+T: | Workflow | Agent
+T: Who decides the steps | Your code | The model
+T: Predictable | Yes | Less
+T: Good for | Known, fixed processes | Open tasks where the steps are not known in advance
+H: Frameworks run this loop for you: Spring AI's tool calling and LangChain4j's AI Services both do.
+H: Step limit: always cap the number of rounds. A confused agent can loop and spend without end.
+W: Start with a fixed workflow. Use an agent only when the steps cannot be known in advance: agents cost more, take longer and fail in more ways.
+S: An agent is an LLM in a loop with tools, choosing its own next step. I prefer a fixed workflow when the steps are known and add an agent only where flexibility is needed, always with a step limit.
+CK: What is the difference between a workflow and an agent? || In a workflow your code fixes the order of steps. In an agent the model decides the next step in a loop.
+X: Agent = model + tools + loop, model picks the steps. Cap the steps. Workflow first.
+R: sai
+DR: out : A simulated agent loop with a step limit.
+DC:
+```
+// each "reply" is either a tool name or the word DONE
+Iterator<String> model = List.of("search", "search", "read", "DONE", "search").iterator();
+int maxSteps = 5, toolRuns = 0;
+String result = "LIMIT";
+for (int step = 0; step < maxSteps; step++) {
+    String reply = model.next();
+    if (reply.equals("DONE")) {
+        result = "OK";
+        break;
+    }
+    toolRuns++;
+}
+System.out.println(result + " " + toolRuns);
+```
+DO: OK 3 || OK 4 || LIMIT 5 || OK 5
+DF: Three tool rounds run (search, search, read), then the model answers DONE and the loop stops. The last "search" is never requested.
+
+## Designing good tools
+TAG: core
+L: S
+K: A tool is an API whose client is a model. Make it narrow, clearly named, hard to misuse, and safe to call twice.
+T: Rule | Why
+T: One clear job per tool | The model picks correctly more often
+T: Descriptions say when to use it | It is the model's only documentation
+T: Few, typed parameters with examples | Fewer wrong arguments
+T: Small results | Every result is added to the context and paid for
+T: Errors as readable text | The model can correct itself and try again
+T: Idempotent writes | A retried call must not create two orders
+EX:
+```
+@Tool(description = """
+    Search the product catalogue. Use this for questions about price, stock or product details.
+    Returns at most 5 products.""")
+List<ProductSummary> searchProducts(
+        @ToolParam(description = "Search words, for example 'wireless mouse'") String query,
+        @ToolParam(description = "Maximum price in PHP", required = false) BigDecimal maxPrice) {
+    return catalogue.search(query, maxPrice, 5);
+}
+```
+W: Do not expose `runSql(String sql)` or `callUrl(String url)`. A broad tool turns a prompt injection into full access.
+S: I design tools like a public API for an unreliable client: narrow scope, clear descriptions, validated input, small output and idempotent writes.
+CK: Why is a generic `runSql(String)` tool dangerous? || The model writes the SQL, so an injected instruction can read or change any data the connection can reach.
+X: Narrow, well-described, validated, small results, idempotent. No "run anything" tools.
+R: sai, owasp
+
+## Model Context Protocol (MCP)
+TAG: core
+L: M
+K: **MCP** is an open standard for connecting AI applications to tools and data. A tool provider writes one **MCP server**; any MCP-capable application (a **client**) can use it without custom glue code.
+T: Role | What it is | Example
+T: Server | Offers tools, resources and prompts | A server for your issue tracker or database
+T: Client | Connects to servers on behalf of a model | A chat application, an IDE assistant, your Spring service
+T: Transport | How they talk | stdio for a local process, HTTP for a remote one
+H: Like JDBC: one standard interface, many providers. Write the integration once and reuse it in every client.
+H: In Java: Spring AI has Boot starters for MCP clients and servers, and LangChain4j has an MCP client.
+H: Compared with `@Tool`: an in-process tool serves one application. An MCP server serves many applications and can be written in any language.
+W: An MCP server you did not write is third-party code with access to whatever you give it. Review it and limit its permissions like any other dependency.
+S: MCP standardises how models reach tools and data, the way JDBC standardised database access. I use in-process tools inside one service and MCP when several applications should share an integration.
+CK: What three kinds of things can an MCP server offer? || Tools, resources and prompts.
+X: MCP = standard protocol: servers expose tools/resources/prompts, clients use them. "JDBC for tools".
+R: mcp, sai
+
+## Guardrails and limits
+TAG: often
+L: S
+K: An agent with tools can act, so mistakes cost more than a wrong sentence. Put the limits in code around the model. Instructions in the prompt alone are not a control.
+T: Guardrail | What it does
+T: Least privilege | Read-only credentials unless a write is needed; scope to the current user
+T: Input validation | Check every tool argument: types, ranges, ownership
+T: Step and budget limits | Maximum rounds, tokens and time per task
+T: Allow-lists | Only known hosts, tables and recipients
+T: Output checks | Scan answers for secrets or personal data before showing them
+T: Audit log | Record every tool call with arguments, user and result
+EX:
+```
+String execute(ToolCall call, User user, Budget budget) {
+    if (!ALLOWED_TOOLS.contains(call.name())) return "ERROR: unknown tool";
+    if (!budget.tryUse())                     return "ERROR: step limit reached";
+    audit.record(user.id(), call.name(), call.arguments());
+    try {
+        return registry.get(call.name()).run(call.arguments(), user);    // validates and authorises inside
+    } catch (IllegalArgumentException e) {
+        return "ERROR: " + e.getMessage();                                // readable, so the model can correct itself
+    }
+}
+```
+S: I enforce limits in code: least privilege, argument validation, step and cost budgets, allow-lists and an audit trail. The prompt asks for good behaviour; the code guarantees it.
+CK: The system prompt says "never delete records". Is that a sufficient control? || No. A prompt is a request, not enforcement. Do not give the model a delete tool, or require approval in code.
+X: Limits live in code: least privilege, validation, budgets, allow-lists, audit.
+R: owasp
+
+## Human approval for risky actions
+TAG: core
+L: S
+K: For actions that send, pay, delete or cannot be undone, the agent prepares the action and a person confirms it. This is called **human in the loop**.
+EX:
+```
+@Tool(description = "Prepare a refund for an order. A staff member must approve it before money moves.")
+String proposeRefund(String orderId, BigDecimal amount, ToolContext ctx) {
+    Refund draft = refunds.createDraft(orderId, amount, userOf(ctx));   // state PENDING_APPROVAL
+    return "Refund draft " + draft.id() + " created and waiting for approval.";
+}
+// A separate, normal endpoint approves the draft. It is not a tool, so the model cannot call it.
+```
+H: Two steps: the tool creates a draft; a person approves it in the normal UI with normal permissions.
+H: Show exactly what will happen: amount, recipient, record. Do not ask "proceed?" without the details.
+H: Low-risk actions can run directly. Decide per tool, by the cost of a mistake.
+S: I split risky operations into propose and approve. The model can only propose; approval is a normal authenticated action by a person.
+CK: How do you make sure a model cannot approve its own refund? || Approval is not exposed as a tool. It is a separate endpoint that only an authenticated person can call.
+X: Risky action = model proposes a draft, a human approves outside the model's reach.
+R: owasp
+
+IQ: often : M : How does tool (function) calling work?
+IA: The request lists the available tools with descriptions and parameter schemas. The model replies with a tool name and arguments; the application runs the function and returns the result as a message; the model then answers or calls another tool.
+IE: The model never executes code. The application does, under its own rules.
+IE: Arguments come from the model, so they are validated and authorised like any client input.
+IE: Frameworks (`@Tool` in Spring AI and LangChain4j) run the loop for you.
+IN: How do you stop a tool from being used against another user's data?
+
+IQ: often : S : What is an AI agent, and when would you not use one?
+IA: A model in a loop with tools that decides its own next step until the task is done. I would not use one when the steps are known in advance: a fixed workflow is cheaper, faster, easier to test and more predictable.
+IE: Agents need step limits, budgets and guardrails in code.
+IE: Risky actions go through human approval.
+IN: How would you test an agent?
+
+IQ: follow : M : What is MCP and why does it matter?
+IA: The Model Context Protocol is an open standard for connecting AI applications to tools and data. A provider writes one server exposing tools, resources and prompts, and any MCP client can use it.
+IE: It replaces one-off integrations per application, similar to what JDBC did for databases.
+IE: Third-party servers must be reviewed and given minimal permissions.
+IN: When is a plain in-process tool the better choice?
+
+QZ: pick : often : In tool calling, what does the model return when it wants live data?
+QO: The name of a tool and the arguments to call it with || The data itself, fetched by the model || A SQL query that the provider runs || A URL for the user to open
+QF: The model only proposes the call. Your application executes it and sends the result back.
+QP: 1
+QZ: pick : often : Which is the safest way for a tool to know the current customer?
+QO: From server-side context set by your code || From a parameter the model fills in || From the system prompt text || From the user's chat message
+QF: Anything the model supplies can be wrong or manipulated. Identity comes from the authenticated session.
+QP: 2
+QZ: pick : follow : The steps of a business process are fixed and known. What should you build?
+QO: A workflow in code, with model calls at the steps that need them || An agent that plans the steps itself || Two agents that check each other || A larger context window
+QF: Use an agent only when the steps cannot be known in advance.
+QP: 3
+QZ: explain : often : Which guardrails do you put around an agent that can act?
+QK: Least privilege and per-user scope for every tool || Validate and authorise every tool argument in code || Step, time and cost limits || Human approval for actions that send, pay or delete || An audit log of every tool call
+QP: 6
+QZ: pick : often : What is the Model Context Protocol?
+QO: An open standard that lets AI applications use tools and data from any compatible server || A file format for model weights || Spring AI's name for chat memory || A way to compress prompts
+QF: MCP servers expose tools, resources and prompts; MCP clients connect to them.
+QP: 5

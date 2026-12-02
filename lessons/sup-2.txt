@@ -1,0 +1,334 @@
+// Supplements additions (2026-11-12): interview questions (IQ) and command drills (DR) for every subdeck. AT: n re-opens a point.
+// 0 bash · 1 git · 2 Docker · 3 nginx · 4 JSON · 5 XML · 6 HTML · 7 CSS · 8 TypeScript · 9 Angular · 10 Node.js
+
+@ 0
+AT: 3
+IQ: often : M : A production service is misbehaving and you only have a shell. What do you look at first?
+IA: Is the process up, what is it logging, and is the machine out of a resource: CPU, memory, disk, file handles or connections.
+IE: Process and port: `ps aux`, `systemctl status app`, `ss -ltnp`.
+IE: Logs: `journalctl -u app -n 200` or `tail -f`, then `grep -c ERROR` to see whether errors are new.
+IE: Resources: `top`, `free -h`, `df -h` (a full disk is a classic), `ulimit -n`.
+IE: Reach: `curl -i localhost:8080/actuator/health` from the box itself to separate app from network problems.
+IN: How do you find which process is filling the disk?
+DR: write : Count how many requests per minute returned 5xx in an nginx access log, showing the ten worst minutes. (Fields: time is field 4 like `[12/Nov/2026:10:15:32`, status is field 9.)
+DS:
+```
+awk '$9 ~ /^5/ { print substr($4, 2, 17) }' access.log | sort | uniq -c | sort -rn | head -10
+```
+DF: `awk` filters on the status and prints the timestamp cut to the minute; `sort | uniq -c` counts; `sort -rn | head` ranks.
+
+AT: 4
+IQ: follow : M : What do `set -e`, `set -u` and `set -o pipefail` protect you from?
+IA: Scripts that carry on after a failure. `-e` exits on a failing command, `-u` on an unset variable, `pipefail` makes a pipeline fail if any stage fails.
+IE: Without them a failed `cd` followed by `rm -rf *` runs in the wrong directory.
+IE: Caveats: `-e` is ignored inside `if` conditions and with `&&` chains; test your error paths.
+IN: How do you clean up temporary files when a script fails? (`trap … EXIT`)
+DR: write : Write a script fragment that stops the app, waits up to 30 seconds for port 8080 to be free, and fails with a message otherwise.
+DS:
+```
+#!/usr/bin/env bash
+set -euo pipefail
+
+systemctl stop app
+for i in $(seq 1 30); do
+  if ! ss -ltn | grep -q ':8080 '; then
+    echo "port free after ${i}s"
+    exit 0
+  fi
+  sleep 1
+done
+echo "port 8080 still in use" >&2
+exit 1
+```
+DF: Poll with a bounded loop rather than a fixed `sleep`; report failure on stderr with a non-zero exit code so CI notices.
+
+@ 1
+AT: 3
+IQ: often : S : Describe the branching strategy you have used and its trade-offs.
+IA: Name one and justify it.
+- Trunk-based: short-lived branches merged to `main` daily behind feature flags; fast, needs strong CI.
+- Git flow: long-lived `develop` and release branches; clear releases, more merging and drift.
+IE: Most teams land on short feature branches with pull requests and a protected `main`.
+IE: Release branches or tags for versions you must patch; cherry-pick hotfixes back.
+IE: Long-lived branches are where painful merge conflicts come from.
+IN: Squash merge, merge commit or rebase-and-merge for pull requests?
+DR: write : You are on `feat/login`, three commits ahead of `main`, which has moved on. Update your branch, squash the three commits into one, and update the remote branch safely.
+DS:
+```
+git fetch origin
+git rebase -i origin/main        # mark the 2nd and 3rd commits as "squash"
+# resolve any conflicts: edit, git add <files>, git rebase --continue
+git push --force-with-lease
+```
+DF: Rebase rewrites your commits on top of the latest `main`. `--force-with-lease` refuses to overwrite remote commits you have not seen.
+
+AT: 4
+IQ: often : M : How do you resolve a merge conflict?
+IA: Open the conflicted files, decide the correct combined result between the markers, remove the markers, stage the files and continue the merge or rebase. Then build and run the tests.
+IE: `git status` lists conflicted files; `git diff` shows both sides; `git merge --abort` or `git rebase --abort` backs out.
+IE: Understand both changes before choosing; "take mine" is how features disappear.
+IE: Reduce conflicts with small, frequent merges.
+IN: What do `ours` and `theirs` mean during a rebase? (they are swapped compared with a merge)
+DR: write : A secret was committed two commits ago and pushed to your own feature branch. What do you do?
+DS:
+```
+# 1. rotate the secret first: it is compromised the moment it was pushed
+# 2. remove it from history on your branch
+git rebase -i HEAD~3             # mark the bad commit "edit", remove the secret, then:
+git commit --amend --no-edit
+git rebase --continue
+git push --force-with-lease
+# 3. add the file to .gitignore, and use a secret scanner / pre-commit hook
+```
+DF: Rewriting history does not un-leak a secret: clones, forks and caches may still hold it. Rotation is the real fix.
+
+@ 2
+AT: 3
+IQ: often : S : How do you make a Docker image for a Java service small, fast to build and safe?
+IA: A multi-stage build with a JRE-only runtime image, dependency layers cached before the source, a non-root user, and no secrets baked in.
+IE: Order layers from least to most frequently changed; Boot's layered jars split dependencies from application classes.
+IE: Pin base image versions; scan images; rebuild for base-image security patches.
+IE: Exec-form ENTRYPOINT so the JVM gets SIGTERM; heap sized by percentage.
+IE: A `.dockerignore` keeps `target/`, `.git` and local config out of the build context.
+IN: Image vs container vs layer?
+DR: write : Run a PostgreSQL 16 container for local development: named `devdb`, password `secret`, port 5432 published, data kept in a named volume.
+DS:
+```
+docker run -d --name devdb \
+  -e POSTGRES_PASSWORD=secret \
+  -p 5432:5432 \
+  -v devdb-data:/var/lib/postgresql/data \
+  postgres:16
+```
+DF: `-d` runs in the background, `-p host:container` publishes the port, and the named volume keeps the data when the container is removed.
+
+AT: 2
+IQ: follow : M : A container keeps restarting. How do you find out why?
+IA: Read its logs and exit code, then check its configuration and resource limits.
+IE: `docker ps -a` for the status and exit code; `docker logs --tail 100 name`.
+IE: Exit 137 means killed, usually out of memory; exit 1 is the application failing, often configuration.
+IE: `docker inspect name` for env, mounts and the `OOMKilled` flag; run the image with a shell entry point to look inside.
+IN: The same image works on your laptop but not on the server. What differs?
+DR: write : Show the last 50 log lines of container `app`, then open a shell in it, then show its environment variables from outside.
+DS:
+```
+docker logs --tail 50 app
+docker exec -it app sh
+docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' app
+```
+DF: `exec` runs a new process in the running container; `inspect` reads its configuration without entering it.
+
+@ 3
+AT: 3
+IQ: often : S : What does a reverse proxy do for your application, and what must the application know about it?
+IA: It terminates TLS, routes and load-balances requests, serves static files, and can add compression, caching and rate limits. The application must trust the forwarded headers to know the real client address and scheme.
+IE: Without `X-Forwarded-Proto` handling, redirects and generated links use `http` and the wrong host.
+IE: Health checks let the proxy stop sending traffic to a failed instance.
+IE: Timeouts and body-size limits exist at the proxy too, and are a common cause of 504 and 413.
+IN: Sticky sessions: when are they needed, and why avoid them?
+DR: write : Write an nginx server block that redirects all HTTP traffic for `shop.example.com` to HTTPS.
+DS:
+```
+server {
+    listen 80;
+    server_name shop.example.com;
+    return 301 https://$host$request_uri;
+}
+```
+DF: `return 301` is simpler and faster than a rewrite rule. `$request_uri` keeps the path and query string.
+
+AT: 4
+DR: write : Uploads fail with 413 and long report downloads fail with 504 through nginx. Which directives do you change, and where?
+DS:
+```
+location /api/ {
+    proxy_pass http://app;
+    client_max_body_size 50m;
+    # 413: request body larger than the limit (default 1m)
+    proxy_read_timeout   300s;
+    # 504: backend did not answer in time (default 60s)
+}
+```
+DF: Raise limits only where needed (a `location`), not globally. A long timeout hides a slow endpoint; consider making the report asynchronous.
+
+@ 4
+AT: 2
+IQ: often : M : What goes wrong when you return JPA entities straight from a REST controller?
+IA: Your API becomes your database schema, lazy associations load during serialisation (or throw), bidirectional relations recurse for ever, and you may expose fields you never meant to.
+IE: Use DTOs: only the fields the client needs, stable when the schema changes.
+IE: Map with a constructor, a record, or MapStruct.
+IE: Jackson annotations on entities (`@JsonIgnore`, `@JsonManagedReference`) treat the symptom, not the cause.
+IN: How do you keep unknown JSON fields from breaking a consumer?
+DR: write : Write a Java record for this JSON, with the date parsed as `LocalDate` and unknown fields ignored: `{"order_id": 42, "placed_on": "2025-03-01", "items": ["TEE"]}`.
+DS:
+```
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record OrderJson(
+        @JsonProperty("order_id") long orderId,
+        @JsonProperty("placed_on") LocalDate placedOn,
+        List<String> items) { }
+
+// ObjectMapper needs the JavaTimeModule (Spring Boot registers it):
+ObjectMapper om = new ObjectMapper().registerModule(new JavaTimeModule());
+OrderJson o = om.readValue(json, OrderJson.class);
+```
+DF: `@JsonProperty` maps snake_case names; ISO dates parse to `LocalDate` once the Java time module is registered.
+
+@ 5
+AT: 3
+IQ: follow : S : You must integrate with a SOAP web service. How do you approach it?
+IA: Start from the WSDL: generate the client classes, call the service through a typed port, and wrap it behind your own interface so SOAP details do not leak into the domain.
+IE: Tools: `wsimport` or the CXF and JAXB Maven plugins; Spring-WS `WebServiceTemplate` for a contract-first style.
+IE: Set connect and read timeouts, log request and response for support, and map SOAP faults to your own exceptions.
+IE: Security is often WS-Security (signed or encrypted messages) or mutual TLS.
+IN: SOAP vs REST: where is SOAP still the better fit?
+DR: write : Write the XPath that selects the `sku` of every item with quantity greater than 1, and the command to run it on `order.xml`.
+DS:
+```
+//item[@qty > 1]/@sku
+
+xmllint --xpath '//item[@qty > 1]/@sku' order.xml
+```
+DF: `//` searches at any depth, `[...]` is a predicate, `@` selects an attribute. With a default namespace on the document you must use a prefix or `local-name()`.
+
+@ 6
+AT: 2
+IQ: often : M : What is the difference between GET and POST for a form, and how does that relate to REST?
+IA: GET puts the data in the URL: bookmarkable, cached, logged, and meant for reads with no side effects. POST sends it in the body and is meant for changes.
+IE: Never send passwords or personal data with GET: URLs end up in logs and browser history.
+IE: GET is safe and idempotent; POST is neither, so browsers warn before resubmitting.
+IE: HTML forms support only GET and POST; PUT and DELETE come from JavaScript.
+IN: What is the Post/Redirect/Get pattern for?
+DR: write : Write an accessible login form: email and password fields with labels, required validation, posting to `/login`.
+DS:
+```
+<form action="/login" method="post">
+  <label for="email">Email</label>
+  <input id="email" name="email" type="email" autocomplete="username" required>
+
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required>
+
+  <button type="submit">Sign in</button>
+</form>
+```
+DF: Each input has a `name` (sent to the server) and a `label` tied by `for`/`id` (for screen readers and click targets). `type="email"` gives basic validation and the right mobile keyboard.
+
+@ 7
+AT: 3
+IQ: often : M : Flexbox or grid: when do you use each?
+IA:
+- Flexbox for one direction: a row of buttons, a toolbar, centring.
+- Grid for two dimensions: page layouts and card grids where rows and columns must line up.
+IE: They combine: a grid for the page, flex inside each cell.
+IE: `gap` works in both; `fr` units and `minmax` are grid's strengths.
+IN: How do you make a layout responsive without media queries?
+DR: write : Write the CSS for a page with a fixed 240px sidebar and a content area that fills the rest, stacking into one column below 700px.
+DS:
+```
+.page {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 16px;
+}
+@media (max-width: 700px) {
+  .page {
+    grid-template-columns: 1fr;
+  }
+}
+```
+DF: `1fr` takes the remaining width. The media query collapses the grid to a single column on narrow screens.
+
+@ 8
+AT: 3
+IQ: often : M : What does TypeScript give a team, and what does it not protect you from?
+IA: Compile-time checks, safer refactoring and better editor support. It gives no protection at run time: data from an API, `any`, and type assertions are all unchecked.
+IE: Turn on `strict`; avoid `any` and non-null assertions.
+IE: Validate external data at the boundary (a schema library, or hand-written guards).
+IE: Generate API types from OpenAPI so client and server agree.
+IN: Interface or type alias?
+DR: write : Write a type guard `isOrder(x: unknown): x is Order` for `interface Order { id: number; sku: string }`.
+DS:
+```
+interface Order {
+  id: number;
+  sku: string;
+}
+
+function isOrder(x: unknown): x is Order {
+  return typeof x === "object" && x !== null
+      && typeof (x as Record<string, unknown>).id === "number"
+      && typeof (x as Record<string, unknown>).sku === "string";
+}
+
+const data: unknown = await res.json();
+if (isOrder(data)) console.log(data.sku);      // narrowed to Order here
+```
+DF: A type guard is a run-time check the compiler trusts for narrowing. It is how untyped data becomes typed safely.
+
+@ 9
+AT: 4
+IQ: often : S : How does change detection work in Angular, and how do you keep it fast?
+IA: After an event, timer or HTTP response, Angular checks component bindings for changes. By default it checks the whole tree; `OnPush` limits a component to cases where an input reference changes, an event fires inside it, or an observable or signal it reads emits.
+IE: Use `OnPush` with immutable data and the `async` pipe; signals make dependencies explicit.
+IE: Avoid method calls and heavy pipes in templates; use `track` in `@for`.
+IE: Unsubscribe (or use `takeUntilDestroyed`) so destroyed components are not kept alive.
+IN: What is a zoneless application?
+DR: write : Write an Angular service method that loads orders with `HttpClient`, retries twice on failure, and returns an empty list if it still fails.
+DS:
+```
+@Injectable({ providedIn: 'root' })
+export class OrderService {
+  private http = inject(HttpClient);
+
+  list(): Observable<Order[]> {
+    return this.http.get<Order[]>('/api/orders').pipe(
+      retry(2),
+      catchError(() => of([]))
+    );
+  }
+}
+```
+DF: `retry(2)` resubscribes to the request; `catchError` replaces the error with a fallback value so the template still renders.
+
+AT: 3
+IQ: follow : M : How does an Angular app authenticate its API calls, and where does the token live?
+IA: An HTTP interceptor adds the credential to every request and handles 401 responses in one place. The safest storage is an HttpOnly cookie set by the back end; tokens in localStorage are readable by any injected script.
+IE: With cookies you need CSRF protection; with a header token you need XSS discipline.
+IE: Route guards hide pages, but the API must still check every request.
+IN: How do you refresh an expired token without losing the user's request?
+
+@ 10
+AT: 4
+IQ: often : S : Explain the Node.js event loop to a Java developer.
+IA: One thread runs your JavaScript. I/O is handed to the operating system or a small thread pool, and when it completes a callback is queued; the loop runs queued callbacks one at a time, so nothing blocks as long as each callback is short.
+IE: It is like a single-threaded executor with non-blocking I/O, similar to Netty or WebFlux.
+IE: Promise continuations (microtasks) run before timers and I/O callbacks.
+IE: A CPU-heavy callback stalls every request: move it to a worker thread or another service.
+IN: When would you choose Node over Spring Boot, and the reverse?
+DR: write : Write an async function that fetches a user and their orders in parallel and returns both, failing if either request fails.
+DS:
+```
+async function loadProfile(id) {
+  const [user, orders] = await Promise.all([
+    fetch(`/api/users/${id}`).then(r => {
+      if (!r.ok) throw new Error(`user ${r.status}`);
+      return r.json();
+    }),
+    fetch(`/api/users/${id}/orders`).then(r => {
+      if (!r.ok) throw new Error(`orders ${r.status}`);
+      return r.json();
+    }),
+  ]);
+  return { user, orders };
+}
+```
+DF: `Promise.all` starts both requests at once and rejects as soon as one fails. `fetch` does not reject on HTTP errors, so check `r.ok`.
+
+AT: 2
+IQ: follow : M : Why is package-lock.json committed, and what is the difference between dependencies and devDependencies?
+IA: The lock file records the exact version of every package in the tree so every machine and CI run installs the same thing. `dependencies` are needed at run time; `devDependencies` only to build and test.
+IE: `npm ci` installs strictly from the lock file; `npm install` may change it.
+IE: `npm audit` and automated update tools keep the tree patched.
+IE: A production image can install with `--omit=dev`.
+IN: What does the caret in `^1.4.2` allow?

@@ -1,0 +1,133 @@
+// Spring deck additions, round 3 (2026-11-12): drills for the chapters that had none. Not compiled against a Spring build.
+
+@ 1
+AT: 1
+DR: write : Convert this XML bean definition to Java configuration.
+DC:
+```
+<bean id="dataSource" class="com.zaxxer.hikari.HikariDataSource" destroy-method="close">
+    <property name="jdbcUrl" value="${db.url}"/>
+    <property name="username" value="${db.user}"/>
+</bean>
+<bean id="orderDao" class="com.shop.OrderDao">
+    <constructor-arg ref="dataSource"/>
+</bean>
+```
+DS:
+```
+@Configuration
+@PropertySource("classpath:db.properties")
+public class DataConfig {
+
+    @Bean(destroyMethod = "close")
+    public DataSource dataSource(@Value("${db.url}") String url, @Value("${db.user}") String user) {
+        HikariDataSource ds = new HikariDataSource();
+        ds.setJdbcUrl(url);
+        ds.setUsername(user);
+        return ds;
+    }
+
+    @Bean
+    public OrderDao orderDao(DataSource dataSource) {
+        return new OrderDao(dataSource);
+    }
+}
+```
+DF: Each `<bean>` becomes a `@Bean` method; `ref` becomes a method parameter; `${…}` placeholders become `@Value`. In Spring Boot the DataSource bean disappears entirely: set `spring.datasource.*` properties.
+
+@ 4
+AT: 3
+DR: bug : This Boot 2 security configuration does not compile on Boot 3. Rewrite it.
+DC:
+```
+@Configuration
+public class SecurityConfig extends WebSecurityConfigurerAdapter {
+    @Override
+    protected void configure(HttpSecurity http) throws Exception {
+        http.authorizeRequests()
+            .antMatchers("/public/**").permitAll()
+            .anyRequest().authenticated()
+            .and().formLogin();
+    }
+}
+```
+DS:
+```
+@Configuration
+public class SecurityConfig {
+    @Bean
+    SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        return http
+            .authorizeHttpRequests(a -> a
+                .requestMatchers("/public/**").permitAll()
+                .anyRequest().authenticated())
+            .formLogin(Customizer.withDefaults())
+            .build();
+    }
+}
+```
+DF: Spring Security 6 removed `WebSecurityConfigurerAdapter`, `authorizeRequests` and `antMatchers`. Declare a `SecurityFilterChain` bean and use the lambda DSL with `requestMatchers`.
+
+@ 10
+AT: 1
+DR: bug : `report()` is supposed to run in the background, but the caller still waits for it. Why?
+DC:
+```
+@Service
+public class ReportService {
+    public void requestReport(long id) {
+        report(id);                       // expected to return at once
+    }
+    @Async
+    public void report(long id) { /* slow */ }
+}
+```
+DS:
+```
+@Configuration
+@EnableAsync                              // 1. async support must be enabled
+class AsyncConfig { }
+
+@Service
+public class ReportService {
+    private final ReportWorker worker;    // 2. call through another bean, not this
+    public ReportService(ReportWorker worker) {
+        this.worker = worker;
+    }
+    public void requestReport(long id) {
+        worker.report(id);
+    }
+}
+
+@Service
+class ReportWorker {
+    @Async
+    public CompletableFuture<Void> report(long id) { /* slow */ return CompletableFuture.completedFuture(null); }
+}
+```
+DF: `@Async` is applied by a proxy, so a call on `this` runs synchronously. It also needs `@EnableAsync`, and a bounded executor instead of the default in production.
+
+AT: 2
+DR: write : Protect a call to the pricing service with a timeout, a retry and a circuit breaker using Resilience4j annotations, with a fallback price.
+DS:
+```
+@Service
+public class PricingClient {
+
+    @CircuitBreaker(name = "pricing", fallbackMethod = "fallbackPrice")
+    @Retry(name = "pricing")
+    public Price quote(String sku) {
+        return restClient.get().uri("/prices/{sku}", sku).retrieve().body(Price.class);
+    }
+
+    Price fallbackPrice(String sku, Throwable cause) {
+        return Price.listPrice(sku);                     // degraded but usable answer
+    }
+}
+
+# application.yml
+resilience4j:
+  retry.instances.pricing: { max-attempts: 3, wait-duration: 200ms }
+  circuitbreaker.instances.pricing: { failure-rate-threshold: 50, wait-duration-in-open-state: 10s }
+```
+DF: The timeout belongs on the HTTP client itself. The fallback method has the same parameters plus a `Throwable`. Retry only because a price lookup is idempotent.

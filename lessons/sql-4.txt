@@ -1,0 +1,231 @@
+// SQL deck additions, round 2 (2026-11-12): more interview questions (IQ) and code drills (DR).
+
+@ 0
+AT: 4
+DR: bug : This should list every customer with their 2025 orders, including customers with none. It only returns customers who ordered in 2025. Fix it.
+DC:
+```
+SELECT c.name, o.id
+FROM customers c
+LEFT JOIN orders o ON o.customer_id = c.id
+WHERE o.order_date >= DATE '2025-01-01';
+```
+DS:
+```
+SELECT c.name, o.id
+FROM customers c
+LEFT JOIN orders o ON o.customer_id = c.id
+                  AND o.order_date >= DATE '2025-01-01';
+```
+DF: For customers without orders, `o.order_date` is NULL, so the WHERE test removes them and the LEFT JOIN behaves like an INNER JOIN. Filters on the outer-joined table belong in ON.
+
+AT: 5
+DR: bug : Order totals come out too high for orders with several payments. Fix it.
+DC:
+```
+SELECT o.id, SUM(i.price * i.qty) AS total, SUM(p.amount) AS paid
+FROM orders o
+JOIN order_items i ON i.order_id = o.id
+JOIN payments p    ON p.order_id = o.id
+GROUP BY o.id;
+```
+DS:
+```
+SELECT o.id, i.total, p.paid
+FROM orders o
+JOIN (SELECT order_id, SUM(price * qty) AS total FROM order_items GROUP BY order_id) i ON i.order_id = o.id
+LEFT JOIN (SELECT order_id, SUM(amount) AS paid FROM payments GROUP BY order_id) p     ON p.order_id = o.id;
+```
+DF: Joining two "many" tables multiplies rows: 3 items × 2 payments gives 6 rows, so each sum is inflated. Aggregate each child table first, then join.
+
+@ 1
+AT: 1
+IQ: often : M : In what order is a SELECT statement logically evaluated?
+IA: FROM and JOIN, WHERE, GROUP BY, HAVING, SELECT (including window functions), DISTINCT, ORDER BY, then OFFSET/FETCH.
+IE: That is why a SELECT alias cannot be used in WHERE or GROUP BY, but can in ORDER BY.
+IE: Window functions run after grouping, so they can use aggregates but cannot be filtered in WHERE of the same level.
+IN: Where would you filter on a window function's result?
+
+AT: 4
+DR: write : From orders(id, status, amount) produce one row with the number of NEW, PAID and CANCELLED orders and the total amount of PAID orders.
+DS:
+```
+SELECT COUNT(CASE WHEN status = 'NEW' THEN 1 END)       AS new_count,
+       COUNT(CASE WHEN status = 'PAID' THEN 1 END)      AS paid_count,
+       COUNT(CASE WHEN status = 'CANCELLED' THEN 1 END) AS cancelled_count,
+       SUM(CASE WHEN status = 'PAID' THEN amount ELSE 0 END) AS paid_amount
+FROM orders;
+```
+DF: `COUNT` ignores NULL, and a CASE without ELSE yields NULL, so each count sees only its own status. One table scan instead of four queries. PostgreSQL also has `COUNT(*) FILTER (WHERE …)`.
+
+@ 2
+AT: 3
+DR: write : For payments(account_id, paid_at, amount) show each payment with the running total per account.
+DS:
+```
+SELECT account_id, paid_at, amount,
+       SUM(amount) OVER (PARTITION BY account_id
+                         ORDER BY paid_at
+                         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_total
+FROM payments
+ORDER BY account_id, paid_at;
+```
+DF: State the frame with ROWS. The default frame with ORDER BY is RANGE, which lumps rows with the same `paid_at` together.
+
+AT: 4
+DR: write : From monthly_sales(month, revenue) show each month, its revenue, the previous month's revenue and the percentage change.
+DS:
+```
+SELECT month, revenue,
+       LAG(revenue) OVER (ORDER BY month) AS prev_revenue,
+       ROUND(100.0 * (revenue - LAG(revenue) OVER (ORDER BY month))
+             / NULLIF(LAG(revenue) OVER (ORDER BY month), 0), 1) AS pct_change
+FROM monthly_sales
+ORDER BY month;
+```
+DF: `LAG` reads the previous row without a self-join. `NULLIF(…, 0)` avoids division by zero; the first month shows NULL.
+
+@ 3
+AT: 1
+IQ: often : M : CTE, subquery or temporary table?
+IA: A CTE (`WITH`) names a subquery for readability and reuse inside one statement, and is the only way to write recursion. A subquery is the same thing inline. A temporary table stores rows physically and can be indexed and reused across statements.
+IE: Whether a CTE is inlined or materialised depends on the database and version; check the plan.
+IE: Use a temp table when a large intermediate result is used several times or needs an index.
+IN: How do you walk a hierarchy such as an org chart?
+DR: write : From employees(id, name, manager_id) list everyone under manager 1, at any depth, with their level.
+DS:
+```
+WITH RECURSIVE team (id, name, lvl) AS (
+    SELECT id, name, 1 FROM employees WHERE manager_id = 1
+    UNION ALL
+    SELECT e.id, e.name, t.lvl + 1
+    FROM employees e
+    JOIN team t ON e.manager_id = t.id
+)
+SELECT * FROM team ORDER BY lvl, name;
+```
+DF: An anchor query plus a recursive member joined to the CTE. Oracle omits the word RECURSIVE (and also has CONNECT BY); SQL Server omits it too.
+
+AT: 3
+IQ: often : M : EXISTS or IN?
+IA: Both test membership. `EXISTS` stops at the first match and handles NULLs safely; `IN` with a subquery is usually optimised the same way, but `NOT IN` returns nothing if the subquery yields a NULL.
+IE: Use `NOT EXISTS` for anti-joins.
+IE: `IN` with a short literal list is fine; very long lists hurt parsing and plans.
+IN: When does a correlated subquery become a performance problem?
+
+AT: 4
+DR: write : Insert a row into stock(sku, qty), or add to the quantity if the sku already exists. Show Oracle and PostgreSQL.
+DS:
+```
+-- Oracle, SQL Server
+MERGE INTO stock s
+USING (SELECT :sku AS sku, :qty AS qty FROM dual) src
+ON (s.sku = src.sku)
+WHEN MATCHED THEN UPDATE SET s.qty = s.qty + src.qty
+WHEN NOT MATCHED THEN INSERT (sku, qty) VALUES (src.sku, src.qty);
+
+-- PostgreSQL
+INSERT INTO stock (sku, qty) VALUES (:sku, :qty)
+ON CONFLICT (sku) DO UPDATE SET qty = stock.qty + EXCLUDED.qty;
+```
+DF: An upsert in one statement avoids the race in "select, then insert or update". MySQL uses `ON DUPLICATE KEY UPDATE`.
+
+@ 4
+AT: 2
+IQ: often : S : How do you choose the column order of a composite index?
+IA: Put columns used with equality first, then the range or sort column. The index can be used only from its leftmost columns, so order decides which queries it serves.
+IE: An index on (status, created_at) serves `status = ?` and `status = ? AND created_at > ?`, but not `created_at > ?` alone.
+IE: After a range condition, later index columns no longer narrow the search.
+IE: Selectivity matters less than matching the query's predicates and ordering.
+IN: How can an index avoid a sort?
+DR: write : Queries filter `WHERE customer_id = ? AND status = ? ORDER BY created_at DESC` and return 20 rows. Which index do you create?
+DS:
+```
+CREATE INDEX ix_orders_cust_status_created
+    ON orders (customer_id, status, created_at DESC);
+```
+DF: The two equality columns lead; `created_at` last lets the database read rows already in order and stop after 20, with no sort.
+
+AT: 3
+DR: bug : An index on orders(created_at) exists, but this query scans the whole table. Rewrite it.
+DC:
+```
+SELECT * FROM orders
+WHERE TRUNC(created_at) = DATE '2025-03-01';
+```
+DS:
+```
+SELECT * FROM orders
+WHERE created_at >= DATE '2025-03-01'
+  AND created_at <  DATE '2025-03-02';
+```
+DF: A function on the indexed column hides it from the index. Compare the bare column with a range instead (or create a function-based index).
+
+@ 5
+AT: 3
+IQ: often : S : What is a lost update, and how do you prevent it?
+IA: Two transactions read the same row, both compute a new value, and the second write overwrites the first. READ COMMITTED does not stop it.
+IE: Fixes: an atomic update (`SET qty = qty - 1 WHERE qty >= 1`), optimistic locking with a version column, or `SELECT … FOR UPDATE`.
+IE: Check the affected row count to detect that the condition failed.
+IN: What is write skew?
+DR: write : Reserve one unit of stock for a sku only if stock is available, without a separate SELECT.
+DS:
+```
+UPDATE stock
+SET qty = qty - 1
+WHERE sku = :sku
+  AND qty >= 1;
+-- the application checks the update count: 1 = reserved, 0 = sold out
+```
+DF: The check and the change happen in one statement under the row lock, so two buyers cannot both take the last unit.
+
+AT: 5
+DR: write : Several workers poll a jobs(id, status, created_at) table. Write the query that lets each worker claim one pending job without blocking the others.
+DS:
+```
+-- PostgreSQL, Oracle, MySQL 8
+SELECT id
+FROM jobs
+WHERE status = 'PENDING'
+ORDER BY created_at
+FETCH FIRST 1 ROW ONLY
+FOR UPDATE SKIP LOCKED;
+-- then, in the same transaction: UPDATE jobs SET status = 'RUNNING' WHERE id = :id
+```
+DF: `SKIP LOCKED` makes each worker pass over rows another transaction has locked, instead of waiting on them. (In Oracle combine FOR UPDATE SKIP LOCKED with a cursor or ROWNUM filter rather than FETCH FIRST.)
+
+@ 6
+AT: 1
+IQ: often : M : Stored procedure vs function, and when should logic live in the database?
+IA: A function returns a value and can be used in SQL; a procedure performs actions and returns results through OUT parameters. Put set-based, data-heavy work near the data; keep business rules in the application.
+IE: Good in the database: bulk updates, reports, integrity rules that every client must obey.
+IE: Costs of heavy PL/SQL: harder to test and version, vendor lock-in, scaling tied to the database server.
+IE: In Oracle shops, packages group procedures and keep an API to the data.
+IN: How do you call a stored procedure from Java?
+
+@ 7
+AT: 1
+IQ: often : M : Explain normalisation up to third normal form.
+IA: 1NF: atomic values, no repeating groups. 2NF: no column depends on only part of a composite key. 3NF: no column depends on another non-key column.
+IE: The aim is that each fact is stored once, so updates cannot make data inconsistent.
+IE: Short version: every non-key column depends on the key, the whole key, and nothing but the key.
+IN: When do you denormalise on purpose?
+
+AT: 4
+IQ: follow : S : When is denormalisation justified, and what does it cost?
+IA: When reads dominate and joins or aggregations are too slow: precomputed totals, a copied name, reporting tables. The cost is keeping the copies consistent on every write.
+IE: Prefer derived structures the database maintains: materialised views, indexes, generated columns.
+IE: If the application maintains the copy, do it in the same transaction or accept and repair drift.
+IN: Soft delete: what are the pitfalls?
+
+@ 9
+AT: 3
+DR: write : From employees(id, name, salary, manager_id) list employees who earn more than their manager.
+DS:
+```
+SELECT e.name, e.salary, m.name AS manager, m.salary AS manager_salary
+FROM employees e
+JOIN employees m ON m.id = e.manager_id
+WHERE e.salary > m.salary;
+```
+DF: A self-join: the same table under two aliases, one as employee and one as manager. Employees without a manager drop out of the inner join.

@@ -1,0 +1,763 @@
+// AWS for Java developers, part 3 (2026-11-26): chapters 11-15 (security services, observability and troubleshooting,
+// AI on AWS, Well-Architected and cost, Java on AWS) and the deck's look-alikes. AI-on-AWS points follow the DVA-C03 exam
+// guide task 2.3 and the Bedrock docs read on 2026-11-26. SDK, Spring Cloud AWS and Bedrock code was not run here.
+
+@ 10
+## KMS and envelope encryption
+Q: How does encryption with AWS KMS actually work?
+TAG: often
+L: S
+K: **AWS KMS** holds encryption keys that never leave it unencrypted. Services use **envelope encryption**: KMS generates a data key, the data is encrypted locally with the data key, and only the data key is encrypted by the KMS key and stored next to the data.
+H: Key types: AWS owned keys (invisible, free), AWS managed keys (aws/s3, aws/rds…), and customer managed keys (you control the key policy, rotation, deletion and grants; every use is logged in CloudTrail).
+H: GenerateDataKey returns a plaintext data key (use it, then discard it) and an encrypted copy (store it). Decrypt turns the encrypted copy back into the data key.
+H: Direct Encrypt/Decrypt calls handle only small data (up to 4 KB); larger data always uses envelope encryption.
+H: Key policy: every KMS key has one; IAM policies only work if the key policy allows the account to use IAM.
+H: Automatic rotation of customer managed keys keeps old versions so old data still decrypts.
+EX:
+```
+KmsClient kms = KmsClient.create();
+GenerateDataKeyResponse dk = kms.generateDataKey(r -> r.keyId("alias/shop-data").keySpec(DataKeySpec.AES_256));
+byte[] plainKey = dk.plaintext().asByteArray();
+byte[] storedKey = dk.ciphertextBlob().asByteArray();      // keep this next to the data
+
+SecretKeySpec key = new SecretKeySpec(plainKey, "AES");
+byte[] iv = new byte[12];
+new SecureRandom().nextBytes(iv);
+Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, iv));
+byte[] encrypted = cipher.doFinal(document);
+Arrays.fill(plainKey, (byte) 0);                           // drop the plaintext key
+```
+H: In practice the AWS Encryption SDK does this for you, including key caching.
+S: KMS keys stay inside KMS; services and my code use envelope encryption with data keys from GenerateDataKey, customer managed keys give me key policies, rotation and audit.
+CK: Why not send a 50 MB file straight to KMS Encrypt? || KMS Encrypt handles only small payloads (4 KB); you encrypt the file locally with a data key and store the KMS-encrypted data key with it.
+X: KMS key → GenerateDataKey (plaintext + encrypted) → encrypt locally (AES-GCM) → store encrypted key. Key policy + IAM. AWS owned/managed vs customer managed. Encrypt ≤ 4 KB.
+R: kms
+
+## Encryption at rest and in transit
+TAG: often
+L: S
+K: Encrypt data at rest in every service (usually one setting, often on by default) and in transit with TLS everywhere. Know the choice between server-side and client-side encryption.
+T: Option | Who encrypts | When
+T: SSE-S3 | S3 with S3-managed keys | Default for all new objects
+T: SSE-KMS | S3 with a KMS key | Need key control, audit, separation of duties; watch KMS request limits (S3 Bucket Keys reduce calls)
+T: DSSE-KMS | Two layers with KMS | Compliance that requires dual-layer
+T: Client-side | Your code before upload | The service must never see plaintext
+H: RDS, EBS, DynamoDB, SQS, SNS, EFS: encryption at rest with AWS managed or customer managed KMS keys; RDS encryption must be chosen at creation (copy a snapshot to encrypt an existing database).
+H: In transit: HTTPS endpoints for AWS APIs; enforce TLS with aws:SecureTransport conditions in bucket and queue policies; TLS to RDS (require SSL) and ElastiCache.
+H: Certificates: AWS Certificate Manager issues free public certificates for ALB, CloudFront and API Gateway and renews them; AWS Private CA issues private certificates for internal services.
+H: Development keys and certificates: generate SSH keys with ssh-keygen or EC2 key pairs, test certificates with openssl or ACM Private CA; never commit private keys.
+S: I keep encryption at rest on everywhere (SSE-KMS with customer managed keys where control matters), enforce TLS with policy conditions, and use ACM certificates on all public endpoints.
+CK: The requirement says AWS must never see plaintext of medical documents. Which option? || Client-side encryption before upload (for example the AWS Encryption SDK with a KMS key).
+X: At rest: SSE-S3 (default), SSE-KMS (+Bucket Keys), DSSE-KMS, client-side. RDS: at creation. In transit: TLS + aws:SecureTransport. ACM (public, auto-renew), Private CA.
+R: kms
+
+## Secrets Manager and Parameter Store
+TAG: often
+L: S
+K: Never put secrets in code, images or plain environment variables in templates. Store them in **Secrets Manager** (rotation, cross-account sharing) or **SSM Parameter Store** SecureString (simpler, cheaper), and read them at run time with the app's role.
+T: | Secrets Manager | Parameter Store
+T: Built for | Credentials, API keys | Configuration and simple secrets
+T: Rotation | Built-in (RDS, Redshift, DocumentDB) and Lambda-based custom rotation | None built in
+T: Cost | Per secret per month + API calls | Standard parameters free; advanced paid
+T: Extras | Cross-region replication, resource policies | Hierarchies (/shop/prod/…), versions, labels
+EX:
+```
+SecretsManagerClient sm = SecretsManagerClient.create();
+String json = sm.getSecretValue(r -> r.secretId("prod/orders/db")).secretString();
+DbSecret db = new ObjectMapper().readValue(json, DbSecret.class);   // {"username": "...", "password": "..."}
+```
+H: Cache secrets in memory (the Secrets Manager caching client, the Lambda extension or Spring Cloud AWS) instead of calling the API on every request.
+H: Rotation means the value changes: clients must refresh on authentication failure.
+H: ECS injects secrets into containers from the task definition; Lambda reads them through the extension or Powertools.
+S: I store credentials in Secrets Manager with rotation and configuration in Parameter Store, read them with the app's role at start-up, cache them, and refresh on authentication failures after rotation.
+CK: A database password must change every 30 days automatically. Which service? || Secrets Manager with managed rotation for RDS.
+X: Secrets Manager (rotation, replication, per-secret cost) vs Parameter Store (config hierarchies, SecureString, free standard). Cache; refresh after rotation.
+R: secrets
+
+## Protecting sensitive data
+TAG: core
+L: S
+K: Personal data (PII) and health data (PHI) need to be found, minimised, masked and access-limited, including in logs and AI prompts.
+H: Discover: Amazon Macie finds PII in S3 buckets.
+H: Minimise: do not log full card numbers, IDs or tokens; mask in code before logging.
+H: CloudWatch Logs data protection policies detect and mask sensitive data (emails, card numbers, keys) in log groups; only roles with logs:Unmask see the original.
+H: Limit access: separate tables or columns, fine-grained IAM (DynamoDB leading keys, S3 prefixes), KMS key policies as a second gate.
+H: AI: Bedrock Guardrails sensitive-information filters redact PII in prompts and responses (chapter 13); model invocation logs must be protected too.
+S: I find PII with Macie, keep it out of logs by masking in code and with CloudWatch Logs data protection, restrict access with IAM and KMS, and redact it in AI prompts with Guardrails.
+CK: Card numbers appear in application logs. Two fixes? || Mask them in code before logging, and add a CloudWatch Logs data protection policy so any that slip through are masked.
+X: Macie (find PII in S3). Mask in code. CloudWatch Logs data protection (logs:Unmask). Fine-grained IAM + KMS. Guardrails PII filters for AI.
+R: macie
+
+## Protecting the edge: WAF and Shield
+TAG: core
+L: M
+K: **AWS WAF** filters HTTP requests in front of CloudFront, ALB, API Gateway and AppSync with managed and custom rules. **AWS Shield** protects against DDoS: Standard is on for everyone; Advanced adds response support and cost protection.
+H: WAF rules: AWS managed rule groups (common exploits, known bad inputs, SQL injection), rate-based rules (block an IP over N requests per window), geo rules, bot control.
+H: Start in Count mode, check what would be blocked, then switch to Block.
+H: Application-level defences remain your job: input validation, parameterised queries, output encoding.
+S: I put WAF with managed rule groups and rate limits on public endpoints, rely on Shield Standard (Advanced for critical sites), and still validate input in the application.
+CK: A login endpoint is brute-forced from a few IPs. Quick AWS-side control? || A WAF rate-based rule on that path (plus application lockouts and MFA).
+X: WAF (managed rules, rate-based, geo, bots; count then block) on CloudFront/ALB/API GW. Shield Standard (free), Advanced (DDoS support).
+R: waf
+
+## Audit and governance
+TAG: core
+L: M
+K: Several services record and check what happens in your accounts. Know which question each answers.
+T: Service | Answers
+T: CloudTrail | Who called which API, when, from where (audit log)
+T: AWS Config | What a resource's configuration was over time; is it compliant with rules?
+T: GuardDuty | Is anything suspicious happening (threat detection from logs)?
+T: Inspector | Do my EC2 instances, container images or Lambda functions have known vulnerabilities?
+T: Security Hub | One view of security findings and best-practice checks
+T: IAM Access Analyzer | What is shared outside my account? Which permissions are unused?
+H: CloudTrail is on by default for 90 days of management events; create a trail to keep logs in S3 and include data events (S3 object reads, Lambda invokes) when needed.
+S: I keep an organisation-wide CloudTrail to S3, Config rules for compliance, GuardDuty and Inspector for threats and vulnerabilities, and Security Hub to see findings in one place.
+CK: Who deleted the production S3 bucket yesterday? Which service tells you? || CloudTrail (the DeleteBucket event with the principal, time and source IP).
+X: CloudTrail (API audit), Config (resource history + rules), GuardDuty (threats), Inspector (vulns), Security Hub (findings), Access Analyzer (sharing, unused).
+R: cloudtrail
+
+IQ: often : S : How do you handle secrets and encryption for a Java service on AWS?
+IA: Credentials in Secrets Manager with rotation and config in Parameter Store, read at start-up with the service's role and cached (Spring Cloud AWS or the caching client), refreshed after rotation; encryption at rest everywhere with customer managed KMS keys where control and audit matter; TLS enforced on every hop with ACM certificates; nothing secret in code, images, templates or logs.
+IN: How does envelope encryption work?
+
+QZ: pick : often : Why does KMS use envelope encryption for large data?
+QO: KMS Encrypt only handles small payloads; data is encrypted locally with a data key || It is cheaper to store keys in S3 || KMS cannot decrypt || To avoid IAM
+QF: GenerateDataKey + local encryption.
+QP: 1
+QZ: pick : often : Requirement: automatic rotation of database credentials. Which service?
+QO: Secrets Manager || Parameter Store standard || KMS || ACM
+QF: Secrets Manager has built-in rotation for RDS.
+QP: 3
+QZ: pick : follow : Which service discovers PII stored in S3?
+QO: Amazon Macie || GuardDuty || Inspector || Config
+QF: Macie classifies sensitive data in S3.
+QP: 4
+QZ: pick : often : Which service records who called DeleteBucket?
+QO: CloudTrail || CloudWatch metrics || X-Ray || Trusted Advisor
+QF: CloudTrail is the API audit log.
+QP: 6
+
+@ 11
+## CloudWatch Logs and Logs Insights
+TAG: often
+L: S
+K: **CloudWatch Logs** collects logs in log groups (one per app or function) with log streams inside. **Logs Insights** queries them with a small query language, which is how you find errors quickly during an incident.
+EX:
+```
+fields @timestamp, level, message, orderId
+| filter level = "ERROR"
+| stats count(*) as errors by bin(5m)
+| sort errors desc
+
+# Lambda: slowest invocations and memory use from REPORT lines
+filter @type = "REPORT"
+| stats max(@duration) as maxMs, max(@maxMemoryUsed / 1000 / 1000) as maxMB by bin(1h)
+```
+H: Structured (JSON) logs make fields queryable; Powertools Logging or logstash-logback-encoder produce them in Java.
+H: Include a correlation id (request id, trace id) in every log line.
+H: Retention: set it on every log group (default is never expire, which costs money).
+H: Metric filters turn log patterns into metrics; subscription filters stream logs to Lambda, Firehose or OpenSearch.
+S: I log structured JSON with correlation ids, set retention on every log group, and investigate with Logs Insights queries and metric filters.
+CK: How do you count ERROR lines per 5 minutes in Logs Insights? || `filter level = "ERROR" | stats count(*) by bin(5m)` (with structured logs).
+X: Log groups/streams, retention! Logs Insights (fields, filter, stats, bin, sort). JSON logs + correlation id. Metric filters, subscription filters.
+R: cwlogs
+
+## Metrics, alarms and dashboards
+TAG: often
+L: S
+K: Services publish **metrics** (Lambda errors and duration, SQS queue age, ALB 5xx…); your code can publish **custom metrics**. **Alarms** watch a metric and notify (SNS) or act (scale, roll back a deployment).
+EX:
+```
+{"_aws": {"Timestamp": 1764151200000,
+          "CloudWatchMetrics": [{"Namespace": "Shop",
+                                 "Dimensions": [["Service"]],
+                                 "Metrics": [{"Name": "OrdersPlaced", "Unit": "Count"}]}]},
+ "Service": "orders", "OrdersPlaced": 1, "orderId": "o-91"}
+```
+H: Embedded Metric Format (above): print this JSON as a log line and CloudWatch extracts the metric, with no API call (Powertools Metrics writes it for you).
+H: PutMetricData API for direct publishing; mind dimension cardinality (each unique combination is a separate metric and costs money).
+H: Useful alarms: error rate, p99 latency, SQS ApproximateAgeOfOldestMessage, DLQ depth > 0, Lambda throttles, concurrency near the limit, quota usage (Service Quotas).
+H: Composite alarms reduce noise; anomaly detection learns normal patterns.
+H: Deployment alarms: CodeDeploy and ECS roll back when an alarm fires.
+S: I publish business and technical metrics with the Embedded Metric Format, alarm on errors, latency percentiles, queue age, DLQ depth and quotas, and connect alarms to notifications and deployment rollback.
+CK: Which SQS metric tells you consumers are falling behind? || ApproximateAgeOfOldestMessage (and the number of visible messages).
+X: Service metrics + custom (EMF log lines or PutMetricData). Alarms → SNS / scaling / rollback. Watch p99, errors, queue age, DLQ depth, throttles, quotas. Low dimension cardinality.
+R: cwmetrics
+
+## Tracing with X-Ray and OpenTelemetry
+TAG: core
+L: S
+K: A **trace** follows one request across API Gateway, Lambda or ECS, DynamoDB, SQS and external calls, showing where time and errors occur. AWS supports **X-Ray** and **OpenTelemetry** (through the AWS Distro for OpenTelemetry, ADOT); CloudWatch Application Signals builds service maps and SLOs on top.
+H: Java: the ADOT Java agent (`-javaagent:aws-opentelemetry-agent.jar`) instruments Spring, HTTP clients, JDBC and the AWS SDK without code changes.
+H: Lambda: turn on active tracing; Powertools Tracing adds annotations and metadata.
+H: The X-Ray SDK for Java is in maintenance; new work should use OpenTelemetry (ADOT).
+H: Sampling: trace a percentage of requests to control cost.
+S: I trace requests end to end with OpenTelemetry through the ADOT Java agent or Lambda active tracing, view service maps in X-Ray or Application Signals, and sample to control cost.
+CK: An API is slow but every service's own metrics look fine. What shows which hop is slow? || A distributed trace (X-Ray / OpenTelemetry) of a slow request, showing time per segment.
+X: Trace = one request across services. ADOT Java agent / OpenTelemetry; Lambda active tracing; X-Ray service map; Application Signals SLOs; sampling.
+R: xray
+
+## Health checks and readiness
+TAG: core
+L: M
+K: Load balancers, ECS, EKS and Route 53 decide whether to send traffic based on health checks. Expose separate **liveness** (is the process alive?) and **readiness** (can it serve traffic now?) endpoints.
+H: Spring Boot Actuator: `/actuator/health/liveness` and `/actuator/health/readiness` (probe groups enabled automatically on Kubernetes, or with `management.endpoint.health.probes.enabled=true`).
+H: Readiness should include critical dependencies the instance cannot work without; liveness should not (a database outage should not restart every container).
+H: ALB target health uses readiness; ECS container health checks and Kubernetes liveness probes restart stuck processes; Route 53 health checks drive DNS failover.
+H: Start-up: allow a grace period or start period for JVM warm-up.
+S: I expose liveness and readiness separately through Actuator, point load balancers at readiness, keep dependencies out of liveness, and give the JVM a start-up grace period.
+CK: Why not include the database check in the liveness probe? || A database outage would make every container fail liveness and restart repeatedly, which does not fix the database and adds load.
+X: Liveness (process alive → restart) vs readiness (can serve → traffic). Actuator probe groups. LB → readiness. No deps in liveness. Grace period.
+R: cwmetrics
+
+## Troubleshooting common errors
+TAG: often
+L: S
+K: Most production problems on AWS fall into a few families. Recognise the symptom, then check the matching place.
+T: Symptom | Usual cause | Where to look / fix
+T: AccessDenied / not authorized | Missing IAM, resource policy, KMS or SCP permission | The error text, CloudTrail, IAM policy simulator
+T: ThrottlingException, 429, ProvisionedThroughputExceeded | Over an API, concurrency or table limit | Retries with backoff and jitter, Service Quotas, reserved concurrency, on-demand capacity
+T: Lambda "Task timed out" | Slow dependency or too little memory | Timeouts on outbound calls, more memory, trace
+T: 502 from API Gateway or ALB | Bad Lambda response format, crashed target | Logs of the function or task
+T: 504 Gateway Timeout | Backend slower than the integration timeout | Make the work async; tune timeouts
+T: Connection timeouts from Lambda or ECS | Security group, NACL, missing route, NAT or endpoint | VPC Reachability Analyzer, flow logs
+T: OutOfMemoryError in a container | Heap plus metaspace exceed the task memory | MaxRAMPercentage, task size, heap dumps
+T: CloudFormation UPDATE_ROLLBACK_COMPLETE | A resource failed during update | First FAILED event in the stack events
+H: AI help (DVA-C03 task 4.1): Amazon Q in the console can explain errors, and CloudWatch investigations can suggest likely root causes from metrics, logs and traces; confirm with evidence.
+S: I map symptoms to causes: permissions to CloudTrail and policies, throttles to backoff and quotas, timeouts to dependencies and network paths, 502 and 504 to response formats and integration limits, and stack failures to the first failed event.
+CK: A Lambda in a VPC times out calling DynamoDB, with no errors in its code. What do you check? || Network path: does the subnet have a DynamoDB gateway endpoint or NAT route, and do security groups and NACLs allow outbound HTTPS?
+X: AccessDenied → policies/CloudTrail. Throttling → backoff + quotas. Timeout → deps/network. 502 → response/crash. 504 → too slow. OOM → heap vs task. Stack → first failed event.
+R: cwlogs
+
+## Performance tuning on AWS
+TAG: core
+L: S
+K: Optimise with measurements: find the bottleneck in CloudWatch metrics and traces, then apply the matching lever.
+T: Bottleneck | Levers
+T: Lambda duration or cold starts | Memory (CPU) tuning (Lambda Power Tuning), SnapStart, provisioned concurrency, reuse clients
+T: Database load | Caching (ElastiCache, DAX), read replicas, indexes, RDS Proxy, connection pool size
+T: Repeated HTTP content | CloudFront caching, API Gateway caching (REST)
+T: Burst traffic | Queue with SQS, scale consumers on queue depth
+T: Container CPU or memory | Right-size tasks, JVM settings, auto scaling on the right metric
+T: Many SDK calls | Batch APIs, async clients, connection pooling, parallel requests
+H: Concurrency settings in Java: thread pools, HTTP connection pools (SDK maxConnections), database pool size, all sized to the instance and to downstream limits.
+H: Compute Optimizer and Amazon Q can suggest right-sizing and code improvements; verify with load tests.
+S: I measure first with CloudWatch and traces, then tune memory and concurrency, add caching at the right layer, buffer bursts with queues, and batch and pool SDK calls.
+CK: A Lambda is CPU-bound and slow at 512 MB. What is the cheap first experiment? || Increase memory (which adds CPU) and compare duration and cost, for example with Lambda Power Tuning.
+X: Measure → lever. Lambda memory/SnapStart/provisioned. Cache (ElastiCache/DAX/CloudFront). SQS buffer. Right-size. Batch + pool + async SDK calls.
+R: lambda
+
+IQ: often : S : A production API on AWS is returning errors. How do you investigate?
+IA: Check the alarms and dashboards to scope it (which API, since when, error type), read Logs Insights for the error messages with correlation ids, follow a failing trace in X-Ray or Application Signals to the failing hop, check recent deployments and CloudFormation events, CloudTrail for permission or configuration changes, and quotas and throttling metrics. Roll back if a deployment caused it, then fix and add an alarm or test.
+IN: How do you make the next investigation faster?
+
+QZ: pick : often : Which CloudWatch feature queries log data with commands like filter and stats?
+QO: Logs Insights || Metric math || Contributor Insights only || CloudTrail Lake
+QF: Logs Insights is the log query language.
+QP: 1
+QZ: pick : often : How can a Lambda publish custom metrics without calling PutMetricData?
+QO: Write logs in the Embedded Metric Format || Add a tag || Use X-Ray annotations || Increase memory
+QF: CloudWatch extracts metrics from EMF log lines.
+QP: 2
+QZ: pick : follow : Where should a database dependency check go in Spring Actuator probes?
+QO: Readiness, not liveness || Liveness only || Both, always || Neither; use CloudTrail
+QF: Liveness failures restart containers; that does not fix a database.
+QP: 4
+QZ: pick : often : API Gateway returns 504 after 29 seconds. Most likely cause?
+QO: The backend is slower than the integration timeout || IAM AccessDenied || A malformed Lambda proxy response || A WAF block
+QF: 504 is a timeout; 502 is usually a bad response.
+QP: 5
+
+@ 12
+## Amazon Bedrock basics
+Q: What is Amazon Bedrock?
+TAG: often
+L: S
+K: **Amazon Bedrock** offers foundation models from Amazon (Nova) and other providers (Anthropic Claude, Meta Llama, Mistral, and others) through one AWS API, with IAM, VPC endpoints, CloudWatch and CloudTrail. Your prompts and outputs are not used to train the models. Concepts: AI with Java chapters 1-3.
+EX:
+```
+BedrockRuntimeClient bedrock = BedrockRuntimeClient.create();
+ConverseResponse response = bedrock.converse(r -> r
+    .modelId(modelId)                                  // a model or inference profile id from the Bedrock console
+    .system(SystemContentBlock.fromText("Answer in two sentences."))
+    .messages(Message.builder()
+        .role(ConversationRole.USER)
+        .content(ContentBlock.fromText("What is our laptop return window?"))
+        .build())
+    .inferenceConfig(c -> c.maxTokens(300).temperature(0.2f)));
+String text = response.output().message().content().get(0).text();
+System.out.println(text + " | tokens: " + response.usage().totalTokens());
+```
+H: Converse API: one request shape across models (messages, system prompt, tool use, streaming with ConverseStream).
+H: Access: control which principals may invoke which models with IAM (bedrock:InvokeModel on model ARNs) and SCPs; some third-party models need an agreement accepted first.
+H: Inference profiles route requests across regions for capacity; on-demand pricing per token, or provisioned throughput.
+H: Spring AI has a Bedrock Converse starter, so the AI with Java chapter 4 code works with Bedrock by configuration.
+S: I call Bedrock models through the Converse API with the SDK or Spring AI, control model access with IAM and SCPs, and rely on Bedrock not training on my prompts.
+CK: Name two reasons a company on AWS might prefer Bedrock to calling a model provider directly. || Data stays within its AWS account and region with IAM, VPC endpoints and CloudTrail; one bill and API across many models.
+X: Bedrock = many FMs via one API (Converse/ConverseStream). IAM on model ARNs + SCPs. No training on your data. Inference profiles. Spring AI Bedrock starter.
+R: bedrock
+
+## Bedrock Knowledge Bases and Agents
+TAG: core
+L: S
+K: **Knowledge Bases** give you managed RAG: point at S3 (or other sources), Bedrock chunks, embeds and stores the vectors (OpenSearch Serverless, Aurora pgvector, S3 Vectors and others), and the RetrieveAndGenerate API answers with citations. **Bedrock Agents** add tool use (action groups backed by Lambda or OpenAPI) and orchestration. Concepts: AI with Java chapters 7 and 8.
+H: Sync: re-ingest when documents change (data source sync jobs).
+H: Metadata filters restrict retrieval (for example by tenant or department).
+H: Action groups: the agent calls your Lambda with structured parameters; the Lambda enforces permissions.
+H: Build or buy: Knowledge Bases save plumbing; your own RAG (Spring AI + pgvector) gives more control over chunking and ranking.
+S: I use Bedrock Knowledge Bases for managed RAG over S3 documents with metadata filters and citations, and Bedrock Agents with Lambda action groups when the assistant must take actions.
+CK: Documents in S3 changed. What must happen for the knowledge base to answer from the new text? || Run a data source sync (ingestion job) so the changed documents are re-chunked and re-embedded.
+X: Knowledge Bases: S3 → chunk → embed → vector store → RetrieveAndGenerate (citations), sync jobs, metadata filters. Agents: action groups (Lambda/OpenAPI).
+R: bedrock
+
+## Bedrock Guardrails
+TAG: often
+L: S
+K: **Guardrails** check model inputs and outputs against policies you configure, independent of the model. They are the main AWS answer to DVA-C03 task 2.3 (filtering and controlling model inputs and outputs).
+T: Policy | Does
+T: Content filters | Block hate, insults, sexual content, violence, misconduct at chosen strengths
+T: Prompt attack filter | Detect jailbreak and prompt-injection attempts
+T: Denied topics | Refuse subjects you define (for example investment advice)
+T: Word filters | Block words or phrases (profanity, competitor names)
+T: Sensitive information filters | Block or mask PII (emails, phone numbers, card numbers) and custom regexes
+T: Contextual grounding check | Flag answers not supported by the source documents (hallucination)
+EX:
+```
+ConverseResponse r = bedrock.converse(req -> req
+    .modelId(modelId)
+    .messages(userMessage)
+    .guardrailConfig(g -> g
+        .guardrailIdentifier("gr-support")
+        .guardrailVersion("3")));
+if (r.stopReason() == StopReason.GUARDRAIL_INTERVENED)
+{
+    log.info("guardrail blocked a response");
+}
+```
+H: ApplyGuardrail API: check any text (also from models outside Bedrock) without invoking a model.
+H: Guardrails reduce risk; they do not replace least-privilege tools, output validation and human approval.
+S: I attach Bedrock Guardrails with content, prompt-attack, denied-topic, PII and grounding policies to model calls, use ApplyGuardrail for other text, and still validate outputs and limit tools.
+CK: Responses must never show customers' phone numbers. Which Guardrails policy? || A sensitive information filter for phone numbers with the mask (or block) action.
+X: Guardrails: content filters, prompt attacks, denied topics, word filters, PII filters (mask/block), contextual grounding. guardrailConfig on Converse; ApplyGuardrail API.
+R: guardrails
+
+## AgentCore and securing AI agents
+TAG: core
+L: S
+K: **Amazon Bedrock AgentCore** provides building blocks to run agents built with any framework (Strands, LangGraph, Spring AI…) in production: a serverless runtime with session isolation, memory, a gateway that turns APIs and Lambdas into MCP tools, identity for tool access, built-in browser and code interpreter tools, and observability.
+H: Session isolation: each user session runs in its own isolated environment, so one user's data cannot leak into another's.
+H: Tool authorization: AgentCore Identity and Gateway let the agent call tools with the user's delegated permissions (OAuth) instead of a shared super-user key.
+H: Human in the loop: require approval for sensitive actions (refunds, emails to customers) before the tool runs.
+H: Logs: agent traces and model invocation logs can contain personal data; protect them (log masking, access control, retention).
+H: Ties to AI with Java chapter 15 (agent safety, lethal trifecta) and Python chapter 16 (MCP servers).
+S: I run production agents on AgentCore (or an equivalent design) with per-session isolation, delegated tool permissions, human approval for sensitive actions and protected logs.
+CK: Why must each user's agent session be isolated? || Otherwise data or memory from one user's session could leak into another's answers or tool calls.
+X: AgentCore: Runtime (session isolation), Memory, Gateway (APIs/Lambdas → MCP tools), Identity (delegated auth), Browser, Code Interpreter, Observability. HITL approvals. Protect logs.
+R: agentcore
+
+## AI security and data privacy for developers
+TAG: often
+L: S
+K: DVA-C03 adds a security task for AI: control who can use which models, keep data private, filter inputs and outputs, secure agent tool use, and protect what ends up in logs.
+T: Risk | AWS control
+T: Anyone in the account can call expensive or unapproved models | IAM on bedrock:InvokeModel per model ARN, SCPs, model access settings
+T: Prompts travel over the internet | Interface VPC endpoint (PrivateLink) for Bedrock
+T: Provider trains on our data | Bedrock does not use inputs and outputs for training; check terms for other services
+T: Harmful, off-topic or PII content | Guardrails; your own output validation
+T: Prompt injection steering tools | Prompt-attack filter, least-privilege tools, approvals, untrusted-content tagging
+T: Sensitive data in invocation logs | Encrypt with KMS, restrict access, CloudWatch Logs data protection, retention
+T: Cost abuse | Quotas, budgets, per-user limits in the app
+S: I secure AI features by restricting model access with IAM and SCPs, keeping traffic private with VPC endpoints, filtering with Guardrails, limiting and approving agent tools, and masking and protecting AI logs.
+CK: Security requires that Bedrock calls never leave the AWS network from private subnets. What do you add? || An interface VPC endpoint (PrivateLink) for Bedrock runtime, with an endpoint policy.
+X: Model access (IAM/SCP), PrivateLink endpoint, no training on data, Guardrails, least-privilege + approved tools, protected/masked logs, quotas and budgets.
+R: bedrock, owaspllm
+
+## Amazon Q Developer, Kiro and managed AI services
+TAG: core
+L: M
+K: AWS also offers AI for developers and ready-made AI APIs. **Amazon Q Developer** answers AWS questions, generates and reviews code, writes tests, scans for vulnerabilities, upgrades Java versions and helps troubleshoot in the console. **Kiro** is an agentic IDE that works from specs (requirements, design, tasks). Managed AI services solve common tasks with one API call.
+T: Service | Does
+T: Amazon Q Developer | Code suggestions, chat, tests, security scans, Java upgrade transformations, console troubleshooting
+T: Kiro | Spec-driven agentic development: requirements → design → tasks → code, with hooks
+T: Amazon Comprehend | Sentiment, entities, PII detection in text
+T: Amazon Textract | Text, forms and tables from documents
+T: Amazon Rekognition | Image and video analysis
+T: Amazon Transcribe / Polly / Translate | Speech to text / text to speech / translation
+T: SageMaker AI | Build, train and deploy your own ML models
+H: Use AI suggestions as drafts: compile, test and review them; check that generated IAM policies are least privilege.
+H: Managed services are often cheaper and more predictable than an LLM for narrow tasks (OCR, PII detection).
+S: I use Amazon Q Developer or Kiro to speed up coding, testing and troubleshooting with review, and reach for managed AI services like Textract or Comprehend before an LLM for narrow tasks.
+CK: Extract the fields from scanned invoices. Which managed service fits before trying an LLM? || Amazon Textract (forms and tables from documents).
+X: Q Developer (code, tests, scans, Java upgrades, troubleshooting), Kiro (spec-driven IDE). Comprehend, Textract, Rekognition, Transcribe, Polly, Translate. SageMaker AI for custom ML.
+R: qdev
+
+IQ: often : S : How would you add a generative AI feature to a Java service on AWS securely?
+IA: Call Bedrock through the Converse API (SDK or Spring AI) from a role allowed only the approved model ARNs, over a Bedrock VPC endpoint; attach a Guardrail for content, prompt attacks, PII and grounding; use a Knowledge Base or my own RAG with permission filters; give agents least-privilege tools with approval for sensitive actions; encrypt and mask invocation logs; set quotas and budgets; and evaluate quality with an eval set.
+IN: What does Bedrock do with your prompts?
+
+QZ: pick : often : Which Bedrock API gives one request shape across different models?
+QO: Converse || InvokeModel only || RetrieveAndGenerate || ApplyGuardrail
+QF: Converse standardises messages, tools and streaming.
+QP: 1
+QZ: pick : often : Mask phone numbers in model responses. Which feature?
+QO: Bedrock Guardrails sensitive information filter || A CloudFront function || IAM condition keys || Bedrock provisioned throughput
+QF: Guardrails can mask or block PII.
+QP: 3
+QZ: pick : follow : Keep Bedrock traffic from private subnets off the internet. Add…
+QO: An interface VPC endpoint for Bedrock || A NAT gateway || A public subnet || An internet gateway
+QF: PrivateLink keeps traffic on the AWS network.
+QP: 5
+QZ: pick : often : Managed RAG over documents in S3 with citations?
+QO: Bedrock Knowledge Bases || Amazon Polly || EventBridge Pipes || AWS Config
+QF: Knowledge Bases ingest, embed, store and retrieve.
+QP: 2
+
+@ 13
+## The Well-Architected Framework
+TAG: often
+L: M
+K: The **Well-Architected Framework** describes good cloud architecture in six pillars, with questions to review a workload against. It is the shared vocabulary for design reviews and many exam questions.
+T: Pillar | Focus | Examples
+T: Operational excellence | Run and improve | IaC, small reversible changes, observability, runbooks
+T: Security | Protect data and systems | Least privilege, encryption, traceability, layered defences
+T: Reliability | Recover and meet demand | Multi-AZ, backups, retries, quotas, tested recovery
+T: Performance efficiency | Right resources | Managed services, caching, right-sizing, experiments
+T: Cost optimisation | Avoid waste | Pay for use, right-size, Savings Plans, Spot, tagging
+T: Sustainability | Reduce impact | High utilisation, Graviton, managed services, data lifecycle
+H: The Well-Architected Tool in the console records reviews and improvement plans; lenses (serverless, generative AI…) add domain questions.
+S: I review designs against the six Well-Architected pillars (operational excellence, security, reliability, performance, cost, sustainability) and track improvements.
+CK: Name the six pillars. || Operational excellence, security, reliability, performance efficiency, cost optimisation, sustainability.
+X: 6 pillars: ops excellence, security, reliability, performance, cost, sustainability. WA Tool + lenses.
+R: wa
+
+## Reliability and disaster recovery
+TAG: core
+L: S
+K: Reliability means recovering from failures and handling load. Disaster recovery (DR) strategies trade cost against **RTO** (how long to recover) and **RPO** (how much data may be lost).
+T: Strategy | RTO / RPO | Cost
+T: Backup and restore | Hours / hours | Lowest
+T: Pilot light | Tens of minutes / minutes | Core data replicated, little running
+T: Warm standby | Minutes / seconds-minutes | Scaled-down full copy running
+T: Multi-site active-active | Near zero | Highest
+H: Within a region: Multi-AZ for everything stateful, Auto Scaling, health checks.
+H: Across regions: S3 replication, DynamoDB global tables, Aurora Global Database, Route 53 failover.
+H: Quotas are a reliability concern: know the service limits and request increases before launch.
+H: Test recovery (game days); an untested backup is a hope, not a plan.
+S: I choose a DR strategy by the business RTO and RPO, use Multi-AZ inside a region and replication plus DNS failover across regions, watch quotas, and test recovery.
+CK: The business accepts 4 hours of downtime and 1 hour of data loss, at minimum cost. Which DR strategy? || Backup and restore (with backups at least hourly), possibly pilot light if restore takes too long.
+X: RTO (time) / RPO (data). Backup-restore → pilot light → warm standby → active-active. Multi-AZ, replication, Route 53 failover, quotas, game days.
+R: wa
+
+## Cost optimisation in practice
+TAG: core
+L: M
+K: Cloud cost is a design property. Make it visible (tags, Cost Explorer, budgets), remove waste, and buy smarter.
+H: Visibility: cost allocation tags (team, app, env) activated in billing; Cost Explorer and Cost Anomaly Detection.
+H: Waste: idle instances and databases, oversized tasks, old snapshots and images, unattached volumes and IPs, logs without retention, NAT data that could use gateway endpoints.
+H: Right-size: Compute Optimizer and Trusted Advisor recommendations; Graviton for better price-performance.
+H: Buy smarter: Savings Plans for steady use, Spot for interruptible work, S3 lifecycle and Intelligent-Tiering, DynamoDB on-demand vs provisioned by traffic shape.
+H: Architecture: serverless for spiky or low traffic, caching to cut database load, async batch work at off-peak.
+S: I make cost visible with tags, budgets and anomaly detection, remove waste, right-size with Compute Optimizer and Graviton, and use Savings Plans, Spot and storage lifecycles.
+CK: The bill doubled overnight and nobody knows why. Which two tools help first? || Cost Anomaly Detection (alerts with root cause) and Cost Explorer grouped by service and tag.
+X: Tags + Cost Explorer + Budgets + Anomaly Detection. Kill waste (idle, unattached, no log retention, NAT). Right-size, Graviton. Savings Plans, Spot, lifecycle.
+R: cost
+
+## Performance and sustainability choices
+TAG: core
+L: M
+K: Pick managed services and the right resource types, measure, and experiment. Efficient designs are usually also cheaper and greener.
+H: Managed and serverless services run at high utilisation, so you pay for (and power) less idle capacity.
+H: Graviton (Arm) instances and Lambda functions give better performance per watt and per dollar for most Java workloads.
+H: Data: keep only what you need (lifecycle, TTL), compress, choose efficient formats (Parquet for analytics).
+H: Region choice matters for latency; CloudFront brings content closer to users.
+S: I prefer managed and serverless services, Graviton, caching and edge delivery, and data lifecycles, which improve performance, cost and sustainability together.
+CK: Name two changes that improve both cost and sustainability for a Java service. || Move to Graviton instances or Lambda arm64; right-size or switch idle workloads to serverless (also lifecycle old data).
+X: Managed/serverless (high utilisation), Graviton/arm64, caching + CloudFront, right-size, data lifecycle + efficient formats.
+R: wa
+
+IQ: often : S : How do you design a highly available and cost-effective web app on AWS?
+IA: Stateless compute (ECS Fargate or Lambda) across at least two AZs behind an ALB or API Gateway, Aurora Multi-AZ or DynamoDB for data, ElastiCache and CloudFront for caching, SQS for async work, everything in IaC with alarms and tracing; costs controlled with tags, budgets, right-sizing, Graviton, Savings Plans for the baseline and lifecycle rules; DR chosen by RTO and RPO.
+IN: Which Well-Architected pillar is hardest to get right and why?
+
+QZ: pick : often : Which is NOT one of the six Well-Architected pillars?
+QO: Scalability || Reliability || Sustainability || Cost optimisation
+QF: Scalability is part of reliability and performance, not a pillar.
+QP: 1
+QZ: pick : often : Lowest-cost DR strategy with the longest recovery time?
+QO: Backup and restore || Pilot light || Warm standby || Multi-site active-active
+QF: Cost rises as RTO and RPO shrink.
+QP: 2
+QZ: pick : follow : Which tool alerts on unusual spend with likely causes?
+QO: AWS Cost Anomaly Detection || AWS Config || CloudTrail || X-Ray
+QF: Anomaly Detection uses machine learning on spend.
+QP: 3
+
+@ 14
+## AWS SDK for Java 2.x essentials
+TAG: often
+L: S
+K: The AWS SDK for Java 2.x gives one client per service (S3Client, DynamoDbClient, SqsClient…), built with builders, immutable request objects, sync and async variants, paginators and waiters.
+EX:
+```
+S3Client s3 = S3Client.builder()
+    .region(Region.AP_SOUTHEAST_1)
+    .httpClientBuilder(ApacheHttpClient.builder()
+        .maxConnections(100)
+        .connectionTimeout(Duration.ofSeconds(2)))
+    .overrideConfiguration(c -> c
+        .apiCallTimeout(Duration.ofSeconds(10))
+        .apiCallAttemptTimeout(Duration.ofSeconds(3)))
+    .build();
+
+// paginator: fetches every page lazily
+s3.listObjectsV2Paginator(r -> r.bucket("shop-invoices").prefix("2026/"))
+    .contents()
+    .forEach(o -> System.out.println(o.key() + " " + o.size()));
+
+// waiter: poll until a condition holds
+s3.waiter().waitUntilObjectExists(r -> r.bucket("shop-invoices").key("2026/11/o-1.pdf"));
+```
+H: Create clients once and share them (they are thread-safe and hold connection pools); close them on shutdown.
+H: HTTP clients: Apache (sync default), URLConnection (light), AWS CRT (fast, sync and async), Netty (async default).
+H: Async clients return CompletableFuture; S3 Transfer Manager with the CRT-based S3 client speeds up large transfers.
+H: Use the BOM (software.amazon.awssdk:bom) and depend only on the service modules you need.
+H: The SDK for Java 1.x reached end of support; new code uses 2.x (package software.amazon.awssdk).
+S: I build one shared, thread-safe SDK v2 client per service with explicit timeouts and pool sizes, use paginators and waiters, async or CRT clients for heavy I/O, and the BOM for versions.
+CK: Why not create a new S3Client for every request? || Clients are expensive (thread pools, connection pools, credential loading) and thread-safe; create once and reuse.
+X: SDK v2: one client per service (builder, region, httpClient, apiCallTimeout/attemptTimeout). Reuse + close. Paginators, waiters, async (CompletableFuture), CRT, BOM. v1 is end of support.
+R: sdkj
+
+## Retries, timeouts and errors in the SDK
+TAG: core
+L: S
+K: The SDK retries throttling and transient errors with exponential backoff and jitter by default. Set timeouts explicitly and handle the service exceptions it throws.
+H: Retry modes: standard (default), adaptive (also rate-limits the client when throttled), legacy. Configure attempts per client.
+H: Timeouts: apiCallAttemptTimeout (one try) and apiCallTimeout (all tries) stop a hanging call from blocking threads.
+H: Exceptions: SdkServiceException (the service answered with an error: statusCode(), awsErrorDetails().errorCode()), with service-specific subclasses like ConditionalCheckFailedException; SdkClientException (no valid response: network, timeout, credentials).
+H: Idempotency: retried writes may run twice; use idempotency tokens (many APIs have ClientToken), conditional writes, or deduplication.
+EX:
+```
+try
+{
+    orders.putItem(PutItemEnhancedRequest.builder(Order.class)
+        .item(order)
+        .conditionExpression(Expression.builder().expression("attribute_not_exists(pk)").build())
+        .build());
+}
+catch (ConditionalCheckFailedException e)
+{
+    log.info("order {} already exists, ignoring duplicate", order.getPk());
+}
+catch (DynamoDbException e)
+{
+    log.error("dynamodb error {} ({})", e.awsErrorDetails().errorCode(), e.statusCode(), e);
+    throw e;
+}
+```
+S: I rely on the SDK's backoff with jitter, set attempt and total timeouts, catch specific service exceptions, and make writes idempotent so retries are safe.
+CK: What is the difference between SdkServiceException and SdkClientException? || Service: AWS returned an error response (status code, error code). Client: no valid response reached you (network, timeout, credentials, configuration).
+X: Default retries = exponential backoff + jitter (standard/adaptive). apiCallAttemptTimeout + apiCallTimeout. SdkServiceException (status, errorCode) vs SdkClientException. Idempotent writes.
+R: sdkj
+
+## Spring Cloud AWS
+TAG: often
+L: S
+V: Spring Cloud AWS 3
+K: **Spring Cloud AWS** connects Spring Boot to AWS services: auto-configured SDK v2 clients, `S3Template`, `SqsTemplate` and `@SqsListener`, `SnsTemplate`, DynamoDbTemplate, and loading configuration from Parameter Store and Secrets Manager.
+EX:
+```
+# application.yaml
+spring:
+  cloud:
+    aws:
+      region:
+        static: ap-southeast-1
+  config:
+    import:
+      - "aws-parameterstore:/config/orders/"
+      - "aws-secretsmanager:prod/orders/db"
+```
+XE: Java
+```
+@Service
+class InvoiceStore
+{
+    private final S3Template s3;
+
+    InvoiceStore(S3Template s3)
+    {
+        this.s3 = s3;
+    }
+
+    void save(String orderId, InputStream pdf)
+    {
+        s3.upload("shop-invoices", "invoices/" + orderId + ".pdf", pdf);
+    }
+}
+```
+H: Credentials and region come from the default chains, so the same app runs locally with an SSO profile and in AWS with its role.
+H: Parameters under /config/orders/ map to properties (/config/orders/server.port → server.port); secrets with JSON become properties too.
+H: Use the Spring Cloud AWS BOM version that matches your Spring Boot version.
+S: I use Spring Cloud AWS to auto-configure SDK clients, templates and SQS listeners, and to import configuration and secrets from Parameter Store and Secrets Manager at start-up.
+CK: How does a Spring Boot app read its database password from Secrets Manager without custom code? || spring.config.import with aws-secretsmanager:<secret name>; the secret's JSON keys become properties.
+X: Starters + BOM. S3Template, SqsTemplate/@SqsListener, SnsTemplate, DynamoDbTemplate. spring.config.import aws-parameterstore: / aws-secretsmanager:. Default creds/region chain.
+R: sca
+
+## Testing against AWS locally
+TAG: core
+L: S
+K: Test AWS integrations without an account (or a bill) using emulators in Testcontainers, then run a smaller set of tests against a real dev account.
+EX:
+```
+@Testcontainers
+class InvoiceStoreTest
+{
+    @Container
+    static LocalStackContainer localstack = new LocalStackContainer(DockerImageName.parse("localstack/localstack"))
+        .withServices(LocalStackContainer.Service.S3);
+
+    @Test
+    void uploadsInvoice()
+    {
+        S3Client s3 = S3Client.builder()
+            .endpointOverride(localstack.getEndpoint())
+            .region(Region.of(localstack.getRegion()))
+            .credentialsProvider(StaticCredentialsProvider.create(
+                AwsBasicCredentials.create(localstack.getAccessKey(), localstack.getSecretKey())))
+            .forcePathStyle(true)
+            .build();
+        s3.createBucket(r -> r.bucket("shop-invoices"));
+        new InvoiceStore(s3).save("o-1", new ByteArrayInputStream("pdf".getBytes()));
+        assertThat(s3.headObject(r -> r.bucket("shop-invoices").key("invoices/o-1.pdf")).contentLength()).isEqualTo(3);
+    }
+}
+```
+H: Options: LocalStack (many services; check its current licence and image terms), DynamoDB Local, ElasticMQ for SQS, MinIO for S3-compatible storage.
+H: Spring Boot: @ServiceConnection or dynamic properties point Spring Cloud AWS at the container endpoints.
+H: Emulators are not AWS: verify IAM, quotas and service behaviour in a real dev account before production.
+S: I test AWS code with Testcontainers emulators (LocalStack, DynamoDB Local) using endpoint overrides, and confirm with a few integration tests in a real dev account.
+CK: Which client setting points the SDK at an emulator? || endpointOverride (plus fake static credentials, the region and path-style access for S3).
+X: Testcontainers + LocalStack / DynamoDB Local / ElasticMQ. endpointOverride + static fake creds + forcePathStyle. Real dev account for IAM and limits.
+R: sdkj
+
+## Observability for Java on AWS
+TAG: core
+L: S
+K: Make every Java service observable the same way: JSON logs with correlation ids, metrics, traces and health endpoints, all landing in CloudWatch (or your observability platform).
+T: Need | Lambda | ECS / EC2 (Spring Boot)
+T: Structured logs | Powertools Logging (adds request id, cold start) | logstash-logback-encoder or Boot structured logging (ECS/Logstash/GELF formats)
+T: Metrics | Powertools Metrics (EMF) | Micrometer with the CloudWatch registry or OTLP
+T: Traces | Active tracing + Powertools Tracing or ADOT layer | ADOT Java agent or Micrometer Tracing with OTLP
+T: Idempotency | Powertools Idempotency (DynamoDB) | Your own keys and conditional writes
+T: Health | n/a | Actuator liveness and readiness
+H: Spring Boot 3.4+ supports structured logging formats natively (`logging.structured.format.console=ecs`).
+H: Correlation: propagate the trace id into logs (MDC) so a log line links to its trace.
+S: I standardise Java observability on AWS: structured JSON logs with trace ids, Micrometer or Powertools metrics, OpenTelemetry traces through ADOT, and Actuator health endpoints.
+CK: What does Powertools Idempotency give a Lambda handler? || It stores a hash of each request in DynamoDB and returns the saved result for duplicates, so retries do not repeat side effects.
+X: Lambda: Powertools (Logging, Metrics EMF, Tracing, Idempotency). Spring: structured logs, Micrometer CloudWatch/OTLP, ADOT agent, Actuator probes. Trace id in MDC.
+R: powertools
+
+## Running the JVM well on AWS
+TAG: core
+L: S
+K: The same Java code can be fast and cheap or slow and expensive depending on JVM choices. Tune for containers, start-up and architecture.
+H: JDK: Amazon Corretto (free, long-term support, used inside AWS), available for x86 and Arm.
+H: Containers: -XX:MaxRAMPercentage (75% is a common start), set task memory with room for metaspace, threads and direct buffers; container-aware JVMs read cgroup limits.
+H: Arm: Graviton instances, Fargate ARM64 and Lambda arm64 usually give better price-performance; build multi-arch images.
+H: Start-up: SnapStart (Lambda), CRaC (checkpoint/restore), class data sharing (AppCDS), Spring AOT, GraalVM native images for the fastest start.
+H: Concurrency: virtual threads (Java 21) for blocking I/O-heavy services; size HTTP and database pools to downstream limits.
+S: I run Corretto on Graviton where possible, size containers with MaxRAMPercentage and headroom, speed up start-up with SnapStart, CRaC, CDS or native images where it matters, and use virtual threads for I/O-heavy code.
+CK: A Spring Boot task with 1 GB memory and -Xmx1g keeps getting OOM-killed. Why, and fix? || Heap alone fills the limit; metaspace, threads and buffers push past it. Use MaxRAMPercentage around 75% or raise task memory.
+X: Corretto. MaxRAMPercentage ~75% + headroom. Graviton/arm64 multi-arch. SnapStart, CRaC, AppCDS, Spring AOT, GraalVM native. Virtual threads; pools sized to limits.
+R: corretto
+
+IQ: often : S : How do you use the AWS SDK for Java well in a Spring Boot service?
+IA: One shared client per service (via Spring Cloud AWS or a @Bean), credentials and region from the default chains, explicit attempt and total timeouts, standard or adaptive retries with backoff, batch and paginated calls, async or CRT clients for heavy I/O, specific exception handling and idempotent writes, tested with Testcontainers emulators.
+IN: How would you handle throttling from DynamoDB?
+
+IQ: follow : M : What does Spring Cloud AWS add on top of the SDK?
+IA: Auto-configured clients from properties, higher-level templates (S3Template, SqsTemplate, SnsTemplate, DynamoDbTemplate), annotation-driven SQS listeners with acknowledgement on success, and loading configuration and secrets from Parameter Store and Secrets Manager through spring.config.import.
+IN: How do you test an @SqsListener?
+
+QZ: pick : often : How often should you create an S3Client in a service?
+QO: Once, then reuse it (it is thread-safe) || Once per request || Once per thread || Once per bucket
+QF: Clients hold pools and credentials; reuse them.
+QP: 1
+QZ: pick : often : An AWS call hangs and ties up threads. Which SDK settings fix it?
+QO: apiCallAttemptTimeout and apiCallTimeout || A larger heap || Disabling retries only || A new client per call
+QF: Explicit timeouts bound each attempt and the whole call.
+QP: 2
+QZ: pick : follow : How does Spring Cloud AWS load a secret as properties?
+QO: spring.config.import with aws-secretsmanager: || @Value("${aws.secret}") alone || A bootstrap.yml with the password || An S3 bucket of properties
+QF: Config import reads the secret at start-up.
+QP: 3
+QZ: pick : often : Which setting points the SDK at LocalStack in a test?
+QO: endpointOverride || region only || apiCallTimeout || httpClientBuilder
+QF: Override the endpoint (with fake credentials).
+QP: 4
+QZ: pick : follow : A container with 1 GB memory and -Xmx1g is OOM-killed. Fix?
+QO: Use MaxRAMPercentage (about 75%) or more task memory || Add more CPU || Use Spot || Turn off GC logging
+QF: Heap is not the only memory the JVM uses.
+QP: 6
+
+LA: Security group || Network ACL
+LD: Stateful, allow-only, on each network interface. || Stateless, allow and deny, numbered rules, on a subnet.
+LH: SG = per instance, stateful; NACL = per subnet, stateless.
+LQ: Block a malicious IP range for a whole subnet || Network ACL || Security group
+
+LA: SQS || SNS
+LD: Queue: consumers poll; one copy is processed and deleted; buffers work. || Topic: pushes a copy to every subscriber at once.
+LH: SQS pulls and buffers; SNS pushes and fans out.
+LQ: Deliver one event to five independent services || SNS || SQS
+
+LA: SQS Standard || SQS FIFO
+LD: Nearly unlimited throughput, at-least-once, best-effort order. || Strict order per message group, deduplication, lower throughput, name ends in .fifo.
+LH: FIFO when order or no-duplicates matters.
+LQ: Bank transactions for one account must be processed in order || SQS FIFO || SQS Standard
+
+LA: RDS Multi-AZ || Read replica
+LD: Synchronous standby in another AZ for automatic failover. || Asynchronous copy for read scaling; may lag.
+LH: Multi-AZ = availability; replica = read scale.
+LQ: Survive the loss of the primary's AZ automatically || RDS Multi-AZ || Read replica
+
+LA: ECS task role || Task execution role
+LD: Permissions for your application code in the container. || Permissions for ECS to pull images, write logs and fetch secrets.
+LH: Task role = your app; execution role = ECS's chores.
+LQ: The container cannot pull its image from ECR || Task execution role || ECS task role
+
+LA: Secrets Manager || Parameter Store
+LD: Secrets with built-in rotation, replication, per-secret cost. || Configuration hierarchies and SecureString values; standard tier free; no rotation.
+LH: Rotate → Secrets Manager; configure → Parameter Store.
+LQ: Feature-independent config like /shop/prod/page-size || Parameter Store || Secrets Manager
+
+LA: ALB || NLB
+LD: Layer 7: HTTP paths, hosts, headers, auth, WAF. || Layer 4: TCP/UDP, static IPs, extreme throughput.
+LH: ALB reads HTTP; NLB moves packets.
+LQ: Clients need a fixed IP address to allow-list || NLB || ALB
+
+LA: Reserved concurrency || Provisioned concurrency
+LD: Guarantees and caps how many instances a function can run. || Keeps a number of environments initialised to avoid cold starts (paid while idle).
+LH: Reserved = limit; provisioned = warm.
+LQ: Stop a function from overwhelming a fragile database || Reserved concurrency || Provisioned concurrency
+
+LA: Gateway endpoint || Interface endpoint
+LD: Route-table target for S3 and DynamoDB only; free. || PrivateLink network interface with a private IP for many services; hourly + per-GB cost.
+LH: Gateway for S3/DynamoDB; interface for the rest.
+LQ: Private access to Secrets Manager from a private subnet || Interface endpoint || Gateway endpoint
+
+LA: CloudWatch || CloudTrail
+LD: Performance and health: metrics, logs, alarms, dashboards. || Audit: who made which API call, when and from where.
+LH: CloudWatch watches the app; CloudTrail records the callers.
+LQ: Find who changed a security group rule || CloudTrail || CloudWatch
+
+LA: Kinesis Data Streams || Amazon Data Firehose
+LD: Ordered, replayable stream you process with your own consumers. || Managed delivery of streaming data into S3, Redshift, OpenSearch and more.
+LH: Streams to process; Firehose to deliver.
+LQ: Land clickstream data in S3 with no code || Amazon Data Firehose || Kinesis Data Streams
+
+LA: DynamoDB Query || DynamoDB Scan
+LD: Reads items by partition key (and sort key condition); efficient. || Reads the whole table or index, then filters; slow and expensive.
+LH: Design keys so you can Query.
+LQ: Get all orders for customer c-17 || Query || Scan

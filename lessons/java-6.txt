@@ -1,0 +1,828 @@
+// Java deck additions (2026-11-12): interview questions with model answers (IQ), code drills (DR), extra examples (XE).
+// AT: n re-opens point n of the current chapter. Append new blocks at the end of a chapter section.
+
+@ 0
+AT: 12
+IQ: often : M : Explain polymorphism with an example from your own code.
+IA: One reference type, many behaviours: the method that runs is chosen by the object's real class at run time (overriding). Overloading is the compile-time form.
+IE: Example: a `PaymentMethod` interface with `CardPayment` and `WalletPayment`; the checkout code calls `pay()` and never checks the type.
+IE: It works through dynamic dispatch on instance methods only. Fields, static methods and private methods are not polymorphic.
+IE: The benefit is the open/closed principle: add a new payment type without touching the caller.
+IN: What is the difference between overloading and overriding?
+IN: Can you override a static method?
+
+AT: 1
+IQ: often : M : What happens if you override equals() but not hashCode()?
+IA: Equal objects can land in different hash buckets, so `HashMap` and `HashSet` stop working: lookups miss and duplicates are stored.
+IE: Contract: equal objects must have equal hash codes. The reverse is not required.
+IE: Use the same fields in both methods; `Objects.equals` and `Objects.hash` or a record do it for you.
+IE: Keys should be immutable. If a field used in `hashCode` changes while the object is in a map, the entry is lost.
+IN: Why are equals and hashCode tricky for JPA entities?
+DR: out : `Key` overrides equals() only.
+DC:
+```
+class Key {
+    final String id;
+    Key(String id) {
+        this.id = id;
+    }
+    @Override public boolean equals(Object o) {
+        return o instanceof Key k && k.id.equals(id);
+    }
+}
+// in main:
+Set<Key> s = new HashSet<>();
+s.add(new Key("a"));
+s.add(new Key("a"));
+System.out.println(s.size() + " " + s.contains(new Key("a")));
+```
+DO: 2 false || 1 true || 2 true || 1 false
+DF: Without `hashCode`, each object keeps its identity hash, so the set looks in a different bucket and never calls `equals`.
+DR: write : Write `equals` and `hashCode` for `class Money { final BigDecimal amount; final String currency; }`.
+DS:
+```
+@Override public boolean equals(Object o) {
+    if (this == o) return true;
+    if (!(o instanceof Money m)) return false;
+    return amount.compareTo(m.amount) == 0 && currency.equals(m.currency);
+}
+@Override public int hashCode() {
+    return Objects.hash(amount.stripTrailingZeros(), currency);
+}
+```
+DF: `BigDecimal.equals` treats 1.10 and 1.1 as different, so compare with `compareTo` and hash the stripped value to keep the two methods consistent.
+
+AT: 3
+IQ: often : M : Why is String immutable in Java?
+IA: So strings can be shared safely: the string pool, cached hash codes, thread safety, and security for values such as class names, file paths and credentials.
+IE: **Pool:** literals with the same content share one object; that is only safe if nobody can change it.
+IE: **Hash caching:** the hash is computed once, which makes String a fast map key.
+IE: **Security and threads:** a validated value cannot be changed afterwards, and no synchronisation is needed.
+IN: How many objects does `new String("a")` create?
+IN: String vs StringBuilder vs StringBuffer?
+DR: out : Pool and identity.
+DC:
+```
+String a = "hi";
+String b = new String("hi");
+String c = b.intern();
+System.out.println((a == b) + " " + (a == c) + " " + a.equals(b));
+```
+DO: false true true || true true true || false false true || false true false
+DF: `new String` always makes a new heap object. `intern()` returns the pooled instance, which is the literal `a`.
+
+AT: 2
+DR: out : Java is pass-by-value.
+DC:
+```
+static void change(List<String> l, String s) {
+    l.add("x");
+    l = new ArrayList<>();
+    l.add("y");
+    s = s + "!";
+}
+// in main:
+List<String> list = new ArrayList<>(List.of("a"));
+String str = "hi";
+change(list, str);
+System.out.println(list + " " + str);
+```
+DO: [a, x] hi || [y] hi! || [a, x] hi! || [a] hi
+DF: The method gets copies of the references. Mutating the shared list is visible to the caller; reassigning the parameters is not.
+
+AT: 5
+IQ: follow : S : How do you make a class immutable when it holds a List or a Date?
+IA: Final class, private final fields, no setters, and defensive copies of mutable components on the way in and on the way out.
+IE: Copy in the constructor: `this.items = List.copyOf(items)`. It also rejects nulls.
+IE: Return an unmodifiable view or a copy from the getter. Prefer immutable types (`LocalDate`, `Instant`) to `Date`.
+IE: A record gives final fields but does not copy collections for you: do it in the compact constructor.
+IN: Is an unmodifiable list the same as an immutable list?
+DR: bug : This "immutable" class can be changed from outside. Fix it.
+DC:
+```
+public final class Order {
+    private final List<String> items;
+    public Order(List<String> items) {
+        this.items = items;
+    }
+    public List<String> getItems() {
+        return items;
+    }
+}
+```
+DS:
+```
+public final class Order {
+    private final List<String> items;
+    public Order(List<String> items) {
+        this.items = List.copyOf(items);
+    }
+    public List<String> getItems() {   // already unmodifiable
+        return items;
+    }
+}
+```
+DF: Two leaks: the caller keeps a reference to the list passed in, and the getter hands the internal list out. `List.copyOf` closes both.
+
+AT: 6
+IQ: often : M : Abstract class or interface: how do you choose?
+IA: Interface for a capability that unrelated classes can implement; abstract class when subclasses share state or a partial implementation.
+IE: A class extends one class but implements many interfaces.
+IE: Interfaces can have default, static and private methods since Java 8 and 9, but no instance fields and no constructors.
+IE: Typical design: an interface for the contract plus an abstract skeleton class for shared code (template method).
+IN: What happens when two interfaces define the same default method?
+
+AT: 7
+DR: out : Overload resolution with null.
+DC:
+```
+class Printer {
+    void show(Object o) {
+        System.out.print("Object");
+    }
+    void show(String s) {
+        System.out.print("String");
+    }
+}
+// in main:
+new Printer().show(null);
+```
+DO: String || Object || It does not compile || NullPointerException
+DF: The compiler picks the most specific applicable overload; String is more specific than Object. Add `show(Integer)` and the call becomes ambiguous.
+
+@ 1
+AT: 1
+IQ: often : M : What is a functional interface, and which ones do you use most?
+IA: An interface with exactly one abstract method, so a lambda or method reference can implement it. `@FunctionalInterface` makes the compiler enforce that.
+IE: `Function<T,R>` transforms, `Predicate<T>` tests, `Consumer<T>` accepts, `Supplier<T>` provides, `BiFunction`, `UnaryOperator`, `BinaryOperator`.
+IE: Default and static methods do not count towards the single abstract method.
+IE: Lambdas capture only effectively final local variables.
+IN: Lambda vs anonymous inner class: what does `this` refer to in each?
+
+AT: 2
+IQ: follow : M : What is the difference between orElse and orElseGet?
+IA: `orElse(x)` always evaluates `x`, even when a value is present. `orElseGet(supplier)` calls the supplier only when the Optional is empty.
+IE: It matters when the fallback is expensive or has side effects (a database call, creating an object).
+IE: Do not use Optional for fields or parameters; it is meant for return values.
+IN: When would you use `orElseThrow`?
+DR: out : Eager vs lazy fallback.
+DC:
+```
+static String def() {
+    System.out.print("D ");
+    return "def";
+}
+// in main:
+String a = Optional.of("val").orElse(def());
+String b = Optional.of("val").orElseGet(() -> def());
+System.out.println(a + b);
+```
+DO: D valval || valval || D D valval || D defdef
+DF: `orElse(def())` runs `def()` before the call, value present or not. The supplier in `orElseGet` is never invoked here.
+
+@ 2
+AT: 2
+IQ: often : M : When would you use a record, and what are its limits?
+IA: For transparent, immutable data carriers: DTOs, map keys, query results. You get the constructor, accessors, `equals`, `hashCode` and `toString` from one line.
+IE: Limits: implicitly final, cannot extend a class, no extra instance fields, fields are final.
+IE: Validate in a compact constructor. Mutable components still need defensive copies.
+IE: Not for JPA entities: they need a no-arg constructor, mutable state and proxies. Fine as projections and embeddables in newer Hibernate.
+IN: How do records work with pattern matching?
+XE: Compact constructor
+```
+record Money(BigDecimal amount, String currency) {
+    Money {                                   // compact constructor: no parameter list
+        Objects.requireNonNull(currency);
+        if (amount.signum() < 0) throw new IllegalArgumentException("negative");
+        amount = amount.setScale(2, RoundingMode.HALF_EVEN);   // adjust the parameter
+    }                                         // fields are assigned after this block
+    static Money php(String v) {
+        return new Money(new BigDecimal(v), "PHP");
+    }
+}
+```
+
+AT: 4
+IQ: follow : S : What problem do sealed classes solve?
+IA: They let the author list every permitted subtype, so the compiler knows the hierarchy is closed and can check a switch for completeness.
+IE: A `switch` over a sealed type needs no `default`; adding a subtype turns every incomplete switch into a compile error.
+IE: Permitted subtypes must be `final`, `sealed` or `non-sealed`.
+IE: Sealed interfaces with records model "one of these shapes" data, like a result type: `Success` or `Failure`.
+IN: Sealed class vs enum?
+
+@ 3
+AT: 1
+IQ: often : M : How does HashMap work internally?
+IA: It is an array of buckets. `hashCode()` (spread by XOR-ing the high bits) picks the bucket; `equals()` finds the entry inside it.
+IE: `index = (n - 1) & hash`, which is why the capacity is always a power of two.
+IE: Collisions form a linked list; in Java 8+ a bucket with 8 or more entries (and table size at least 64) becomes a red-black tree, so the worst case is O(log n).
+IE: When size passes capacity × load factor (0.75) the table doubles and entries are redistributed.
+IE: One null key is allowed. It is not thread-safe.
+IN: Why must the capacity be a power of two?
+IN: What happens if two threads put into the same HashMap?
+IQ: follow : S : Why is the default load factor 0.75, and what does resizing cost?
+IA: 0.75 balances memory against collision chains. A resize allocates a table twice the size and moves every entry: O(n), so size the map up front when you know the count.
+IE: `new HashMap<>(expected / 0.75 + 1)`, or `HashMap.newHashMap(expected)` in Java 19+.
+IE: During a resize each bucket splits into two: an entry stays at index i or moves to i + oldCapacity, decided by one hash bit.
+IN: Before Java 8, what could a concurrent resize do? (an infinite loop in the bucket list)
+XE: Custom key
+```
+record Sku(String code, int size) {}             // equals and hashCode from the components
+
+Map<Sku, Integer> stock = new HashMap<>();
+stock.put(new Sku("TEE", 2), 10);
+stock.get(new Sku("TEE", 2));                    // 10: a different object, but equal
+```
+XE: Bad hashCode
+```
+class Bad {
+    final int id;
+    Bad(int id) {
+        this.id = id;
+    }
+    @Override public boolean equals(Object o) {
+        return o instanceof Bad b && b.id == id;
+    }
+    @Override public int hashCode() {   // legal, but every key shares one bucket
+        return 1;
+    }
+}
+// 100,000 puts still work, but every lookup searches one overloaded bucket (slow unless the key is Comparable)
+```
+XE: Counting
+```
+Map<String, Integer> freq = new HashMap<>();
+for (String w : words) freq.merge(w, 1, Integer::sum);
+
+Map<String, List<Order>> byCustomer = new HashMap<>();
+byCustomer.computeIfAbsent(o.customer(), k -> new ArrayList<>()).add(o);
+```
+DR: out : Null keys.
+DC:
+```
+Map<String, Integer> m = new HashMap<>();
+m.put(null, 1);
+m.put(null, 2);
+System.out.println(m.size() + " " + m.get(null));
+```
+DO: 1 2 || 2 2 || 1 1 || NullPointerException
+DF: HashMap allows one null key (bucket 0); the second put replaces the value. `Hashtable` and `ConcurrentHashMap` reject null keys.
+DR: write : Count how often each word appears in a `List<String>` using a HashMap.
+DS:
+```
+Map<String, Integer> freq = new HashMap<>();
+for (String w : words) {
+    freq.merge(w, 1, Integer::sum);
+}
+// with streams:
+Map<String, Long> f2 = words.stream()
+        .collect(Collectors.groupingBy(w -> w, Collectors.counting()));
+```
+DF: `merge` replaces the get, null-check and put sequence.
+
+AT: 3
+IQ: often : M : ArrayList or LinkedList: when would you pick each?
+IA: ArrayList almost always. It is a contiguous array: O(1) random access, amortised O(1) append, and friendly to CPU caches.
+IE: LinkedList has O(1) insert and remove only once you already hold the node; reaching it is O(n), and every element costs an extra object.
+IE: For a queue or stack use `ArrayDeque`, which beats LinkedList too.
+IN: How does ArrayList grow? (by about 1.5 times, copying the array)
+
+AT: 4
+DR: out : Removing inside a for-each loop.
+DC:
+```
+List<Integer> l = new ArrayList<>(List.of(1, 2, 3));
+for (Integer i : l) {
+    if (i == 2) l.remove(i);
+}
+System.out.println(l);
+```
+DO: [1, 3] || ConcurrentModificationException || [1, 2, 3] || [1, 2]
+DF: A trap: removing the second-to-last element makes `hasNext()` false (cursor equals the new size), so the loop ends before the iterator checks for modification. Remove any other element and it throws. Use `removeIf`.
+DR: bug : This throws ConcurrentModificationException. Fix it.
+DC:
+```
+for (Order o : orders) {
+    if (o.isCancelled()) orders.remove(o);
+}
+```
+DS:
+```
+orders.removeIf(Order::isCancelled);
+
+// or with an explicit iterator
+for (Iterator<Order> it = orders.iterator(); it.hasNext(); ) {
+    if (it.next().isCancelled()) it.remove();
+}
+```
+DF: Only the iterator's own `remove` keeps its modification count in sync.
+
+AT: 5
+IQ: often : S : How does ConcurrentHashMap stay thread-safe without locking the whole map?
+IA: Reads take no lock. Writes lock only the bucket they touch (CAS for an empty bucket, `synchronized` on the bucket's first node otherwise), so different buckets are updated in parallel.
+IE: Java 7 used 16 lock segments; Java 8 moved to per-bucket locking.
+IE: Iterators are weakly consistent: they never throw ConcurrentModificationException and may miss recent updates.
+IE: Null keys and values are not allowed, so `get` returning null always means "absent".
+IE: A single call is atomic; a sequence of calls is not. Use `computeIfAbsent`, `merge`, `putIfAbsent`.
+IN: ConcurrentHashMap vs `Collections.synchronizedMap`?
+IN: Why is `size()` only an estimate under concurrent updates?
+DR: bug : Two threads run this and counts are lost. Fix it without adding a lock.
+DC:
+```
+ConcurrentHashMap<String, Integer> hits = new ConcurrentHashMap<>();
+
+void record(String page) {
+    if (!hits.containsKey(page)) hits.put(page, 0);
+    hits.put(page, hits.get(page) + 1);
+}
+```
+DS:
+```
+void record(String page) {
+    hits.merge(page, 1, Integer::sum);
+}
+```
+DF: Each call is atomic, but check-then-act and read-modify-write sequences are not. `merge` does the whole update atomically for that key.
+
+AT: 10
+DR: write : Sort `List<Employee>` by department, then by salary from highest to lowest, then by name.
+DS:
+```
+employees.sort(Comparator.comparing(Employee::dept)
+        .thenComparing(Employee::salary, Comparator.reverseOrder())
+        .thenComparing(Employee::name));
+```
+DF: Reverse only one key by passing a comparator to `thenComparing`. Calling `.reversed()` at the end would flip the whole chain.
+
+@ 4
+AT: 1
+IQ: follow : S : What is type erasure, and what can't you do because of it?
+IA: Generic type arguments exist only at compile time. The compiler checks them, inserts casts, and the bytecode sees `List`, not `List<String>`.
+IE: You cannot write `new T()`, `new T[]`, `instanceof List<String>`, or overload on `List<String>` vs `List<Integer>`.
+IE: Workarounds: pass a `Class<T>` token, or a super type token such as Jackson's `TypeReference`.
+IE: It was chosen so generic code stays compatible with pre-Java 5 libraries.
+IN: What is a bridge method?
+
+AT: 2
+IQ: often : S : Explain PECS.
+IA: Producer Extends, Consumer Super. Use `? extends T` when you only read T values from a structure, and `? super T` when you only write T values into it.
+IE: `List<? extends Number>`: you can get a Number, but not add (the real element type is unknown).
+IE: `List<? super Integer>`: you can add an Integer, but a read gives Object.
+IE: Example: `Collections.copy(List<? super T> dest, List<? extends T> src)`.
+IN: Why is `List<Integer>` not a `List<Number>`?
+
+@ 5
+AT: 1
+DR: out : When is the source read?
+DC:
+```
+List<String> names = new ArrayList<>(List.of("a", "b"));
+Stream<String> st = names.stream().filter(n -> !n.equals("a"));
+names.add("c");
+System.out.println(st.toList());
+```
+DO: [b, c] || [b] || ConcurrentModificationException || [a, b, c]
+DF: A stream binds to its source when the terminal operation starts, so the element added before `toList()` is included.
+
+AT: 2
+DR: write : From `List<String> names`, build a map from first letter to the number of names starting with it, sorted by letter.
+DS:
+```
+Map<Character, Long> byLetter = names.stream()
+        .collect(Collectors.groupingBy(n -> n.charAt(0), TreeMap::new, Collectors.counting()));
+```
+DF: The three-argument `groupingBy` takes a map factory; `TreeMap::new` gives sorted keys.
+XE: partitioningBy, toMap
+```
+Map<Boolean, List<Order>> paid = orders.stream()
+        .collect(Collectors.partitioningBy(Order::isPaid));          // always has both keys
+
+Map<String, BigDecimal> totalByCustomer = orders.stream()
+        .collect(Collectors.toMap(Order::customer, Order::total, BigDecimal::add));   // merge duplicates
+
+Map<String, List<String>> skusByCustomer = orders.stream()
+        .collect(Collectors.groupingBy(Order::customer,
+                 Collectors.mapping(Order::sku, Collectors.toList())));
+```
+
+AT: 3
+IQ: often : M : What is the difference between map and flatMap?
+IA: `map` turns each element into exactly one result. `flatMap` turns each element into a stream of results and flattens them into one stream.
+IE: `orders.stream().map(Order::items)` gives a `Stream<List<Item>>`; `flatMap(o -> o.items().stream())` gives a `Stream<Item>`.
+IE: The same idea applies to `Optional.flatMap` (avoids `Optional<Optional<T>>`) and `CompletableFuture.thenCompose`.
+IN: What does `reduce` need to work on a parallel stream?
+DR: write : Given `List<Order>` where each order has `List<Item> items()` and each item a `name()`, return the distinct item names in alphabetical order.
+DS:
+```
+List<String> names = orders.stream()
+        .flatMap(o -> o.items().stream())
+        .map(Item::name)
+        .distinct()
+        .sorted()
+        .toList();
+```
+DF: `flatMap` flattens the nested lists first; the rest is an ordinary pipeline.
+
+AT: 4
+IQ: follow : S : When would you NOT use a parallel stream?
+IA: Almost always in server code. It only pays for large, CPU-bound, independent work on a splittable source, and it shares one common pool with everything else in the JVM.
+IE: Blocking I/O inside a parallel stream starves the common ForkJoinPool for the whole application.
+IE: Small collections, cheap operations, `LinkedList` or `iterate` sources: the splitting overhead costs more than it saves.
+IE: Shared mutable state in lambdas gives race conditions; ordering operations (`limit`, `findFirst`) get expensive.
+IE: In a web app each request already has a thread; parallelism inside a request steals CPU from other requests.
+IN: How would you run parallel I/O calls instead? (an executor with CompletableFuture, or virtual threads)
+
+@ 6
+AT: 1
+IQ: often : M : Checked vs unchecked exceptions: how do you decide which to throw?
+IA: Checked when the caller can reasonably recover and must be forced to think about it; unchecked for programming errors and conditions the caller cannot fix.
+IE: Checked: subclasses of `Exception` outside `RuntimeException`; the compiler enforces catch or declare.
+IE: Modern practice (Spring, most libraries) leans to unchecked exceptions, handled centrally.
+IE: Never swallow an exception, and never catch `Throwable` or `Error` in business code.
+IN: Why do lambdas and streams make checked exceptions awkward?
+
+AT: 3
+DR: out : finally after return.
+DC:
+```
+static int f() {
+    int x = 1;
+    try {
+        return x;
+    } finally {
+        x = 2;
+    }
+}
+// in main:
+System.out.println(f());
+```
+DO: 1 || 2 || It does not compile || 0
+DF: The return value is evaluated and saved before `finally` runs. Changing the local afterwards has no effect; a `return` inside `finally` would override it.
+
+AT: 2
+DR: bug : This leaks a connection when the query throws. Fix it.
+DC:
+```
+Connection c = dataSource.getConnection();
+PreparedStatement ps = c.prepareStatement(sql);
+ResultSet rs = ps.executeQuery();
+while (rs.next()) process(rs);
+rs.close();
+ps.close();
+c.close();
+```
+DS:
+```
+try (Connection c = dataSource.getConnection();
+     PreparedStatement ps = c.prepareStatement(sql);
+     ResultSet rs = ps.executeQuery()) {
+    while (rs.next()) process(rs);
+}
+```
+DF: try-with-resources closes all three in reverse order on every path, and keeps a close failure as a suppressed exception.
+
+AT: 4
+IQ: follow : S : How do you design exception handling for a REST service?
+IA: Throw meaningful domain exceptions where the problem is detected, translate them to HTTP in one place, log once, and return a consistent error body.
+IE: One `@RestControllerAdvice` maps exceptions to status codes: 400 validation, 404 not found, 409 conflict, 500 unexpected.
+IE: A stable error format (RFC 9457 problem details) with a code the client can act on; never leak stack traces.
+IE: Log at the boundary with a correlation id; do not log and rethrow at every layer.
+IE: Wrap low-level exceptions with context and keep the cause.
+IN: Which exceptions should trigger a retry?
+
+AT: 5
+DR: bug : What is wrong with this catch block?
+DC:
+```
+try {
+    Thread.sleep(1000);
+} catch (InterruptedException e) {
+    // ignore
+}
+```
+DS:
+```
+try {
+    Thread.sleep(1000);
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();     // restore the flag
+    return;                                 // and stop the work
+}
+```
+DF: Catching InterruptedException clears the interrupt flag. Swallowing it hides the cancellation request, so executors cannot shut the task down.
+
+@ 7
+AT: 1
+IQ: often : S : What does volatile guarantee, and what does it not?
+IA: Visibility and ordering: a write to a volatile field is seen by every later read in any thread. It does not make compound actions atomic.
+IE: Good for a flag written by one thread and read by others, or for safely publishing an immutable object.
+IE: `count++` on a volatile is still read, add, write: updates get lost. Use `AtomicInteger` or a lock.
+IE: It also establishes a happens-before edge, which is what makes double-checked locking correct.
+IN: volatile vs synchronized?
+IN: What is happens-before?
+DR: bug : Two threads call hit() and the total comes up short. Fix it.
+DC:
+```
+class Stats {
+    private volatile int hits;
+    void hit() {
+        hits++;
+    }
+    int get() {
+        return hits;
+    }
+}
+```
+DS:
+```
+class Stats {
+    private final AtomicInteger hits = new AtomicInteger();
+    void hit() {
+        hits.incrementAndGet();
+    }
+    int get() {
+        return hits.get();
+    }
+}
+```
+DF: `hits++` is three steps. `volatile` makes each step visible but not the group atomic. Under heavy contention prefer `LongAdder`.
+
+AT: 3
+DR: bug : This lazy singleton can hand out a half-built object. Fix it.
+DC:
+```
+class Config {
+    private static Config instance;
+    static Config get() {
+        if (instance == null) {
+            synchronized (Config.class) {
+                if (instance == null) instance = new Config();
+            }
+        }
+        return instance;
+    }
+}
+```
+DS:
+```
+class Config {
+    private static volatile Config instance;      // the fix
+    static Config get() { /* same double-checked code */ }
+}
+
+// simpler: the holder idiom, lazy and thread-safe by class initialisation
+class Config2 {
+    private static class Holder {
+        static final Config2 I = new Config2();
+    }
+    static Config2 get() {
+        return Holder.I;
+    }
+}
+```
+DF: Without `volatile` another thread may see a non-null reference before the constructor's writes are visible.
+
+AT: 4
+IQ: often : S : synchronized or ReentrantLock: when do you need the Lock?
+IA: Use `synchronized` by default: simpler, and released automatically. Use `ReentrantLock` when you need `tryLock`, a timeout, an interruptible wait, fairness, or several conditions.
+IE: A Lock must be released in `finally`; forgetting it blocks other threads forever.
+IE: Both are reentrant: the owning thread can acquire again.
+IE: With virtual threads before JDK 24, blocking inside `synchronized` pinned the carrier thread, another reason some code moved to locks.
+IN: What is a ReadWriteLock good for?
+
+AT: 6
+IQ: often : S : How would you avoid a deadlock between two transfers A→B and B→A?
+IA: Always acquire the locks in one global order, for example by account id. A circular wait is then impossible.
+IE: Deadlock needs four conditions; breaking the circular wait is the practical fix.
+IE: Alternatives: `tryLock` with a timeout and retry, or a single coarser lock if contention is low.
+IE: Confirm one in production with a thread dump: it prints "Found one Java-level deadlock".
+IN: What if the accounts live in different databases?
+IN: How would the database do it? (`SELECT … FOR UPDATE` in id order)
+DR: bug : transfer(a, b) and transfer(b, a) at the same time hang forever. Fix it.
+DC:
+```
+void transfer(Account from, Account to, long amt) {
+    synchronized (from) {
+        synchronized (to) {
+            from.debit(amt);
+            to.credit(amt);
+        }
+    }
+}
+```
+DS:
+```
+void transfer(Account from, Account to, long amt) {
+    Account first  = from.id() < to.id() ? from : to;
+    Account second = first == from ? to : from;
+    synchronized (first) {
+        synchronized (second) {
+            from.debit(amt);
+            to.credit(amt);
+        }
+    }
+}
+```
+DF: Both calls now lock the lower id first, so neither can hold one lock while waiting for the other.
+
+AT: 5
+IQ: follow : S : What is compare-and-swap, and where does Java use it?
+IA: An atomic CPU instruction: set a value only if it still equals the expected one. Atomic classes loop on it instead of taking a lock.
+IE: `AtomicInteger.incrementAndGet` reads, computes, then CAS; on failure it retries. No thread blocks.
+IE: Good under low to medium contention; under heavy contention retries burn CPU, so use `LongAdder` for counters.
+IE: ABA problem: the value changed and changed back; `AtomicStampedReference` adds a version.
+IN: Where else is CAS used? (ConcurrentHashMap, lock internals)
+
+AT: 9
+IQ: follow : S : What is the risk of ThreadLocal in an application server or thread pool?
+IA: Pool threads live for ever, so a value that is not removed leaks memory and can leak into the next request handled by that thread.
+IE: Always `remove()` in a `finally` block or a filter.
+IE: Classic bug: user or tenant context from one request visible in another.
+IE: With virtual threads prefer scoped values; millions of threads each with ThreadLocal copies are costly.
+IN: How does a security context or MDC reach an `@Async` thread?
+
+AT: 7
+DR: bug : Under load this returns wrong dates and sometimes throws. Fix it.
+DC:
+```
+class Dates {
+    private static final SimpleDateFormat FMT = new SimpleDateFormat("yyyy-MM-dd");
+    static String format(Date d) {
+        return FMT.format(d);
+    }
+}
+```
+DS:
+```
+class Dates {
+    private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    static String format(LocalDate d) {
+        return FMT.format(d);
+    }
+}
+```
+DF: `SimpleDateFormat` keeps mutable state and is not thread-safe. `DateTimeFormatter` is immutable, so one shared instance is fine.
+
+@ 8
+AT: 1
+IQ: often : S : Explain how ThreadPoolExecutor uses core size, queue and maximum size.
+IA: New tasks start threads up to the core size; after that they are queued; only when the queue is full are extra threads created up to the maximum; beyond that the rejection policy runs.
+IE: So with an unbounded queue the maximum size is never used.
+IE: `Executors.newFixedThreadPool` uses an unbounded queue: a slow consumer leads to OutOfMemoryError instead of back-pressure.
+IE: In production build the pool explicitly: bounded queue, named threads, a rejection policy such as `CallerRunsPolicy`.
+IN: How do you size a pool for I/O-bound work?
+IN: What happens to an exception thrown inside a submitted task?
+
+AT: 4
+IQ: often : S : thenApply vs thenCompose, and which thread runs the callback?
+IA: `thenApply` maps the result with a plain function; `thenCompose` chains another async call and flattens the nested future. Without the `Async` suffix the callback runs on whichever thread completes the previous stage.
+IE: `thenCombine` joins two independent futures; `allOf` waits for many.
+IE: `supplyAsync` without an executor uses the common ForkJoinPool; pass your own executor for blocking I/O.
+IE: Handle failures with `exceptionally` or `handle`, and add `orTimeout`.
+IN: What does `join()` throw compared with `get()`?
+DR: write : Call `userService.find(id)` and `orderService.recent(id)` in parallel on `executor`, and combine them into `new Profile(user, orders)` with a 2-second timeout.
+DS:
+```
+CompletableFuture<User> user =
+        CompletableFuture.supplyAsync(() -> userService.find(id), executor);
+CompletableFuture<List<Order>> orders =
+        CompletableFuture.supplyAsync(() -> orderService.recent(id), executor);
+
+Profile profile = user.thenCombine(orders, Profile::new)
+        .orTimeout(2, TimeUnit.SECONDS)
+        .join();
+```
+DF: Both calls start before either is awaited. `thenCombine` runs when both are done.
+XE: Errors and timeouts
+```
+CompletableFuture<Price> price = CompletableFuture
+        .supplyAsync(() -> pricing.quote(sku), executor)
+        .orTimeout(500, TimeUnit.MILLISECONDS)
+        .exceptionally(ex -> Price.fallback(sku));        // recover with a default
+
+CompletableFuture<Void> all = CompletableFuture.allOf(f1, f2, f3);
+all.join();                                               // then read f1.join(), f2.join() …
+```
+
+@ 9
+AT: 1
+IQ: often : S : What are virtual threads, and when do they help?
+IA: Lightweight threads scheduled by the JVM on a few carrier threads. A blocked virtual thread releases its carrier, so thread-per-request code can handle huge numbers of concurrent blocking calls.
+IE: They help I/O-bound work: many requests that mostly wait on databases or HTTP calls.
+IE: They do not speed up CPU-bound work, and they do not make the database handle more connections.
+IE: Do not pool them: create one per task and limit scarce resources with a semaphore instead.
+IE: In Spring Boot 3.2+: `spring.threads.virtual.enabled=true`.
+IN: What is pinning?
+IN: Virtual threads or reactive (WebFlux)?
+
+AT: 3
+IQ: follow : S : What is pinning, and how do you find it?
+IA: A virtual thread that cannot unmount from its carrier while blocked, so the carrier is stuck too. It happens inside `synchronized` blocks (before JDK 24) and native calls.
+IE: Find it with JFR's `jdk.VirtualThreadPinned` event or `-Djdk.tracePinnedThreads`.
+IE: Fix: replace `synchronized` around blocking I/O with `ReentrantLock`, or upgrade: JDK 24 removed pinning for `synchronized`.
+IN: Why can a pinned workload behave worse than a normal thread pool?
+
+@ 10
+AT: 1
+IQ: often : M : What lives on the stack and what on the heap?
+IA: Each thread has a stack with a frame per method call holding local variables and references. Objects live on the shared heap; class metadata lives in metaspace.
+IE: Deep or infinite recursion gives StackOverflowError; running out of heap gives OutOfMemoryError: Java heap space.
+IE: Stack data dies with the method call; heap objects live until the garbage collector finds them unreachable.
+IN: Where do static fields live?
+
+AT: 2
+IQ: often : S : How does garbage collection work, and which collector would you choose?
+IA: The collector finds objects reachable from GC roots and reclaims the rest. Generational collectors exploit the fact that most objects die young.
+IE: Young generation: frequent, cheap minor collections; survivors are promoted to the old generation.
+IE: **G1** (default): region-based, aims at a pause target, good general choice. **ZGC / Shenandoah**: concurrent, pauses under a millisecond on large heaps, cost some throughput. **Parallel**: highest throughput for batch jobs.
+IE: Tune by evidence: GC logs, pause and allocation rates; start with heap size and a pause goal, not ten flags.
+IN: What is a stop-the-world pause?
+IN: What causes a full GC?
+
+AT: 3
+IQ: often : S : How can a Java application leak memory, and how do you find the leak?
+IA: Objects that are no longer needed stay reachable: static collections, caches with no eviction, listeners never removed, ThreadLocals in pools, unclosed resources.
+IE: Symptom: old-generation usage climbs after every full GC until OutOfMemoryError.
+IE: Capture a heap dump (`-XX:+HeapDumpOnOutOfMemoryError` or `jcmd GC.heap_dump`) and open it in Eclipse MAT: the dominator tree shows what holds the memory.
+IE: Compare two dumps or use JFR's old-object sample to see what keeps growing.
+IN: Metaspace keeps growing after redeploys. What is leaking? (classloaders)
+
+AT: 4
+IQ: often : S : Production is at 100% CPU or hanging. What do you do?
+IA: Take evidence before restarting: a few thread dumps some seconds apart, GC activity, and the top threads by CPU.
+IE: `top -H -p <pid>` gives the hot thread ids; match them (in hex) to `jstack` or `jcmd Thread.print` output.
+IE: Many threads BLOCKED on one monitor: lock contention or deadlock. Many WAITING on a pool: exhausted connection or thread pool.
+IE: High CPU in GC threads: memory pressure; check GC logs.
+IE: Then mitigate (restart, scale, roll back) and keep the dumps for the root cause.
+IN: Which tools work inside a container with no JDK? (JFR, `jcmd` from a debug image, async-profiler)
+
+@ 11
+AT: 3
+IQ: often : S : How would you upgrade a large application from Java 8 to 17 or 21?
+IA: In steps, with tests as the safety net: upgrade the build tools and libraries first on Java 8, then move the runtime, fix what breaks, and only then adopt new language features.
+IE: **Inventory:** dependencies and plugins; run `jdeps --jdk-internals` to find internal API use.
+IE: **Known breaks:** removed Java EE modules (JAXB, JAX-WS), strong encapsulation of internals, GC flag changes, `javax` to `jakarta` if you also move to Boot 3.
+IE: **Rollout:** build and test on the new JDK in CI first, compare performance, deploy gradually with a way back.
+IE: **Sell it:** security support, better GC and container awareness, records, virtual threads.
+IN: Why go 8 → 11 → 17 instead of one jump?
+
+@ 12
+AT: 1
+IQ: often : M : Explain SOLID, and describe a violation you have fixed.
+IA: Five design principles: Single responsibility, Open/closed, Liskov substitution, Interface segregation, Dependency inversion. Together they keep change cheap.
+IE: **S:** a class has one reason to change. **O:** extend by adding code, not editing tested code.
+IE: **L:** a subclass must work wherever its parent does. **I:** small, focused interfaces. **D:** depend on abstractions, inject the details.
+IE: Example violation: a service with an `if/else` chain per payment type; fixed with a strategy interface and one class per type.
+IN: Give an example of a Liskov violation. (Square extends Rectangle; an unmodifiable list that throws on `add`)
+
+AT: 7
+IQ: often : M : How do you write a thread-safe singleton?
+IA: Best: an enum with one constant. Otherwise the static holder idiom, or an eagerly initialised static final field. In Spring, just declare a bean.
+IE: Enum: safe against reflection and serialisation, no extra code.
+IE: Holder idiom: lazy, thread-safe through class initialisation, no locking.
+IE: Double-checked locking works only with a `volatile` field.
+IN: Why is singleton often called an anti-pattern? (hidden global state, hard to test)
+DR: write : Write a lazy, thread-safe singleton without synchronized.
+DS:
+```
+public final class Registry {
+    private Registry() {}
+    private static class Holder {
+        static final Registry INSTANCE = new Registry();
+    }
+    public static Registry get() {
+        return Holder.INSTANCE;
+    }
+}
+
+// or simply
+public enum RegistryEnum {
+    INSTANCE;
+}
+```
+DF: The JVM initialises `Holder` once, on first use, under its own class-initialisation lock.
+
+AT: 16
+IQ: often : M : What is dependency injection, and why constructor injection?
+IA: Objects receive their collaborators from outside instead of creating them. Constructor injection makes dependencies explicit, final and available in plain unit tests.
+IE: It decouples a class from concrete implementations, so you can swap or mock them.
+IE: Field injection hides dependencies, allows half-built objects and needs reflection in tests.
+IE: A constructor with many parameters is a useful warning that the class does too much.
+IN: What is the difference between IoC and DI?
+
+@ 13
+AT: 1
+IQ: often : M : Why should you not use double for money?
+IA: Binary floating point cannot represent most decimal fractions exactly, so sums drift: `0.1 + 0.2` is not `0.3`. Use `BigDecimal` or integer minor units.
+IE: Create with `new BigDecimal("0.10")` or `BigDecimal.valueOf`, never `new BigDecimal(0.1)`.
+IE: Compare with `compareTo`: `equals` also compares scale, so 1.10 and 1.1 differ.
+IE: Always give a scale and `RoundingMode` when dividing; store as `NUMERIC`/`NUMBER(p, s)` in the database.
+IN: Which rounding mode do banks use, and why? (HALF_EVEN reduces bias)
+DR: out : Three comparisons.
+DC:
+```
+BigDecimal a = new BigDecimal("1.10"), b = new BigDecimal("1.1");
+System.out.println(a.equals(b) + " " + (a.compareTo(b) == 0) + " " + (0.1 + 0.2 == 0.3));
+```
+DO: false true false || true true true || false true true || true true false
+DF: `equals` compares value and scale; `compareTo` compares value only. `0.1 + 0.2` is 0.30000000000000004.

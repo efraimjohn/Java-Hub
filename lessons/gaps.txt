@@ -1,0 +1,84 @@
+// Skill gaps to study (2026-11-26). One chapter per gap, one point each: why it matters for the owner, what it covers,
+// how it links to experience on the resume, and the certification if there is one. Ranked: Kafka, Math for AI, Kubernetes,
+// then observability, NoSQL & caching, testing craft, security. AWS and Algorithms have their own decks.
+// When a gap gets its own deck later, keep this point and add "Now a deck: …" to it.
+
+@ 0
+## Kafka and event-driven systems
+TAG: core
+L: S
+K: Kafka is the standard messaging and streaming platform in senior Java roles. The Jakarta EE deck covers JMS only, so this is the biggest messaging gap.
+H: Covers: Topics and partitions, consumer groups, ordering and keys, delivery guarantees and exactly-once, retention and replay, the outbox pattern, Spring Kafka, RabbitMQ compared with Kafka.
+H: Why for you: Event-driven designs come up in system-design rounds, and enterprise and e-commerce platforms (including SAP Commerce integrations) use them.
+H: Certification: Confluent Certified Developer for Apache Kafka (optional).
+CK: Why does Kafka keep order only within a partition? || A topic is split into partitions that are consumed in parallel; only messages with the same key go to the same partition, so ordering is per key, not global.
+X: Kafka: partitions, consumer groups, keys for order, outbox, Spring Kafka. Gap: JMS only so far.
+R: kafka
+
+@ 1
+## Math for AI
+TAG: core
+L: M
+K: A small amount of math makes the AI decks click: vectors and matrices, dot products, gradients, probability, softmax and cross-entropy, as intuition, not proofs.
+H: Covers: Vectors and matrices, dot product and cosine, matrix multiply, derivatives and gradients, chain rule (backprop), probability and distributions, softmax, cross-entropy, a little statistics.
+H: Why for you: It makes "inside the model" (AI with Java chapter 12) and PyTorch (AI with Python) readable instead of magic.
+H: Sources: 3Blue1Brown "Essence of Linear Algebra" and "Essence of Calculus"; then the Neural Networks series.
+CK: Why does a neural network need derivatives? || Training adjusts each weight in the direction that lowers the loss; the gradient (derivatives) tells it which direction and how much.
+X: Math for AI: vectors, dot product, matrices, gradients, chain rule, probability, softmax, cross-entropy. Intuition first.
+R: b3la
+
+@ 2
+## Kubernetes and cloud-native delivery
+TAG: core
+L: S
+K: Kubernetes is where most containerised Java services run. It picks up where Docker and Jenkins (on your resume) stop.
+H: Covers: Pods, deployments, services, ingress, ConfigMaps and Secrets, health probes, resources and autoscaling, Helm, rolling and blue/green releases, CI/CD with GitHub Actions or Jenkins.
+H: Why for you: "deploy and run it" questions in senior interviews, and the Ship it mastery project.
+H: Certification: CKAD (Certified Kubernetes Application Developer).
+CK: What is the difference between a liveness and a readiness probe? || Liveness restarts a stuck container; readiness only removes it from traffic until it is ready.
+X: Kubernetes: pod, deployment, service, ingress, ConfigMap/Secret, probes, Helm, rollouts. Cert: CKAD.
+R: k8s
+
+@ 3
+## Observability and production support
+TAG: core
+L: S
+K: Logs, metrics and traces turn production support into evidence. You already have the experience (Kibana, Service Desk Plus); this gives it names, tools and a story for interviews.
+H: Covers: Structured logging and correlation ids, metrics (RED and USE), distributed tracing with OpenTelemetry, Prometheus and Grafana, the ELK stack, alerts and SLOs, incident response and postmortems.
+H: Why for you: Support work becomes a strength when you can say how you found and proved the cause.
+CK: What does a trace show that logs alone do not? || The path and timing of one request across services, so you can see which hop was slow or failed.
+X: Observability: logs + metrics + traces, OpenTelemetry, Prometheus/Grafana, ELK, SLOs, postmortems.
+R: otel
+
+@ 4
+## NoSQL and caching
+TAG: core
+L: M
+K: You have used Couchbase. Adding Redis and MongoDB, and knowing when to choose them over SQL, rounds out the data side.
+H: Covers: Redis (caching, TTLs, distributed locks, rate limiting), MongoDB documents and indexes, Couchbase recap, key-value vs document vs wide-column, cache patterns (cache-aside, write-through), cache invalidation.
+H: Why for you: Caching questions come up in almost every system-design round.
+CK: What is cache-aside? || The application reads the cache first; on a miss it loads from the database and writes the result into the cache.
+X: NoSQL: Redis (cache, locks, rate limits), MongoDB, Couchbase; cache-aside vs write-through; invalidation.
+R: redis
+
+@ 5
+## Testing craft
+TAG: core
+L: S
+K: Strong tests are something you can show in an interview. Parts are spread across the Spring deck; a focused deck would make it a strength.
+H: Covers: JUnit 5, Mockito (and when not to mock), Testcontainers, test slices, contract tests, TDD, mutation testing, test data builders, flaky tests.
+H: Why for you: QA and testing are on your resume; senior roles expect you to set the testing standard.
+CK: When is a mock the wrong choice? || When it hides the behaviour you need to check, such as SQL or JSON mapping; use a real dependency (Testcontainers) instead.
+X: Testing: JUnit 5, Mockito, Testcontainers, slices, contract tests, TDD, mutation testing.
+R: junit
+
+@ 6
+## Security
+TAG: core
+L: S
+K: Security questions appear in senior interviews and in every review. The Spring deck and the AI security points cover parts; this would gather them.
+H: Covers: OWASP Top 10, OAuth2 and OpenID Connect flows, JWT pitfalls, session vs token, CSRF and CORS, secrets management, dependency scanning, secure headers.
+H: Why for you: Backend APIs (your resume) are where most of these bugs live.
+CK: Name two JWT pitfalls. || Accepting unsigned or "alg: none" tokens; long-lived tokens that cannot be revoked; storing sensitive data in the readable payload.
+X: Security: OWASP Top 10, OAuth2/OIDC, JWT pitfalls, CSRF/CORS, secrets, dependency scanning.
+R: owasp

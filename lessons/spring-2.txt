@@ -1,0 +1,172 @@
+// Spring deck — additions.
+
+@ 0
+## @Value, SpEL and lazy beans
+TAG: core
+L: M
+K: `@Value("${app.timeout:30}")` injects a property with a default; `#{…}` is SpEL. `@Lazy` delays creating a bean until first use; `spring.main.lazy-initialization=true` does it app-wide.
+W: App-wide lazy init speeds startup but moves wiring errors to runtime.
+CK: What does the `:30` in `${app.timeout:30}` mean? || A default value when the property is missing.
+X: ${prop:default} · #{SpEL} · @Lazy (errors show later).
+R: sf, sb
+
+@ 3
+## Profiles, DevTools, config imports
+TAG: core
+L: M
+K: Activate environment config with `spring.profiles.active`; DevTools gives auto-restart in development only; `spring.config.import` pulls in extra files or a secret store.
+W: Never ship DevTools to production.
+CK: How do you load an extra secrets file only if it exists? || spring.config.import=optional:file:./secrets.yml.
+X: Profiles per env · DevTools dev only · config.import optional:…
+R: sb
+
+## Native images
+TAG: core
+L: X
+V: Boot 3
+K: GraalVM ahead-of-time compilation gives millisecond startup and low memory, at the cost of long builds and limits on reflection and dynamic proxies.
+CK: What's the main trade-off of a native image? || Fast startup/low memory vs slow builds and reflection limits.
+X: Fast start, small memory; slow builds, reflection hints.
+R: sb
+
+@ 5
+## HTTP interface clients and timeouts
+TAG: core
+L: S
+V: Boot 3
+K: Declare an interface with `@GetExchange` etc. and Spring generates the client over RestClient or WebClient; set timeouts on the underlying request factory.
+EX:
+```
+interface OrderApi {
+  @GetExchange("/orders/{id}") Order get(@PathVariable long id);
+}
+var factory = new SimpleClientHttpRequestFactory();
+factory.setConnectTimeout(Duration.ofSeconds(2));
+factory.setReadTimeout(Duration.ofSeconds(5));
+```
+CK: Where do you set read timeouts for RestClient? || On its ClientHttpRequestFactory.
+X: @HttpExchange interfaces; timeouts on the request factory.
+R: sf
+
+## API versioning in Spring
+TAG: core
+L: X
+V: Boot 4
+K: Version by path, header or media type in mappings; Spring Framework 7 adds first-class API versioning support.
+CK: Name three places to carry an API version. || URL path, a header, or the media type.
+X: Path/header/media type; built in from Spring 7.
+R: sf
+
+@ 6
+## Modifying queries, locks and streaming
+TAG: core
+L: S
+K: `@Modifying @Query` runs bulk UPDATE/DELETE (add `clearAutomatically = true`); `@Lock(PESSIMISTIC_WRITE)` locks rows; returning `Stream<T>` inside a read-only transaction streams big results.
+EX:
+```
+@Modifying(clearAutomatically = true)
+@Query("update Order o set o.status = :s where o.createdAt < :before")
+int expire(@Param("s") Status s, @Param("before") Instant before);
+```
+CK: Why clearAutomatically on a @Modifying query? || The bulk update bypasses the persistence context; clearing avoids stale entities.
+X: @Modifying bulk ops · @Lock · Stream<T> for big reads.
+R: sdj
+
+## Specifications and auditing
+TAG: core
+L: S
+K: `Specification` + `JpaSpecificationExecutor` builds dynamic filters; JPA auditing fills `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy` with `@EnableJpaAuditing`.
+CK: How do you build a search with optional filters in Spring Data? || Specifications (or Querydsl).
+X: Specifications for dynamic queries; auditing annotations.
+R: sdj
+
+## save() and Persistable
+TAG: core
+L: X
+K: `save()` calls persist for new entities and merge otherwise; with an assigned id Spring Data thinks it's not new and merges, which first SELECTs the row. Implement `Persistable` to say it's new.
+CK: Why does saving an entity with a pre-set id run a SELECT first? || save() treats it as existing and calls merge.
+X: Assigned ids → merge; implement Persistable.
+R: sdj
+
+@ 7
+## OAuth2 and OpenID Connect
+TAG: core
+L: S
+K: OAuth2 issues access tokens that grant API access; OpenID Connect adds login: an ID token saying who the user is.
+CK: Which one tells your app who the user is? || OpenID Connect (the ID token).
+X: OAuth2 = access; OIDC = identity.
+R: ss
+
+## Custom filters and the security context
+TAG: core
+L: S
+K: Add a `OncePerRequestFilter` with `addFilterBefore`; read the user with `@AuthenticationPrincipal`. The SecurityContext is thread-local, so `@Async` work doesn't see it unless propagated.
+CK: Why is the user null inside an @Async method? || SecurityContextHolder is thread-local; the async thread didn't inherit it.
+X: OncePerRequestFilter · @AuthenticationPrincipal · propagate context to async.
+R: ss
+
+@ 8
+## Static mocks and AssertJ
+TAG: core
+L: S
+K: `Mockito.mockStatic` can mock statics inside try-with-resources, but wrapping the static call in an injectable class is better. AssertJ gives fluent, readable assertions.
+EX:
+```
+assertThat(orders).hasSize(2).extracting(Order::status).containsOnly(PAID);
+```
+CK: Better than mocking a static utility? || Wrap it in an injectable class and mock that.
+X: Avoid static mocks; AssertJ assertThat().
+R: mock, junit
+
+@ 9
+## Test helpers: @Sql, @TestConfiguration, @RestClientTest
+TAG: core
+L: S
+K: `@Sql` runs setup scripts; `@TestConfiguration` adds or replaces beans for tests; `@RestClientTest` with `MockRestServiceServer` (or WireMock) tests outbound HTTP.
+CK: How do you test an outbound REST client without the real partner? || @RestClientTest + MockRestServiceServer, or WireMock.
+X: @Sql data · @TestConfiguration beans · mock HTTP servers.
+R: sb
+
+@ 10
+## Async executors and context propagation
+TAG: core
+L: S
+K: Give `@Async` its own bounded executor and use a `TaskDecorator` to copy MDC and security context into tasks.
+EX:
+```
+@Bean ThreadPoolTaskExecutor asyncPool() {
+  var ex = new ThreadPoolTaskExecutor();
+  ex.setCorePoolSize(8);
+  ex.setQueueCapacity(500);
+  ex.setTaskDecorator(r -> {
+    var mdc = MDC.getCopyOfContextMap();
+    return () -> {
+      MDC.setContextMap(mdc);
+      r.run();
+    };
+  });
+  return ex;
+}
+```
+CK: How do you keep the request id in logs from @Async methods? || A TaskDecorator that copies the MDC into the task.
+X: Own executor; TaskDecorator for MDC/security.
+R: sf
+
+## Spring Cloud pieces
+TAG: core
+L: S
+K: Gateway routes API traffic, Config serves central configuration, Eureka does service discovery (often replaced by Kubernetes services), and Resilience4j handles fault tolerance.
+CK: On Kubernetes, what usually replaces Eureka? || Kubernetes services and DNS.
+X: Gateway · Config · Eureka (or K8s) · Resilience4j.
+R: sb
+
+@ 6
+QZ: pick : code : Why does `repo.save(new Order(42L, …))` run a SELECT first?
+QO: An assigned id makes save() call merge || Spring always selects first || The entity has @Version || A cache miss
+QF: Implement Persistable to mark it new.
+QP: 8
+@ 7
+QZ: pick : follow : Inside an @Async method the current user is null. Why?
+QO: SecurityContextHolder is thread-local || @Async disables security || The token expired || The bean is prototype
+QF: Propagate the context with a delegating executor.
+QP: 6

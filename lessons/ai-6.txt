@@ -1,0 +1,418 @@
+// AI with Java deck, part 6 (2026-11-26): expansion chapters 17-18 (Fine-tuning & data, Running AI at scale) and
+// look-alikes for chapters 12-18. Sources aligned with: Chip Huyen "AI Engineering" (fine-tuning, dataset engineering,
+// inference optimisation), Stanford CS336, MIT 6.5940 (efficient ML), vLLM and Hugging Face PEFT docs, Spring AI reference.
+// Plain Java outputs run on JDK 21. Figures for memory are rules of thumb; check against the model card.
+
+@ 16
+## When to fine-tune
+Q: Should we fine-tune a model for this?
+TAG: often
+L: M
+K: Usually not first. Fine-tuning changes a model's **behaviour** (format, style, a narrow skill) by training on examples. It is the wrong tool for adding knowledge that changes, and it costs data, compute and maintenance. Climb the ladder one step at a time.
+T: Step | Try it when
+T: 1. Better prompt + few-shot examples | Always first
+T: 2. RAG or tools | The model lacks facts or live data
+T: 3. A stronger or reasoning model | The task is hard, not unfamiliar
+T: 4. Fine-tune | Prompts cannot get the format or style right, you need a small cheap model to do one task well, or latency and cost demand it
+H: Good reasons: A consistent output format at scale; a domain style (legal summaries); a small model replacing a big one for one task (distillation, point 5); lower latency.
+H: Bad reasons: "teach it our product catalogue" (use RAG); "make it stop hallucinating" (use RAG, tools and evals).
+H: Requirements: Hundreds to thousands of good examples, an eval set, and a plan to retrain when the base model or task changes.
+S: I fine-tune only after prompting, RAG and model choice fail the evals, and only for behaviour (format, style, a narrow task), never for facts that change.
+CK: The product catalogue changes weekly. Fine-tune or RAG? || RAG: knowledge that changes belongs in retrieval; fine-tuning would need retraining every week.
+X: Ladder: prompt → RAG/tools → stronger model → fine-tune. Fine-tune = behaviour, not changing facts.
+R: huyen
+
+## LoRA and the memory maths
+TAG: core
+L: S
+K: Full fine-tuning updates every weight and needs huge GPU memory. **LoRA** freezes the model and trains two small matrices per layer whose product is added to the original weights. It trains well under 1% of the parameters and gets close to full fine-tuning on most tasks. **QLoRA** also loads the frozen model in 4-bit to save more memory.
+H: Idea: A weight change for a d × d matrix is approximated by A (d × r) times B (r × d), with a small rank r such as 8, 16 or 64.
+H: Full fine-tuning memory: Roughly 16 bytes per parameter with Adam in mixed precision (weights, gradients, optimiser state). A 7B model needs over 100 GB.
+H: QLoRA memory: The frozen 7B model in 4-bit is about 3.5 GB, plus small LoRA weights and activations: a single consumer or free Colab GPU can do it.
+H: Libraries: Hugging Face PEFT and TRL (Python). Hosted APIs from model providers offer fine-tuning without managing GPUs.
+EX:
+```
+long d = 4096;
+long r = 16;
+long full = d * d;
+long lora = 2 * d * r;
+System.out.printf("full=%,d lora=%,d share=%.2f%%%n", full, lora, 100.0 * lora / full);
+// full=16,777,216 lora=131,072 share=0.78%
+```
+S: LoRA trains small low-rank adapters on a frozen model, a fraction of a percent of the weights; QLoRA adds a 4-bit base so a 7B model can be fine-tuned on one modest GPU.
+CK: Why does LoRA need so much less memory than full fine-tuning? || Only the small adapter matrices get gradients and optimiser state; the base weights are frozen (and in QLoRA stored in 4-bit).
+X: LoRA: ΔW ≈ A·B, rank r, < 1% params. Full FT ≈ 16 bytes/param. QLoRA = 4-bit frozen base.
+R: peft, huyen
+DR: out : What does this print?
+DC:
+```
+long params = 7_000_000_000L;
+double gb = params * 0.5 / 1e9;          // 4-bit = half a byte per weight
+System.out.println(gb);
+```
+DO: 3.5 || 7.0 || 14.0 || 0.5
+DF: 7 billion × 0.5 bytes = 3.5 GB for the frozen weights, which is why QLoRA fits on a small GPU.
+
+## Preference tuning: RLHF, DPO and verifiable rewards
+TAG: core
+L: S
+K: After SFT, models are tuned on which answers are **better**. RLHF trains a reward model from human rankings and optimises against it. DPO skips the reward model and learns directly from preferred-versus-rejected pairs. Reinforcement learning with **verifiable rewards** uses automatic checks (tests pass, maths answer correct) instead of human opinion.
+T: Method | Data | Notes
+T: RLHF (PPO) | Human rankings → reward model → RL | Powerful, complex, can be "gamed" (reward hacking)
+T: DPO | Pairs: chosen answer, rejected answer | Simpler and stable; common for open models and in TRL
+T: RL with verifiable rewards | Problems with checkable answers | Produced today's reasoning models
+H: For your team: DPO is the realistic option if you need preference tuning (for example a preferred tone), using pairs from user edits or reviewer choices.
+H: Reward hacking: A model can learn to please the reward (long, flattering answers) instead of being right. Keep evals separate from the reward.
+S: RLHF learns a reward model from rankings, DPO learns directly from chosen and rejected pairs, and verifiable-reward RL uses automatic checks; for an application team, DPO on real preference pairs is the practical choice.
+CK: What data does DPO need? || Pairs of answers to the same prompt, one marked preferred and one rejected.
+X: RLHF = reward model + RL. DPO = chosen/rejected pairs, no reward model. Verifiable rewards = checkable tasks → reasoning models.
+R: huyen, cs336
+
+## Dataset engineering
+TAG: core
+L: S
+K: The data decides the result of fine-tuning more than the method. A few thousand clean, varied, correct examples beat a hundred thousand noisy ones.
+H: Sources: Real logs (with consent and personal data removed), expert-written examples, and synthetic data from a strong model, checked before use.
+H: Quality: Correct answers, consistent format, the same style you want in production. Review a sample by hand.
+H: Coverage: Include the hard and rare cases, not only the common ones; balance categories.
+H: De-duplicate: Exact and near-duplicates make the model memorise; remove them, and keep eval cases out of the training set.
+H: Licences and privacy: Know where every example came from and whether you may train on it.
+EX:
+```
+// exact de-duplication after normalising case and whitespace
+List<String> rows = List.of("Refund in 30 days.", "refund  in 30 days.", "Exchange in 7 days.");
+Set<String> seen = new HashSet<>();
+List<String> unique = new ArrayList<>();
+for (String row : rows)
+{
+    String key = row.toLowerCase().replaceAll("\\s+", " ").strip();
+    if (seen.add(key))
+    {
+        unique.add(row);
+    }
+}
+System.out.println(unique.size());
+// 2
+```
+S: I build fine-tuning sets for quality and coverage: clean real and checked synthetic examples, balanced categories, de-duplicated, with eval cases kept out and every source cleared for privacy and licence.
+CK: Why must eval cases never appear in the training data? || The model would memorise them, and the eval would overstate how well it does on new inputs.
+X: Quality > quantity. Real + checked synthetic. Coverage of hard cases. De-dupe. Keep evals out. Privacy and licence.
+R: huyen
+
+## Embedding fine-tuning and distillation
+TAG: core
+L: S
+K: Two cheaper kinds of tuning often pay off more than tuning the chat model. **Embedding fine-tuning** teaches the retriever your domain's notion of "similar". **Distillation** trains a small model on a big model's answers so the small one can do that task cheaply.
+H: Embedding fine-tuning: Train on (question, relevant chunk) pairs from your own data; often lifts recall@k noticeably for jargon-heavy domains. Re-embed all documents afterwards.
+H: Distillation: Run a strong model on many real inputs, keep the good outputs (checked by evals), fine-tune a small model on them. Result: similar quality on that one task at a fraction of the cost and latency.
+H: Check terms: Some providers forbid using their outputs to train competing models. Read the licence.
+S: Before tuning a chat model I consider fine-tuning the embedding model for better retrieval, or distilling a big model's checked outputs into a small model for one high-volume task.
+CK: Retrieval misses domain jargon even with hybrid search. Which tuning helps most directly? || Fine-tuning the embedding model on question-chunk pairs from your domain.
+X: Embedding FT = better retrieval (re-embed after). Distillation = big model's outputs → small model for one task. Check output licences.
+R: huyen
+
+## Serving a fine-tuned model
+TAG: core
+L: S
+K: A fine-tuned model is a new artefact to version, evaluate, deploy and monitor. LoRA makes this cheaper: many small adapters can share one base model on the same GPU.
+H: Hosted: Provider fine-tuning APIs give you a model id; you call it like any other model.
+H: Self-hosted: VLLM and similar servers can load a base model and switch between several LoRA adapters per request (multi-LoRA).
+H: Merging: An adapter can be merged into the base weights for one dedicated model, which is slightly faster but loses the sharing.
+H: Lifecycle: A model registry entry with data version, base model, hyperparameters and eval scores; canary release; rollback to the previous version.
+W: When the provider retires the base model, your fine-tune may have to be redone. Keep the data and the training recipe.
+S: I version fine-tuned models with their data and eval scores, serve LoRA adapters on a shared base where possible, release with a canary and keep the recipe to retrain when the base changes.
+CK: Ten customers each have their own LoRA adapter. Why is this cheap to serve? || All ten share one base model in GPU memory; only the small adapters differ, and the server picks one per request.
+X: Version (data, base, params, evals). Multi-LoRA on one base. Merge for speed. Canary + rollback. Keep the recipe.
+R: vllm
+
+IQ: often : M : When would you fine-tune instead of using RAG?
+IA: When the problem is behaviour, not knowledge: a consistent format or style that prompts cannot reach, or replacing a large model with a small cheap one for a high-volume task. Facts that change belong in RAG. I fine-tune only after prompting, RAG and model choice fail the eval set.
+IE: Often both: RAG for knowledge, a fine-tuned small model for the format.
+IN: How many examples would you need?
+
+IQ: follow : S : Explain LoRA and why it matters.
+IA: LoRA freezes the base model and trains small low-rank matrices added to chosen weight matrices, well under 1% of the parameters. It cuts memory and cost, makes adapters small files, and lets many adapters share one base model when serving. QLoRA stores the base in 4-bit to cut memory further.
+IN: What does the rank r control?
+
+IQ: follow : M : What is distillation and when is it worth it?
+IA: Training a small model on a strong model's checked outputs for one task. It pays off for a high-volume, well-defined task where the big model's cost or latency hurts, and you have an eval set to prove the small model is good enough.
+IN: What licence issue should you check?
+
+QZ: pick : often : The support bot must know prices that change daily. What do you use?
+QO: RAG or a pricing tool || Fine-tuning every day || A bigger model || A longer system prompt
+QF: Changing facts belong in retrieval or tools; fine-tuning is for behaviour.
+QP: 1
+QZ: out : code : What does this print?
+QC:
+```
+long d = 1000;
+long r = 10;
+System.out.println(2 * d * r);
+```
+QO: 20000 || 1000000 || 10000 || 2000
+QF: LoRA trains A (d × r) and B (r × d): 2 × 1,000 × 10 = 20,000 parameters instead of 1,000,000.
+QP: 2
+QZ: pick : often : Which method learns from pairs of preferred and rejected answers without a reward model?
+QO: DPO || RLHF with PPO || Pretraining || Distillation
+QF: DPO optimises directly on the pairs.
+QP: 3
+QZ: pick : follow : Your fine-tuned model scores 98% on evals but poorly in production. Likely cause?
+QO: Eval cases leaked into the training data || The learning rate was too low || LoRA rank too high || The model was quantised
+QF: Leaked eval cases are memorised, so the eval overstates quality.
+QP: 4
+QZ: explain : follow : How do you run a fine-tuned model in production?
+QK: Version it with data, base model and eval scores || Serve adapters on a shared base (multi-LoRA) or a hosted model id || Canary release and rollback || Keep the recipe to retrain when the base model changes
+QP: 6
+
+@ 17
+## Prefill, decode and the KV cache
+Q: Why does the first token take longer than the rest?
+TAG: often
+L: S
+K: Inference has two phases. **Prefill** processes the whole prompt at once (compute-heavy) and sets the **time to first token**. **Decode** produces one token at a time (memory-heavy) and sets the speed of the rest. The **KV cache** stores each token's keys and values so decode does not recompute the whole prompt.
+T: Phase | Work | Metric | Grows with
+T: Prefill | All prompt tokens in parallel | Time to first token (TTFT) | Prompt length
+T: Decode | One token per step, reading the KV cache | Time per output token, tokens per second | Output length, batch size
+H: KV cache: Memory per sequence grows with context length; it is often what limits how many users a GPU can serve at once.
+H: Prompt caching (chapter 9) reuses the KV cache of a repeated prefix, which is why cached input tokens are cheaper and faster.
+H: Practical: Long prompts slow the first token; long answers slow the total. Measure both.
+S: Prefill processes the prompt in parallel and sets time to first token; decode generates token by token from the KV cache and sets throughput; KV-cache memory limits concurrency.
+CK: A 50,000-token prompt makes users wait 4 seconds for the first word. Which phase, and two fixes? || Prefill. Shorten the prompt (fewer chunks, compaction) or use prompt caching for the repeated prefix.
+X: Prefill → TTFT (prompt length). Decode → tokens/s (output length). KV cache = memory per sequence; prompt caching reuses it.
+R: vllm, huyen
+
+## Faster inference: FlashAttention, paged KV, speculative decoding
+TAG: core
+L: S
+K: Serving engines use a few key tricks to get more tokens per second from the same GPU. You will not write them, but you should know what they do when choosing and tuning a server.
+T: Technique | What it does
+T: FlashAttention | Computes attention in tiles that stay in fast on-chip memory; same result, much less memory traffic
+T: Paged attention (vLLM) | Stores the KV cache in fixed-size pages like virtual memory, so little memory is wasted and more requests fit
+T: Continuous batching | Adds and removes requests from the running batch every step instead of waiting for a whole batch to finish
+T: Speculative decoding | A small draft model proposes several tokens; the big model checks them in one pass and keeps the correct ones
+T: Prefix caching | Reuses the KV cache of shared prompt prefixes across requests
+H: Speculative decoding gives the same output distribution as the big model alone; it only changes speed.
+H: These are why a modern server can handle many times more users than a naive loop on the same hardware.
+S: Serving engines raise throughput with FlashAttention, paged KV cache, continuous batching, prefix caching and speculative decoding; I choose a server that has them rather than building my own loop.
+CK: How can speculative decoding be faster without changing the answers? || The big model verifies several drafted tokens in one pass and rejects wrong ones, so the output follows the big model, but fewer slow steps are needed.
+X: FlashAttention (less memory traffic), paged KV, continuous batching, prefix caching, speculative decoding (draft + verify).
+R: vllm
+
+## Precision and quantization
+TAG: core
+L: S
+K: Each weight is stored in a number format. Fewer bits means less memory and faster inference, with some loss in quality. **Quantization** converts a trained model to fewer bits.
+T: Format | Bytes per weight | Typical use
+T: FP32 | 4 | Old training default; rarely for serving
+T: BF16 / FP16 | 2 | Standard training and serving precision
+T: FP8 / INT8 | 1 | Fast serving on recent GPUs; small quality loss
+T: 4-bit (INT4, GPTQ, AWQ, GGUF Q4) | 0.5 | Running big models on small GPUs or laptops; more quality loss
+H: BF16 keeps FP32's range with less precision; that is why it is preferred for training.
+H: GGUF: The file format used by llama.cpp and Ollama, with many quantization levels (Q4_K_M, Q8_0…).
+H: Always re-run your eval set on the quantized model; losses show up first on maths, code and long reasoning.
+S: Lower precision cuts memory and raises speed: BF16 is the default, FP8 or INT8 for efficient serving, 4-bit to fit large models on small hardware, always checked against the eval set.
+CK: How much memory do the weights of a 70B model need in BF16 and in 4-bit? || About 140 GB in BF16 (2 bytes) and about 35 GB in 4-bit (0.5 bytes), before the KV cache.
+X: FP32 4 B, BF16 2 B, FP8/INT8 1 B, 4-bit 0.5 B per weight. GGUF for Ollama. Re-run evals after quantizing.
+R: huyen
+
+## Sizing GPU memory
+TAG: core
+L: S
+K: GPU memory must hold the **weights**, the **KV cache** for every active request, and some working space. A quick calculation tells you whether a model fits and how many users it can serve.
+EX:
+```
+// weights: parameters × bytes per weight
+double weightsGb = 8e9 * 2 / 1e9;                          // 8B model in BF16
+// KV cache per token: 2 (K and V) × layers × KV heads × head size × bytes
+long layers = 32;
+long kvHeads = 8;
+long headDim = 128;
+long bytes = 2;
+long perToken = 2 * layers * kvHeads * headDim * bytes;
+double perRequestGb = perToken * 8192 / 1e9;               // 8K-token context
+System.out.printf("weights %.1f GB, KV %d KB/token, %.2f GB per 8K request%n",
+    weightsGb, perToken / 1024, perRequestGb);
+// weights 16.0 GB, KV 128 KB/token, 1.07 GB per 8K request
+```
+H: Read the numbers from the model's config (layers, key-value heads, head size). Models with grouped-query attention have fewer KV heads and smaller caches.
+H: Example: A 24 GB GPU with a 16 GB model leaves about 8 GB minus overhead for KV cache: a handful of 8K-token requests at once.
+H: Levers: A quantized model, a quantized KV cache, a shorter maximum context, or more GPUs (tensor parallelism).
+S: I size GPUs as weights plus KV cache per concurrent request plus overhead, using the model's config, and adjust with quantization, context limits or more GPUs.
+CK: Why can a GPU that fits the model's weights still serve only a few users? || Each active request needs its own KV cache, which grows with context length and fills the remaining memory.
+X: Memory = weights (params × bytes) + KV cache (2 × layers × kv_heads × head_dim × bytes × tokens × users) + overhead.
+R: vllm
+
+## Self-hosting models
+TAG: core
+L: S
+K: Running open-weight models yourself gives control over data, cost at high volume and customisation, but you take on GPUs, scaling and upgrades. Pick the engine by the job.
+T: Engine | Fits
+T: Ollama / llama.cpp | A laptop or a single small server; development; GGUF quantized models
+T: vLLM | Production serving with high throughput: paged KV, continuous batching, multi-LoRA, an OpenAI-compatible API
+T: SGLang, TensorRT-LLM, TGI | Other production engines, each with strengths on certain hardware or workloads
+H: Java side: All of these expose an OpenAI-compatible HTTP API, so Spring AI's OpenAI client (with a base URL) or the Ollama client works unchanged.
+H: When it pays: Steady high volume, strict data residency, or a fine-tuned model. For spiky or low volume, hosted APIs are usually cheaper.
+H: Operations: Autoscaling on queue length or GPU use, health checks, model warm-up (loading takes minutes), and capacity for peaks.
+S: I self-host only when volume, data rules or fine-tuning justify it: Ollama for development, vLLM (or a similar engine) for production behind an OpenAI-compatible API that Spring AI already speaks.
+CK: Why can a Spring AI app switch from a hosted provider to a vLLM server with little code change? || vLLM exposes an OpenAI-compatible API, so the same OpenAI client works with a different base URL and model name.
+X: Ollama/llama.cpp = dev, small. vLLM = production throughput, OpenAI-compatible. Self-host for volume, data rules, fine-tunes.
+R: vllm, ollama
+
+## The AI gateway
+TAG: core
+L: S
+K: As more teams call models, put an **AI gateway** between your services and the providers. It centralises keys, routing, limits, caching, guardrails and cost tracking, like an API gateway does for REST.
+T: Function | Example
+T: Routing | Easy requests to a small model, hard ones to a large one; by region or tenant
+T: Fallbacks | Provider B when provider A fails or is slow
+T: Limits and budgets | Tokens per minute per team, monthly spend caps
+T: Caching | Exact and semantic answer cache; provider prompt caching
+T: Guardrails | Input and output checks: personal data masking, injection filters, blocked topics
+T: Observability | One place for tokens, cost, latency, errors per team and feature
+H: Options: Open-source and commercial gateways exist, cloud providers offer them, or a thin internal service on Spring Cloud Gateway plus Spring AI.
+H: Keys: Services never hold provider keys; they authenticate to the gateway.
+S: I route all model traffic through an AI gateway that holds the keys and handles routing, fallbacks, quotas, caching, guardrails and per-team cost reporting.
+CK: Name three things a gateway centralises that would otherwise be copied into every service. || Provider keys, rate limits and budgets, fallbacks and routing (also caching, guardrails, cost logs).
+X: AI gateway: routing, fallbacks, quotas/budgets, caching, guardrails, observability, key custody.
+R: huyen
+
+## Cloud AI platforms from Java
+TAG: core
+L: M
+K: The big clouds host many models behind their own security, networking and billing: **Amazon Bedrock**, **Azure OpenAI / Azure AI Foundry** and **Google Vertex AI**. Spring AI has starters for each, so the code stays the same `ChatClient`.
+T: Platform | Models | Why teams pick it
+T: Amazon Bedrock | Anthropic Claude, Meta Llama, Mistral, Amazon Nova and more | Already on AWS; IAM, VPC endpoints, guardrails, knowledge bases, agents
+T: Azure OpenAI / AI Foundry | OpenAI models plus others | Microsoft enterprise agreements, Entra ID, data residency
+T: Google Vertex AI | Gemini and partner models | Google Cloud data stack, BigQuery
+H: Benefits: Data stays in your cloud account and region, access uses the cloud's identity (IAM roles, no API key in code), one bill.
+H: Spring AI: Add the platform's starter, set region and model id in properties; Bedrock uses the AWS credentials chain.
+H: Links: The AWS deck covers Bedrock in depth (AWS chapter 13).
+W: Model availability and features differ by region and platform. Check before promising a model to a customer.
+S: For enterprise work I often call models through the company's cloud (Bedrock, Azure OpenAI or Vertex) for identity, networking, residency and billing, with Spring AI starters keeping the code portable.
+CK: Why might a bank prefer Bedrock or Azure OpenAI over calling a model provider directly? || Data stays in its own cloud account and region, access uses existing IAM/Entra identity and private networking, and billing and compliance follow existing agreements.
+X: Bedrock, Azure OpenAI/Foundry, Vertex AI. Cloud identity, private network, residency, one bill. Spring AI starters per platform.
+R: sai
+
+## Multimodal input
+TAG: core
+L: M
+K: Most current models accept images and documents as well as text, and many handle audio. This opens tasks such as reading receipts, checking screenshots, summarising PDFs with charts and transcribing calls.
+EX:
+```
+String fields = chatClient.prompt()
+    .user(u -> u
+        .text("Extract merchant, date and total from this receipt as JSON.")
+        .media(MimeTypeUtils.IMAGE_PNG, new ClassPathResource("/receipt.png")))
+    .call()
+    .content();
+```
+H: Images: Sent as bytes or URLs; they cost tokens according to their size. Resize large images first.
+H: Documents: Some APIs accept PDFs directly; otherwise extract text and images yourself (chapter 7 document readers).
+H: Audio: Speech-to-text models (and Spring AI's transcription API) turn calls into text; text-to-speech goes the other way.
+H: Checks: Validate extracted numbers in code (does the total equal the sum of the lines?), as with any model output.
+W: Images can carry prompt injection too (text written in the picture). Treat them as untrusted input.
+S: I use multimodal models for receipts, screenshots and documents, send media through Spring AI's message API, resize to control tokens, and validate the extracted data in code.
+CK: A receipt reader returns a total that does not match the line items. What do you add? || A code check that sums the extracted lines and compares with the total; flag or retry on mismatch.
+X: Images, PDFs, audio in. Spring AI .media(). Resize for tokens. Validate extracted data. Images can inject.
+R: sai
+
+## Image generation and diffusion
+TAG: core
+L: M
+K: Image generators mostly use **diffusion**: start from random noise and remove noise step by step, guided by the text prompt, until an image appears. You call them through an API like chat models.
+H: Training idea: Add noise to real images and teach a network to predict the noise; generation runs that in reverse.
+H: Latent diffusion: The work happens in a compressed "latent" space, then a decoder turns it into pixels. That makes it fast enough to serve.
+H: Guidance: A text encoder turns the prompt into vectors that steer each denoising step; "guidance scale" sets how strictly the image follows the prompt.
+H: Java: Spring AI's `ImageModel` gives one API over several image providers.
+H: Use with care: Licences, likeness of real people, brand logos and content filters; label generated images where required.
+S: Diffusion models create images by removing noise step by step under the prompt's guidance, in a compressed latent space; I call them through an image API and handle licensing and content rules.
+CK: What does a diffusion model do at each generation step? || Predicts and removes part of the noise, steered by the prompt, moving from random noise towards an image.
+X: Diffusion: noise → denoise step by step, prompt-guided, in latent space. Spring AI ImageModel. Licences and likeness rules.
+R: sai
+
+IQ: often : S : What drives latency and cost when serving an LLM, and how do you reduce them?
+IA: Prefill (prompt length) sets time to first token; decode (output length) sets total time; KV-cache memory limits concurrency. Reduce with shorter prompts and outputs, prompt and prefix caching, streaming, a smaller or quantized model, and a serving engine with continuous batching and paged attention.
+IE: Size GPUs as weights plus KV cache per concurrent request.
+IN: How would you estimate how many users one GPU can serve?
+
+IQ: follow : M : When would you self-host an open-weight model instead of using an API?
+IA: Steady high volume where GPUs are cheaper than per-token prices, strict data residency or air-gapped environments, or a fine-tuned model. Otherwise hosted APIs or a cloud platform are simpler. I would use vLLM behind an OpenAI-compatible API so the Java code does not change.
+IN: What operational work comes with self-hosting?
+
+IQ: follow : M : What does an AI gateway do?
+IA: It sits between services and model providers and centralises keys, routing between models, fallbacks, quotas and budgets, caching, input and output guardrails, and cost and latency reporting per team.
+IN: Would you build or buy one?
+
+QZ: pick : often : Which phase sets the time to first token?
+QO: Prefill || Decode || Tokenization only || Sampling
+QF: Prefill processes the whole prompt before the first token can be produced.
+QP: 1
+QZ: pick : often : What does speculative decoding change?
+QO: Speed only; the output follows the big model || The answers become more creative || The model's weights || The context window
+QF: The big model verifies the draft tokens, so the result matches what it would produce.
+QP: 2
+QZ: out : code : What does this print?
+QC:
+```
+double gb = 70e9 * 2 / 1e9;
+System.out.println(gb);
+```
+QO: 140.0 || 70.0 || 35.0 || 280.0
+QF: 70 billion weights × 2 bytes (BF16) = 140 GB, before the KV cache.
+QP: 3
+QZ: pick : follow : The model fits on the GPU, but only three users can be served at once. What limits it?
+QO: KV-cache memory per request || The tokenizer || The temperature || The number of attention heads in the prompt
+QF: Each active request needs its own KV cache.
+QP: 4
+QZ: pick : often : How does a Spring AI app usually talk to a vLLM server?
+QO: Through the OpenAI-compatible API with a different base URL || Through JDBC || Through a special vLLM-only SDK || Through gRPC only
+QF: vLLM exposes an OpenAI-compatible endpoint.
+QP: 5
+QZ: explain : often : What should an AI gateway handle?
+QK: Routing and fallbacks between models || Quotas and budgets per team || Caching and guardrails || Keys and cost and latency reporting in one place
+QP: 6
+
+LA: Base model || Chat model
+LD: Pretrained only; continues any text. || Base model plus SFT and preference tuning; follows instructions in a chat format.
+LH: Base continues; chat answers.
+LQ: Gives you three more quiz questions instead of an answer || Base model || Chat model
+
+LA: Total parameters || Active parameters
+LD: Every weight in an MoE model; sets the memory needed. || The weights used for one token; sets the compute and speed per token.
+LH: Memory follows total; speed follows active.
+LQ: Decides how much GPU memory an MoE model needs || Total parameters || Active parameters
+
+LA: Embedding search (bi-encoder) || Reranker (cross-encoder)
+LD: Question and chunks are embedded separately; fast over millions of chunks, rough. || Reads question and chunk together; accurate, slow, only for a short list.
+LH: Embed to find; rerank to order.
+LQ: Reorders the top 40 candidates before the prompt || Reranker (cross-encoder) || Embedding search (bi-encoder)
+
+LA: Recall@k || Precision@k
+LD: Did any relevant chunk appear in the top k? || What share of the top k is relevant?
+LH: Recall = found it; precision = little noise.
+LQ: The right chunk never reaches the prompt. Which metric shows it? || Recall@k || Precision@k
+
+LA: Short-term memory || Long-term memory
+LD: The current context window: this task's messages and tool results. || Facts and past-session summaries stored outside the model and retrieved when relevant.
+LH: Short-term lives in the prompt; long-term lives in a store.
+LQ: "The user prefers metric units", remembered next month || Long-term memory || Short-term memory
+
+LA: Code grader || Judge model
+LD: Exact checks in code: valid JSON, right label, contains the id. Cheap and deterministic. || A model grades against a rubric when code cannot. Scales, but has biases to calibrate.
+LH: Code when you can, judge when you must.
+LQ: Checking that the answer is valid JSON with an "orderId" field || Code grader || Judge model
+
+LA: LoRA || Full fine-tuning
+LD: Freezes the model; trains small low-rank adapters (< 1% of weights). Cheap, adapters are small files. || Updates every weight. Needs about 16 bytes per parameter of GPU memory.
+LH: LoRA adds; full fine-tuning rewrites.
+LQ: Ten customer-specific variants sharing one base model on one GPU || LoRA || Full fine-tuning
+
+LA: Quantization || Distillation
+LD: The same model stored in fewer bits per weight; smaller and faster, slight quality loss. || A different, smaller model trained on a big model's outputs for a task.
+LH: Quantize shrinks the numbers; distil shrinks the model.
+LQ: Running a 70B model in 4-bit on a smaller GPU || Quantization || Distillation
+
+LA: Prefill || Decode
+LD: Processes the whole prompt in parallel; sets time to first token. || Generates one token at a time from the KV cache; sets tokens per second.
+LH: Prefill = prompt; decode = answer.
+LQ: Gets slower as the prompt gets longer || Prefill || Decode

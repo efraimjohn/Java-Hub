@@ -1,0 +1,807 @@
+// AWS for Java developers, part 1 (2026-11-26): chapters 1-5 (basics, IAM, EC2, storage, databases).
+// Facts checked against docs.aws.amazon.com and AWS "What's new" posts on 2026-11-26. Limits and prices change: each
+// figure that can change says "check the docs". AWS CLI commands and AWS SDK for Java v2 code were not run here
+// (no AWS account or Maven access in the build sandbox); JSON policies were validated as JSON.
+
+@ 0
+## What AWS is: regions and Availability Zones
+Q: What do "region" and "Availability Zone" mean?
+TAG: often
+L: M
+K: AWS rents computing services over the internet, billed by use. Its data centres are grouped into **regions** (for example ap-southeast-1 Singapore), and each region has several **Availability Zones (AZs)**: separate data centres with their own power and network, close enough for fast links.
+T: Term | Meaning | Why you care
+T: Region | A geographic area with its own copy of most services | Latency to users, data residency laws, prices and service availability differ
+T: Availability Zone | One or more isolated data centres inside a region | Spread instances across 2-3 AZs so one failure does not stop the app
+T: Edge location | A CloudFront or Route 53 point of presence | Caches content close to users
+T: Global service | IAM, Route 53, CloudFront | Not tied to one region
+H: Choosing a region: nearest to your users (from Manila: Singapore ap-southeast-1, or a nearer region if the services you need are offered there), plus legal and price checks.
+H: High availability: run at least two copies in different AZs behind a load balancer; managed services such as S3 and DynamoDB already do this.
+H: Region per resource: most resources live in one region; the console's region selector decides what you see.
+W: "My instance disappeared" is usually the console showing another region.
+S: AWS runs in regions made of isolated Availability Zones; I pick the region for latency, law and price, and spread workloads across at least two AZs.
+CK: Why spread instances across two AZs instead of two racks in one AZ? || An AZ can fail as a whole (power, network); separate AZs have independent infrastructure.
+X: Region = geography; AZ = isolated data centre(s) in a region; ≥ 2 AZs for HA; IAM, Route 53, CloudFront are global.
+R: awsdocs
+
+## The shared responsibility model
+TAG: often
+L: M
+K: AWS secures the cloud itself (buildings, hardware, the virtualisation layer, managed service internals); you secure what you put in it (your data, IAM, network rules, OS patches on your EC2, application code). The split moves with the service type.
+T: Service | AWS manages | You manage
+T: EC2 (IaaS) | Hardware, hypervisor | OS patches, runtime, app, security groups, data, IAM
+T: RDS / ECS on Fargate | Also OS, database engine or container host | Schema, queries, task definitions, data, access
+T: Lambda, S3, DynamoDB | Almost everything below your code or data | Code, data, permissions, encryption choices
+H: More managed means less to patch, but never less responsibility for data and access.
+H: Exam phrasing: "security OF the cloud" (AWS) versus "security IN the cloud" (you).
+S: AWS secures the cloud's infrastructure; I secure everything I put in it, and the more managed the service, the less I patch but I always own data and access.
+CK: Who patches the operating system of an EC2 instance? And of an RDS database? || EC2: you. RDS: AWS (you choose the maintenance window).
+X: AWS = security OF the cloud; you = IN the cloud. EC2: you patch the OS. Managed services: you own data + access.
+R: awsdocs
+
+## Console, CLI and CloudShell
+TAG: core
+L: M
+K: Three ways in: the web **console** (click), the **AWS CLI** (scripts), and the **SDKs** (code). **CloudShell** is a browser terminal inside the console with the CLI already signed in, so it works on a tablet.
+EX:
+```
+$ aws sts get-caller-identity              # who am I? first command in any new shell
+$ aws configure list                       # which credentials and region are in use
+$ aws s3 ls                                # list buckets
+$ aws ec2 describe-instances --region ap-southeast-1 \
+      --query "Reservations[].Instances[].[InstanceId,State.Name]" --output table
+```
+H: Profiles: `aws configure --profile dev` and `--profile dev` (or AWS_PROFILE) keep accounts apart.
+H: --query uses JMESPath to pick fields; --output json, table or text.
+H: Everything in the console is an API call; the CLI and SDK call the same APIs.
+I: Tablet: open CloudShell from the console toolbar and run `aws sts get-caller-identity`.
+S: I use the console to explore, the CLI and CloudShell for repeatable commands, and the SDK in code; aws sts get-caller-identity tells me which identity I am using.
+CK: A CLI command fails with AccessDenied. What do you run first? || `aws sts get-caller-identity` to see which user or role (and account) the CLI is actually using.
+X: Console, CLI (aws …, --profile, --region, --query), SDK, CloudShell (browser CLI). First: sts get-caller-identity.
+R: cli
+
+## Pricing, Free Tier and billing alarms
+TAG: often
+L: M
+K: You pay for what you use: compute time, storage, requests and data transferred out. Set up a **budget and alert before your first lab**; most surprise bills come from something left running.
+H: Free Tier (since July 2025, for new accounts): sign-up credits (up to US$200) and a free plan for the first six months, plus "always free" allowances on some services. Check the current terms on aws.amazon.com/free.
+H: AWS Budgets: an email when actual or forecast cost passes an amount; Cost Explorer shows where money goes.
+H: Common bill surprises: running EC2 or RDS, NAT gateways (hourly plus per GB), unattached Elastic IPs and EBS volumes, data transfer out, forgotten load balancers.
+H: Pricing models: on-demand, Savings Plans and Reserved Instances (commit for a discount), Spot (spare capacity, can be taken back).
+EX:
+```
+$ aws budgets create-budget --account-id 123456789012 \
+    --budget '{"BudgetName":"lab-cap","BudgetLimit":{"Amount":"5","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST"}' \
+    --notifications-with-subscribers '[{"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":80},"Subscribers":[{"SubscriptionType":"EMAIL","Address":"you@example.com"}]}]'
+```
+W: Never commit access keys to git. Leaked keys are used for crypto mining within minutes.
+S: Before any lab I create a small monthly budget with an alert, tag resources, and delete them after; I know NAT gateways, idle databases and data transfer out cause most surprises.
+CK: Name three things that keep costing money after a lab if you forget them. || A running EC2 or RDS instance, a NAT gateway, a load balancer (also unattached Elastic IPs and EBS volumes).
+X: Pay per use. Budget + alert first. Free plan/credits (check terms). Surprises: NAT GW, idle EC2/RDS, ELB, data out. On-demand / Savings Plans / Spot.
+R: free, budgets
+
+## Accounts and AWS Organizations
+TAG: core
+L: M
+K: An AWS **account** is a hard boundary for resources, billing and permissions. Companies use many accounts (dev, test, prod, security, logs) grouped with **AWS Organizations**, and people sign in once through **IAM Identity Center**.
+H: Root user: the email that created the account. Turn on MFA, do not use it day to day, never create access keys for it.
+H: Organizations: consolidated billing, and **Service Control Policies (SCPs)** that cap what any identity in an account can do (for example "no regions outside ap-southeast-1").
+H: Identity Center (successor to AWS SSO): users get short-lived credentials for the accounts and roles they are assigned; the CLI uses `aws configure sso` and `aws sso login`.
+H: Control Tower sets up a multi-account landing zone with guardrails.
+S: I treat accounts as isolation boundaries, separate dev and prod into different accounts under Organizations with SCPs, and sign in through Identity Center instead of long-lived keys.
+CK: Can an IAM policy that allows everything override an SCP that denies a region? || No. SCPs set the maximum permissions for the account; an allow inside cannot exceed them.
+X: Account = boundary. Organizations: consolidated billing + SCPs (permission ceiling). Identity Center: SSO, short-lived creds. Root: MFA, no keys.
+R: orgs
+
+## How AWS services fit together
+TAG: core
+L: M
+K: Most applications combine a few building blocks: compute, storage, a database, networking, messaging, identity and monitoring. Knowing the main option in each group is enough to read any architecture diagram.
+T: Need | Main services | Java developer's view
+T: Compute | EC2, Lambda, ECS / EKS on Fargate, Elastic Beanstalk | Where your jar or container runs
+T: Files and objects | S3, EBS, EFS | Uploads, backups, static sites
+T: Databases | RDS / Aurora, DynamoDB, ElastiCache | JPA on RDS; NoSQL and cache
+T: Network and edge | VPC, ALB, Route 53, CloudFront, API Gateway | How requests reach you
+T: Integration | SQS, SNS, EventBridge, Kinesis, Step Functions | Decoupling and events
+T: Identity and secrets | IAM, Cognito, KMS, Secrets Manager | Who may call what
+T: Operations | CloudWatch, X-Ray, CloudTrail | Logs, metrics, traces, audit
+T: Delivery | CloudFormation, CDK, SAM, CodePipeline | Infrastructure and CI/CD
+T: AI | Bedrock, Amazon Q, SageMaker AI | Models and assistants
+H: Rule of thumb: prefer the most managed service that fits (less to operate), unless you need control or a specific cost profile.
+S: I map any need to the standard building blocks (compute, storage, database, network, integration, identity, operations, delivery, AI) and choose the most managed option that fits.
+CK: Which service would you use to decouple an order service from an email service so emails can be retried? || SQS (a queue), possibly fed by SNS or EventBridge if several consumers need the event.
+X: Compute (EC2/Lambda/ECS), storage (S3/EBS/EFS), DB (RDS/DynamoDB/ElastiCache), network (VPC/ALB/Route 53/CloudFront), integration (SQS/SNS/EventBridge), ops (CloudWatch/X-Ray/CloudTrail).
+R: awsdocs
+
+IQ: often : M : Explain the shared responsibility model with an example.
+IA: AWS secures the infrastructure (data centres, hardware, hypervisor, managed service internals); the customer secures what they run and store. On EC2 I patch the OS and configure security groups; on RDS AWS patches the engine but I still control users, network access, encryption settings and the data; on S3 I own bucket policies and object access.
+IN: Where do most cloud breaches actually come from?
+
+QZ: pick : often : An application must survive the loss of one data centre. What is the minimum design?
+QO: Instances in at least two Availability Zones behind a load balancer || Two instances in the same AZ || A bigger instance type || Two regions with manual failover only
+QF: AZs are isolated failure domains within a region.
+QP: 1
+QZ: pick : often : Under the shared responsibility model, who patches the guest OS on EC2?
+QO: The customer || AWS || Both, automatically || Nobody; EC2 has no OS
+QF: EC2 is infrastructure as a service: you manage the OS.
+QP: 2
+QZ: pick : follow : What is the first command to run when the CLI says AccessDenied?
+QO: aws sts get-caller-identity || aws configure reset || aws iam delete-user || aws s3 ls --debug only
+QF: Check which identity and account the CLI is using.
+QP: 3
+QZ: pick : often : What should you set up before your first AWS lab?
+QO: A budget with an email alert || A NAT gateway || A Reserved Instance || An Organization with 10 accounts
+QF: Alerts catch forgotten resources early.
+QP: 4
+QZ: pick : follow : What limits the maximum permissions of every identity in a member account?
+QO: A Service Control Policy || A security group || A bucket policy || A CloudWatch alarm
+QF: SCPs in AWS Organizations are a permission ceiling.
+QP: 5
+
+@ 1
+## IAM: users, groups and roles
+Q: How does AWS decide who may do what?
+TAG: often
+L: M
+K: **IAM** (Identity and Access Management) controls access to AWS APIs. **Principals** (users, roles, services) make requests; **policies** (JSON documents) allow or deny actions on resources. Every API call is checked, and the default is deny.
+T: Identity | What it is | Use for
+T: IAM user | A long-lived identity with a password and/or access keys | Avoid for people; prefer Identity Center. Rarely for legacy tools
+T: IAM group | A set of users that share policies | Managing many users (with users)
+T: IAM role | An identity with no long-term credentials; assumed to get temporary credentials | Applications on AWS, cross-account access, federated users
+T: Service-linked role | A role a service creates for itself | Lets the service call others on your behalf
+H: Applications on AWS never use access keys: EC2 uses an instance profile, Lambda an execution role, ECS a task role. The SDK picks the temporary credentials up automatically.
+H: Temporary credentials come from AWS STS and expire (minutes to hours).
+S: IAM checks every AWS API call against policies, denying by default; people sign in through federation, and applications use roles with temporary credentials, never stored keys.
+CK: A Spring Boot app on EC2 must read from S3. How does it get credentials? || Attach an IAM role (instance profile) to the instance; the SDK's default credentials provider fetches temporary credentials from the instance metadata.
+X: Principals + JSON policies; default deny. Users (avoid), groups, roles (temporary creds via STS). Apps: instance profile / Lambda execution role / ECS task role.
+R: iam
+
+## Policies and how they are evaluated
+TAG: often
+L: S
+K: A policy statement has an **Effect** (Allow or Deny), **Actions** (API operations), **Resources** (ARNs) and optional **Conditions**. AWS evaluates all policies that apply: an explicit Deny always wins, then an Allow is needed, otherwise the implicit deny applies.
+EX:
+```
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadInvoices",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": "arn:aws:s3:::shop-invoices/2026/*"
+    },
+    {
+      "Sid": "OnlyOverTls",
+      "Effect": "Deny",
+      "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::shop-invoices", "arn:aws:s3:::shop-invoices/*"],
+      "Condition": {"Bool": {"aws:SecureTransport": "false"}}
+    }
+  ]
+}
+```
+T: Policy type | Attached to | Notes
+T: Identity-based | User, group, role | What this principal may do
+T: Resource-based | S3 bucket, SQS queue, KMS key, Lambda function | Who may use this resource; has a Principal element; enables cross-account access
+T: Permissions boundary | User or role | Maximum the identity policies can grant
+T: SCP | Account or OU | Maximum for the whole account
+T: Session policy | An assumed-role session | Narrows a session further
+H: Evaluation: explicit Deny anywhere → denied. Else, an Allow is needed in the identity or resource policy (within boundaries and SCPs). Else denied.
+H: ARN format: arn:partition:service:region:account:resource. S3 bucket ARNs have no region or account.
+H: The IAM policy simulator and IAM Access Analyzer help check policies.
+S: Policies list effect, actions, resources and conditions; an explicit deny always wins, an allow is required, and boundaries and SCPs cap what any allow can grant.
+CK: An identity policy allows s3:GetObject, but the bucket policy explicitly denies it for that role. Result? || Denied: an explicit Deny always overrides an Allow.
+X: Effect/Action/Resource/Condition. Explicit Deny > Allow > implicit deny. Identity vs resource policies; boundaries and SCPs cap. ARN format.
+R: iam
+
+## Least privilege in practice
+TAG: often
+L: S
+K: Grant only the actions and resources a principal needs, and nothing else. Start narrow, widen when an AccessDenied shows a real need, and review regularly.
+H: Scope resources: a specific bucket prefix, table or queue ARN, not "*".
+H: Scope actions: `dynamodb:GetItem` and `Query`, not `dynamodb:*`.
+H: Conditions: restrict by tag, source VPC endpoint, IP range, MFA, time, or request attributes such as the DynamoDB leading key (per-user rows).
+H: Tools: IAM Access Analyzer can generate a policy from CloudTrail activity and flag resources shared outside the account; last-accessed data shows unused permissions.
+H: One role per application (and per environment), never one shared "app-role" for everything.
+W: AWS managed policies like AdministratorAccess or AmazonS3FullAccess are convenient in labs and dangerous in production.
+S: I give each application its own role with specific actions on specific ARNs and conditions where useful, and use Access Analyzer and last-accessed data to trim permissions.
+CK: Rewrite `"Action": "s3:*", "Resource": "*"` for an app that only uploads invoices to one prefix. || `"Action": "s3:PutObject", "Resource": "arn:aws:s3:::shop-invoices/uploads/*"`.
+X: Specific actions + specific ARNs + conditions. One role per app/env. Access Analyzer, last accessed. Avoid FullAccess policies in prod.
+R: iam
+DR: bug : This Lambda only reads one DynamoDB table. Fix the policy statement.
+DC:
+```
+{
+  "Effect": "Allow",
+  "Action": "dynamodb:*",
+  "Resource": "*"
+}
+```
+DS:
+```
+{
+  "Effect": "Allow",
+  "Action": ["dynamodb:GetItem", "dynamodb:Query"],
+  "Resource": [
+    "arn:aws:dynamodb:ap-southeast-1:123456789012:table/Orders",
+    "arn:aws:dynamodb:ap-southeast-1:123456789012:table/Orders/index/*"
+  ]
+}
+```
+DF: Only the read actions it uses, only on its table and that table's indexes.
+
+## Assuming roles and STS
+TAG: core
+L: S
+K: To use a role, a principal calls **STS AssumeRole** and receives temporary credentials (access key, secret key, session token). The role's **trust policy** says who may assume it; its permission policies say what it may then do.
+EX:
+```
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": {"AWS": "arn:aws:iam::111122223333:role/ci-deployer"},
+    "Action": "sts:AssumeRole",
+    "Condition": {"StringEquals": {"sts:ExternalId": "shop-ci"}}
+  }]
+}
+```
+XE: CLI
+```
+$ aws sts assume-role --role-arn arn:aws:iam::444455556666:role/deploy \
+      --role-session-name soup-deploy
+# returns AccessKeyId, SecretAccessKey, SessionToken and Expiration
+```
+H: Two halves: trust policy (who can assume) + permission policy (what the role can do). Both must allow it.
+H: Cross-account: account A's principal assumes a role in account B whose trust policy names A.
+H: Service roles: the trust policy names a service principal such as `lambda.amazonaws.com` or `ecs-tasks.amazonaws.com`.
+H: Web identity: `AssumeRoleWithWebIdentity` lets OIDC identities (GitHub Actions, EKS service accounts) get AWS credentials without stored keys.
+S: Roles have a trust policy (who may assume) and permission policies (what they allow); STS returns short-lived credentials, which also power cross-account access and OIDC-based CI.
+CK: AssumeRole fails with AccessDenied although the role has the right permission policy. What else must allow it? || The role's trust policy must name the caller as a principal (and the caller needs sts:AssumeRole permission).
+X: Trust policy (Principal, sts:AssumeRole) + permission policy. STS → temporary creds. Cross-account, service principals, AssumeRoleWithWebIdentity (OIDC, e.g. GitHub Actions).
+R: sts
+
+## Federation, Identity Center and Cognito
+TAG: core
+L: S
+K: Do not create IAM users for people. **Workforce** users (employees) sign in through IAM Identity Center connected to the company directory. **Customers** of your app sign in through **Amazon Cognito** (or another identity provider) and get tokens your API checks.
+T: Who | Service | What they get
+T: Employees | IAM Identity Center (SAML or OIDC from Entra ID, Okta, Google) | Temporary AWS credentials for assigned accounts and roles
+T: App users | Cognito user pools | Sign-up and sign-in, MFA, JWTs (ID and access tokens) for your API
+T: App users needing AWS access | Cognito identity pools | Temporary AWS credentials (for example to upload directly to S3)
+T: CI pipelines | OIDC provider + role (GitHub Actions) | Temporary credentials without stored keys
+H: API Gateway can validate Cognito tokens with a Cognito authorizer, or any OIDC/JWT issuer with a JWT authorizer (HTTP APIs).
+H: Spring Security as an OAuth2 resource server can validate Cognito JWTs with the user pool's issuer URL.
+S: Employees use Identity Center federated with the corporate directory, app users sign in with Cognito user pools and send JWTs, and CI uses OIDC roles, so no long-lived keys exist.
+CK: Your mobile app must let users upload photos straight to S3. Which Cognito feature gives them limited AWS credentials? || A Cognito identity pool exchanging the user's sign-in for temporary, scoped AWS credentials (or your API issues presigned URLs).
+X: Employees → Identity Center (federation). App users → Cognito user pools (JWT). AWS creds for app users → identity pools. CI → OIDC role.
+R: cognito
+
+## Credentials in code: the default provider chain
+TAG: often
+L: S
+K: The AWS SDK for Java looks for credentials in a fixed order, the **default credentials provider chain**. Code should never contain keys: let the chain find a role in AWS and your profile on your laptop.
+H: Order (SDK for Java 2.x, simplified): Java system properties → environment variables (AWS_ACCESS_KEY_ID …) → web identity token (EKS, OIDC) → shared credentials and config files (~/.aws, profiles, SSO) → container credentials (ECS task role) → EC2 instance metadata (instance profile).
+H: The first source found wins, which explains many "wrong account" surprises (a stray environment variable beats the instance role).
+H: Region also has a chain: AWS_REGION env var, profile config, instance metadata.
+EX:
+```
+// no keys in code: the builder uses the default credentials and region chains
+S3Client s3 = S3Client.builder()
+    .region(Region.AP_SOUTHEAST_1)
+    .build();
+
+// local development with a named SSO profile
+S3Client devS3 = S3Client.builder()
+    .credentialsProvider(ProfileCredentialsProvider.create("dev"))
+    .build();
+```
+W: Never put access keys in application.properties, Docker images or git. Use roles; for local work use SSO profiles.
+S: My code builds SDK clients without keys and relies on the default credentials chain: SSO profiles locally, roles (instance, task, execution) in AWS.
+CK: The app on EC2 writes to the wrong account although the instance role is correct. Likely cause? || Environment variables with access keys are set; they come earlier in the chain than the instance profile.
+X: Default chain: sysprops → env vars → web identity → ~/.aws profiles/SSO → container creds → EC2 metadata. First wins. No keys in code.
+R: sdkj
+
+## Common IAM errors and how to read them
+TAG: core
+L: S
+K: Most AWS errors in development are permission problems. Read the message: it names the principal, the action and the resource that were refused, which tells you which policy to fix.
+EX:
+```
+User: arn:aws:sts::123456789012:assumed-role/orders-app/i-0abc12 is not authorized to perform:
+sqs:SendMessage on resource: arn:aws:sqs:ap-southeast-1:123456789012:order-events
+because no identity-based policy allows the sqs:SendMessage action
+```
+T: Clue in the message | Fix
+T: "no identity-based policy allows" | Add the action to the role's policy
+T: "explicit deny in a service control policy" | Ask the platform team; an SCP blocks it
+T: "explicit deny in a resource-based policy" | Check the bucket, queue or key policy
+T: KMS AccessDenied on S3 or SQS | The role also needs kms:Decrypt / GenerateDataKey on the key, and the key policy must allow it
+T: Works in console, fails in app | The app uses a different principal (check get-caller-identity or the role ARN in the message)
+H: CloudTrail records every denied call with the full context; search by error code AccessDenied.
+S: I read the principal, action and resource in the AccessDenied message, check which policy type denied it, remember KMS key permissions, and confirm in CloudTrail.
+CK: S3 GetObject is allowed but the app still gets AccessDenied on an encrypted object. What is missing? || Permission to use the KMS key (kms:Decrypt) in the role policy and/or the key policy.
+X: Message = principal + action + resource + which policy. Identity vs SCP vs resource policy. KMS permissions. CloudTrail for denied calls.
+R: iam
+
+IQ: often : S : How should an application running on AWS get credentials?
+IA: Through an IAM role, never stored access keys: an instance profile on EC2, a task role on ECS, an execution role on Lambda, IRSA or Pod Identity on EKS. The SDK's default provider chain picks up the temporary credentials and refreshes them. Locally, developers use SSO profiles.
+IN: What happens if both environment variables and an instance role are present?
+
+IQ: often : S : How does IAM policy evaluation work?
+IA: Everything starts denied. AWS gathers all applicable policies (SCPs, permissions boundaries, identity policies, resource policies, session policies). Any explicit Deny ends it. Otherwise an Allow is required in an identity or resource policy, and it must fit within the SCP and boundary limits.
+IN: How does cross-account access to an S3 bucket work?
+
+QZ: pick : often : A policy allows an action and another policy explicitly denies it. Result?
+QO: Denied || Allowed || Depends on the order of policies || Allowed for 1 hour
+QF: Explicit deny always wins.
+QP: 2
+QZ: pick : often : How should a Lambda function get permission to write to DynamoDB?
+QO: Through its execution role's policy || With access keys in environment variables || With the root user's keys || With a security group
+QF: Lambda assumes its execution role and the SDK uses those temporary credentials.
+QP: 1
+QZ: pick : follow : AssumeRole from account A to a role in account B fails. Which two policies must allow it?
+QO: The caller's permission to call sts:AssumeRole, and the role's trust policy naming account A || Only the role's permission policy || An SCP in account A only || The S3 bucket policy
+QF: Both sides must agree: caller permission and trust policy.
+QP: 4
+QZ: pick : follow : How should GitHub Actions deploy to AWS without stored keys?
+QO: An IAM OIDC identity provider and a role assumed with web identity || Access keys in repository secrets || The root account || A Cognito user pool
+QF: OIDC federation gives short-lived credentials per run.
+QP: 5
+QZ: explain : often : How do you apply least privilege to an application role?
+QK: Specific actions instead of wildcards || Specific resource ARNs || Conditions where useful (tags, VPC endpoint, keys) || Review with Access Analyzer and last-accessed data; one role per app and environment
+QP: 3
+
+@ 2
+## EC2 instances
+TAG: often
+L: M
+K: **EC2** gives you virtual machines (instances). You choose an **AMI** (the disk image), an **instance type** (CPU, memory, network), storage, a network and a security group, and you manage everything from the OS up.
+T: Family | Optimised for | Example use
+T: General purpose (t, m) | Balanced; t types are burstable | Small services, dev
+T: Compute (c) | CPU | Batch, high-traffic APIs
+T: Memory (r, x) | RAM | Caches, large JVM heaps, in-memory analytics
+T: Accelerated (g, p, inf, trn) | GPUs and AI chips | Model inference and training
+T: Graviton (letter g, e.g. m7g) | Arm CPUs, better price-performance | Java runs well on Arm with an Arm JDK
+H: Instance lifecycle: pending → running → stopping → stopped (no compute charge, EBS still billed) → terminated (gone).
+H: User data: a script that runs at first boot, for example to install a JDK and start your jar.
+H: Connect with Session Manager (no SSH port, no keys to manage) or EC2 Instance Connect.
+H: Instance metadata (IMDSv2, token required) gives the instance its role credentials, region and ID.
+S: EC2 gives me VMs where I pick the AMI, type and network and own the OS; I use user data for bootstrapping, Session Manager for access and roles for credentials.
+CK: What still costs money when an EC2 instance is stopped? || Its EBS volumes (and any Elastic IP), but not compute time.
+X: AMI + instance type + EBS + subnet + security group + role. Families t/m, c, r, g/p, Graviton. User data. Session Manager. IMDSv2.
+R: ec2
+
+## Security groups
+TAG: often
+L: M
+K: A **security group** is a stateful virtual firewall on a network interface: you list allowed inbound and outbound traffic; return traffic for allowed connections is allowed automatically. There are no deny rules.
+EX:
+```
+ALB security group  (sg-alb)
+  inbound   443  from 0.0.0.0/0
+  outbound  8080 to sg-app
+
+App security group  (sg-app)
+  inbound   8080 from sg-alb          # reference the ALB's group, not an IP
+  outbound  5432 to sg-db
+
+DB security group   (sg-db)
+  inbound   5432 from sg-app
+```
+H: Referencing another security group as the source means "any instance in that group", which survives scaling and IP changes.
+H: Stateful: an allowed inbound request's response goes out without an outbound rule.
+H: Network ACLs (chapter 6) are the stateless, subnet-level counterpart with allow and deny rules.
+W: Never open 22 or 3389 to 0.0.0.0/0. Use Session Manager instead of SSH.
+S: I chain security groups by referencing each other (ALB → app → DB), allow only needed ports, and never open admin ports to the internet.
+CK: How do you let only the load balancer reach your app on port 8080? || Inbound rule on the app's security group: TCP 8080 with the ALB's security group as the source.
+X: SG = stateful allow-only firewall per ENI. Reference SGs as sources (ALB → app → DB). No 22/3389 from 0.0.0.0/0.
+R: ec2
+
+## A Spring Boot jar on EC2
+TAG: core
+L: M
+K: The simplest way to run a Java service on AWS: an instance with a JDK, the jar copied from S3 or a build pipeline, and systemd keeping it running. Useful to understand, though containers or managed platforms are usually better for production.
+EX:
+```
+#!/bin/bash
+# EC2 user data (Amazon Linux 2023): runs once at first boot as root
+dnf install -y java-21-amazon-corretto-headless
+aws s3 cp s3://shop-artifacts/orders-1.4.0.jar /opt/orders/app.jar
+cat > /etc/systemd/system/orders.service <<'EOF'
+[Unit]
+Description=Orders service
+After=network.target
+[Service]
+User=ec2-user
+ExecStart=/usr/bin/java -XX:MaxRAMPercentage=75 -jar /opt/orders/app.jar
+Restart=always
+Environment=SPRING_PROFILES_ACTIVE=prod
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl enable --now orders
+```
+H: The instance role needs s3:GetObject on the artifact bucket; the app's own AWS calls use the same role.
+H: Amazon Corretto is AWS's free OpenJDK build.
+H: Logs: send to CloudWatch Logs with the CloudWatch agent, or log to stdout under systemd and ship with the agent.
+H: Elastic Beanstalk automates this pattern (instances, load balancer, scaling, deployments) for a jar.
+S: I can run a Spring Boot jar on EC2 with user data that installs Corretto, fetches the jar with the instance role and runs it under systemd, but I prefer containers or managed platforms for production.
+CK: Why -XX:MaxRAMPercentage instead of a fixed -Xmx? || The heap follows the instance's memory, so changing instance size does not need a script change.
+X: User data: install Corretto → aws s3 cp jar (instance role) → systemd unit (Restart=always). CloudWatch agent for logs. Beanstalk automates it.
+R: ec2, corretto
+
+## Auto Scaling and load balancing
+TAG: often
+L: S
+K: An **Auto Scaling group (ASG)** keeps a number of identical instances running from a **launch template**, replaces unhealthy ones, and adds or removes instances based on load. An **Application Load Balancer (ALB)** spreads requests across them.
+H: Desired, minimum, maximum capacity; spread across several AZs.
+H: Target tracking policy: "keep average CPU at 50%" or "1,000 requests per target"; AWS adds and removes instances to hold it.
+H: Health checks: the ALB calls a path such as `/actuator/health/readiness`; failing instances get no traffic and the ASG replaces them.
+H: Stateless instances: sessions in Redis or DynamoDB, files in S3, so any instance can serve any request and scale-in loses nothing.
+H: Warm-up: a JVM needs time to start and JIT; set health-check grace periods so new instances are not killed early.
+S: I run stateless instances in an Auto Scaling group across AZs behind an ALB, scale with target tracking, and use readiness health checks with a grace period for JVM start-up.
+CK: Why must instances in an ASG be stateless? || Any instance can be terminated by scale-in or replacement, and requests may go to any instance; state must live in shared services.
+X: Launch template → ASG (min/desired/max, multi-AZ) → ALB target group + health check. Target tracking. Stateless. Grace period for JVM.
+R: ec2
+
+## Pricing options for compute
+TAG: core
+L: M
+K: The same capacity can cost very different amounts depending on how you buy it. Match the model to how predictable and interruptible the workload is.
+T: Option | Discount vs on-demand | Fits
+T: On-demand | None | New, spiky or short workloads
+T: Savings Plans | Large, for a 1- or 3-year spend commitment | Steady baseline usage (covers EC2, Fargate, Lambda for Compute Savings Plans)
+T: Reserved Instances | Large, for a specific instance family and region | Steady, predictable instances (older model)
+T: Spot | Largest, but AWS can reclaim with a 2-minute warning | Batch, CI runners, stateless workers that tolerate interruption
+H: Right-size first: Compute Optimizer recommends smaller or Graviton types from real usage.
+H: Mix: Savings Plans for the baseline, on-demand for peaks, Spot for fault-tolerant extras.
+S: I right-size first, cover the steady baseline with Savings Plans, use on-demand for peaks, and Spot for interruptible work.
+CK: A nightly batch job can restart if interrupted. Cheapest option? || Spot Instances (or Fargate Spot).
+X: On-demand (flexible) → Savings Plans / RIs (commit) → Spot (2-min reclaim). Right-size + Graviton first.
+R: ec2
+
+IQ: often : M : How would you run a Spring Boot service on EC2 for high availability?
+IA: A launch template with a JDK, the app and an instance role; an Auto Scaling group across at least two AZs; an ALB with a readiness health check and a grace period for JVM start-up; stateless instances with sessions and files in shared services; target-tracking scaling; logs and metrics to CloudWatch; access through Session Manager.
+IN: Why might you choose ECS on Fargate instead?
+
+QZ: pick : often : Which is stateful and allows only allow rules?
+QO: Security group || Network ACL || Route table || Internet gateway
+QF: Security groups are stateful allow lists at the network interface.
+QP: 2
+QZ: pick : often : What still costs money while an EC2 instance is stopped?
+QO: Its EBS volumes || CPU time || The AMI license only || Nothing
+QF: Storage remains allocated.
+QP: 1
+QZ: pick : follow : New instances are terminated by the ASG before Spring Boot finishes starting. Fix?
+QO: Increase the health check grace period || Use a bigger AMI || Disable the load balancer || Use Spot
+QF: The JVM needs time to start; health checks should wait.
+QP: 4
+QZ: pick : often : Cheapest option for an interruptible nightly batch?
+QO: Spot Instances || On-demand || Dedicated Hosts || Reserved Instances for 3 years
+QF: Spot is the cheapest for work that can be interrupted.
+QP: 5
+
+@ 3
+## S3 basics: buckets, objects and keys
+TAG: often
+L: M
+K: **S3** stores objects (files up to many terabytes) in **buckets**. Each object has a **key** (its full name, like `invoices/2026/11/o-1.pdf`) and metadata. There are no real folders: the "/" in keys is a naming convention the console shows as folders.
+EX:
+```
+// AWS SDK for Java 2.x
+S3Client s3 = S3Client.create();
+s3.putObject(PutObjectRequest.builder()
+        .bucket("shop-invoices")
+        .key("invoices/2026/11/o-1.pdf")
+        .contentType("application/pdf")
+        .build(),
+    RequestBody.fromFile(Path.of("o-1.pdf")));
+
+ResponseBytes<GetObjectResponse> bytes = s3.getObjectAsBytes(GetObjectRequest.builder()
+    .bucket("shop-invoices")
+    .key("invoices/2026/11/o-1.pdf")
+    .build());
+```
+H: Bucket names are globally unique; a bucket lives in one region.
+H: Strong read-after-write consistency for all objects.
+H: Large files: multipart upload (the S3 Transfer Manager in the SDK does it for you).
+H: Block Public Access is on by default for new buckets; keep it on unless you serve a public site (prefer CloudFront).
+S: S3 stores objects by key in regional buckets with strong consistency; I upload large files with multipart or the Transfer Manager and keep Block Public Access on.
+CK: Are S3 "folders" real directories? || No: keys are flat strings; "/" is only a convention used for listing with prefixes.
+X: Bucket (global name, one region) + key + object + metadata. Strong consistency. Multipart/Transfer Manager. Block Public Access on.
+R: s3
+
+## Storage classes and lifecycle rules
+TAG: often
+L: M
+K: S3 storage classes trade storage price against access cost and speed. **Lifecycle rules** move objects to cheaper classes or delete them automatically as they age.
+T: Class | For
+T: S3 Standard | Frequently accessed data
+T: S3 Intelligent-Tiering | Unknown or changing access patterns; moves objects automatically
+T: S3 Standard-IA / One Zone-IA | Infrequent access, fast when needed (retrieval fee; One Zone is in a single AZ)
+T: S3 Glacier Instant / Flexible / Deep Archive | Archives; cheaper storage, slower or costlier retrieval
+T: S3 Express One Zone | Very low latency in one AZ, for hot data and analytics
+EX:
+```
+{
+  "Rules": [{
+    "ID": "invoices-age-out",
+    "Filter": {"Prefix": "invoices/"},
+    "Status": "Enabled",
+    "Transitions": [
+      {"Days": 30, "StorageClass": "STANDARD_IA"},
+      {"Days": 365, "StorageClass": "GLACIER"}
+    ],
+    "Expiration": {"Days": 2555}
+  }]
+}
+```
+H: Lifecycle can also expire old object versions and abort incomplete multipart uploads (a hidden cost).
+H: Durability is designed for 11 nines for most classes; availability differs by class.
+S: I choose S3 classes by access pattern, use Intelligent-Tiering when unsure, and set lifecycle rules to move, expire and clean up objects automatically.
+CK: Invoices are read often for a month, rarely after, and must be kept 7 years. What do you configure? || A lifecycle rule: Standard → Standard-IA after 30 days → Glacier later → expire after about 7 years.
+X: Standard, Intelligent-Tiering, IA, One Zone-IA, Glacier (Instant/Flexible/Deep), Express One Zone. Lifecycle: transition, expire, clean versions, abort MPU.
+R: s3
+
+## Presigned URLs and S3 security
+TAG: often
+L: S
+K: A **presigned URL** lets someone without AWS credentials upload or download one object for a limited time, using the permissions of whoever signed it. It is the standard way to let browsers and mobile apps transfer files directly to and from S3.
+EX:
+```
+try (S3Presigner presigner = S3Presigner.create())
+{
+    PutObjectRequest put = PutObjectRequest.builder()
+        .bucket("shop-uploads")
+        .key("users/" + userId + "/" + UUID.randomUUID() + ".jpg")
+        .contentType("image/jpeg")
+        .build();
+    PresignedPutObjectRequest url = presigner.presignPutObject(r -> r
+        .signatureDuration(Duration.ofMinutes(10))
+        .putObjectRequest(put));
+    return url.url().toString();         // the browser PUTs the file to this URL
+}
+```
+H: The URL only works for that key, method and time window, and only if the signer's role may do the action.
+H: Your API decides the key (never let the client choose any key) and checks the user first.
+H: Access control layers: IAM policies, bucket policies, Block Public Access; ACLs are disabled by default (Object Ownership: bucket owner enforced).
+H: Encryption at rest is on by default (SSE-S3); use SSE-KMS for key control and audit (chapter 11).
+S: I let clients upload and download directly with short-lived presigned URLs that my API creates for keys it chooses, and keep buckets private with policies and default encryption.
+CK: Why generate presigned URLs instead of proxying uploads through your Spring service? || The file goes straight to S3, so the service does not handle large bodies or bandwidth, while access is still limited to one key and a short time.
+X: Presigner → URL for one key/method/time. API picks the key and checks the user. Private buckets, bucket policies, BPA, ACLs off, default encryption.
+R: s3, sdkj
+
+## Versioning, events and static websites
+TAG: core
+L: S
+K: **Versioning** keeps every version of an object (protects against overwrites and deletes). **Event notifications** trigger Lambda, SQS, SNS or EventBridge when objects are created or deleted. S3 plus CloudFront serves static websites and single-page apps.
+H: Versioning + MFA delete or Object Lock (WORM) protect important data; lifecycle rules expire old versions.
+H: Events: "object created under uploads/" → Lambda makes a thumbnail or virus-scans the file.
+H: Replication: same-region or cross-region copies for compliance and disaster recovery (needs versioning).
+H: Static site: build the Angular app, upload to a private bucket, serve through CloudFront with origin access control (OAC).
+W: An S3 event that triggers a Lambda which writes back to the same prefix creates an infinite loop. Write to a different prefix or bucket.
+S: I enable versioning for important buckets, react to uploads with event notifications, replicate across regions when needed, and serve front ends from S3 through CloudFront with OAC.
+CK: A Lambda resizes images uploaded to `images/` and saves results to `images/`. What happens? || Each saved image triggers the Lambda again: an infinite loop. Use another prefix or bucket for outputs.
+X: Versioning (+ Object Lock), events → Lambda/SQS/SNS/EventBridge, replication (needs versioning), static site via CloudFront + OAC. Avoid event loops.
+R: s3
+
+## EBS and EFS
+TAG: core
+L: M
+K: **EBS** volumes are block disks attached to one EC2 instance in one AZ (like a hard drive). **EFS** is a managed NFS file system that many instances and containers across AZs can mount at once.
+T: | EBS | EFS | S3
+T: Type | Block disk | Shared file system (NFS) | Object store (HTTP API)
+T: Attached to | One instance (one AZ) | Many instances, containers, Lambda across AZs | Anything with credentials
+T: Typical use | OS and database disks | Shared files for legacy apps, CMS uploads | Uploads, backups, data lakes, static sites
+T: Scaling | You size it (gp3, io2) | Grows automatically | Unlimited
+H: EBS snapshots go to S3 storage and can be copied to other regions; gp3 lets you set IOPS and throughput separately from size.
+H: Instance store: fast local disks that are lost when the instance stops; only for temporary data.
+H: For new Java apps prefer S3 for files; EFS when software needs a real shared file system.
+S: EBS is a per-instance block disk in one AZ, EFS a shared NFS file system across AZs, and S3 the object store I prefer for application files.
+CK: Several ECS tasks in different AZs must read and write the same directory. EBS or EFS? || EFS: EBS volumes attach to a single instance in a single AZ.
+X: EBS = block, one instance, one AZ, snapshots. EFS = shared NFS, multi-AZ, auto-grows. S3 = objects via API. Instance store = ephemeral.
+R: ebs
+
+IQ: often : S : How would you implement file uploads for a web app on AWS?
+IA: The client asks my API for an upload URL; the API authenticates the user, chooses a key such as users/{id}/{uuid}, and returns a short-lived presigned PUT URL. The browser uploads straight to a private, encrypted S3 bucket. An S3 event triggers processing (scan, resize) into another prefix, lifecycle rules manage old files, and downloads use presigned GET URLs or CloudFront signed URLs.
+IN: How do you limit the file size?
+
+QZ: pick : often : Let a browser upload a file to a private bucket for 10 minutes. Best option?
+QO: A presigned PUT URL created by your API || Make the bucket public || Give the browser access keys || Use EBS
+QF: Presigned URLs grant time-limited access to one object.
+QP: 3
+QZ: pick : often : Unknown, changing access patterns, minimal management. Which class?
+QO: S3 Intelligent-Tiering || S3 Glacier Deep Archive || S3 One Zone-IA || EBS gp3
+QF: Intelligent-Tiering moves objects between tiers automatically.
+QP: 2
+QZ: pick : follow : Many containers across AZs need a shared POSIX file system. Which service?
+QO: EFS || EBS || Instance store || S3 Glacier
+QF: EFS is shared NFS across AZs.
+QP: 5
+QZ: pick : often : Which S3 feature protects against accidental overwrites and deletes?
+QO: Versioning || Transfer Acceleration || Static website hosting || Requester Pays
+QF: Every version is kept and can be restored.
+QP: 4
+
+@ 4
+## Choosing a database on AWS
+TAG: often
+L: M
+K: Pick the database by access pattern, not by habit. Relational data with joins and transactions fits **RDS or Aurora**; known key-based access at any scale fits **DynamoDB**; hot, repeated reads fit a cache (**ElastiCache**).
+T: Need | Service | Notes
+T: Relational, SQL, JPA, transactions | RDS (PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, Db2) | Managed backups, patching, Multi-AZ
+T: Relational at high scale or availability | Aurora (PostgreSQL / MySQL compatible) | Distributed storage, fast failover, Serverless v2
+T: Key-value / document at any scale, single-digit ms | DynamoDB | Design keys from access patterns
+T: Cache, sessions, rate limits, leaderboards | ElastiCache (Valkey, Redis OSS, Memcached) | In-memory
+T: Documents (MongoDB API) | DocumentDB | For MongoDB-style apps
+T: Graph, time series, search | Neptune, Timestream, OpenSearch | Specialised
+H: Polyglot persistence is normal: orders in Aurora, sessions in ElastiCache, carts in DynamoDB.
+S: I choose relational RDS or Aurora for joins and transactions, DynamoDB for known key-based access at scale, and ElastiCache for caching, often together.
+CK: A shopping cart is always read and written by cart id, at huge scale. RDS or DynamoDB? || DynamoDB: the access pattern is a known key, and it scales without managing servers.
+X: RDS/Aurora = SQL + transactions. DynamoDB = key access at any scale. ElastiCache = cache. DocumentDB, Neptune, OpenSearch for special cases.
+R: dbs
+
+## RDS and Aurora
+TAG: often
+L: S
+K: **RDS** runs a managed relational database: AWS handles provisioning, patching, backups and failover. **Multi-AZ** keeps a synchronous standby in another AZ for availability; **read replicas** add asynchronous copies for scaling reads. **Aurora** is AWS's cloud-native engine with storage replicated across three AZs.
+T: Feature | Purpose | Note
+T: Multi-AZ | Automatic failover if the primary fails | Standby is not for reads (Multi-AZ DB clusters do allow reads)
+T: Read replica | Scale reads, reporting | Asynchronous: replica lag
+T: Automated backups + snapshots | Point-in-time restore | Retention up to 35 days
+T: RDS Proxy | Pools connections | Essential for Lambda and many app instances
+T: Aurora Serverless v2 | Capacity scales automatically | Good for variable load
+H: Connect from Spring with the normal JDBC URL; credentials from Secrets Manager (chapter 11), or IAM database authentication tokens.
+H: The AWS Advanced JDBC Wrapper speeds up Aurora failover detection for Java apps.
+W: Failover changes which host is primary; the DNS endpoint follows, so never cache the IP, and keep JVM DNS TTL short.
+S: I run relational data on RDS or Aurora with Multi-AZ for availability, read replicas for read scaling, automated backups, RDS Proxy for connection pooling, and secrets from Secrets Manager.
+CK: What is the difference between Multi-AZ and a read replica? || Multi-AZ is a synchronous standby for automatic failover (availability); a read replica is an asynchronous copy for scaling reads.
+X: RDS managed SQL. Multi-AZ = failover (sync). Read replica = reads (async, lag). Aurora = 3-AZ storage, Serverless v2. RDS Proxy. Secrets Manager.
+R: rds
+
+## DynamoDB keys and data modelling
+TAG: often
+L: S
+K: DynamoDB stores items in tables, found by a **partition key** (and optional **sort key**). Design keys from your access patterns first: a good partition key has many distinct values so load spreads evenly.
+EX:
+```
+Table: Orders
+PK (partition key)     SK (sort key)            attributes
+CUSTOMER#c-17          ORDER#2026-11-20#o-91    total=1200, status=SHIPPED
+CUSTOMER#c-17          ORDER#2026-11-25#o-97    total=450,  status=NEW
+CUSTOMER#c-42          ORDER#2026-11-24#o-95    total=80,   status=NEW
+
+Query: PK = CUSTOMER#c-17 AND begins_with(SK, "ORDER#2026-11")   -> c-17's November orders, newest last
+```
+H: Query uses the partition key (and a sort key condition) and is efficient; Scan reads the whole table and is slow and costly.
+H: Global secondary index (GSI): a different key for another access pattern (for example status + date); eventually consistent.
+H: Local secondary index (LSI): same partition key, different sort key; must be created with the table.
+H: Item size limit 400 KB; store big blobs in S3 and the key in DynamoDB.
+W: A low-cardinality partition key (for example status with 3 values) creates hot partitions and throttling.
+S: I list access patterns first, then design high-cardinality partition keys and sort keys that let every pattern be a Query, adding GSIs for other patterns and avoiding Scans.
+CK: Why is "status" a bad partition key for an orders table? || Few distinct values put most traffic on a few partitions (hot partitions) and cause throttling.
+X: PK (high cardinality) + SK (ranges, begins_with). Query not Scan. GSI (other key, eventual), LSI (same PK, at creation). 400 KB items.
+R: ddb
+
+## DynamoDB capacity, consistency and features
+TAG: core
+L: S
+K: DynamoDB reads are **eventually consistent** by default and can be strongly consistent on request (base table only). Capacity is **on-demand** (pay per request) or **provisioned** (set read and write units, with auto scaling).
+T: Feature | Use
+T: Strongly consistent read | Read your own latest write (costs twice the read units; not on GSIs)
+T: TTL | Delete items automatically after an expiry timestamp (sessions, tokens)
+T: Conditional writes | Optimistic locking (version attribute), "create only if not exists"
+T: Transactions | All-or-nothing writes across up to 100 items
+T: Streams | Change events to Lambda (outbox, projections, search sync)
+T: DAX | In-memory cache in front of DynamoDB, microsecond reads
+T: Batch operations | BatchGetItem / BatchWriteItem for many items per call
+H: Capacity units: one RCU = one strongly consistent read per second of up to 4 KB (or two eventually consistent); one WCU = one write per second of up to 1 KB.
+H: Throttling (ProvisionedThroughputExceededException): retry with backoff (the SDK does), spread keys, or use on-demand.
+S: I use eventual reads by default and strong reads where read-after-write matters, conditional writes for optimistic locking, TTL for expiry, Streams for change events and DAX for hot reads.
+CK: How do you prevent two users from overwriting each other's update of the same item? || A conditional write on a version attribute (optimistic locking): the update succeeds only if the version is unchanged.
+X: Eventual (default) vs strong reads. On-demand vs provisioned (RCU 4 KB, WCU 1 KB). TTL, conditional writes, transactions, Streams, DAX.
+R: ddb
+
+## DynamoDB from Java: the Enhanced Client
+TAG: core
+L: S
+K: The AWS SDK for Java v2 **DynamoDB Enhanced Client** maps Java classes (beans or immutable classes) to items, like a light JPA for DynamoDB.
+EX:
+```
+@DynamoDbBean
+public class Order
+{
+    private String pk;
+    private String sk;
+    private long total;
+    private Long version;
+
+    @DynamoDbPartitionKey
+    public String getPk() { return pk; }
+    public void setPk(String pk) { this.pk = pk; }
+
+    @DynamoDbSortKey
+    public String getSk() { return sk; }
+    public void setSk(String sk) { this.sk = sk; }
+
+    public long getTotal() { return total; }
+    public void setTotal(long total) { this.total = total; }
+
+    @DynamoDbVersionAttribute                   // optimistic locking
+    public Long getVersion() { return version; }
+    public void setVersion(Long version) { this.version = version; }
+}
+
+DynamoDbEnhancedClient enhanced = DynamoDbEnhancedClient.create();
+DynamoDbTable<Order> orders = enhanced.table("Orders", TableSchema.fromBean(Order.class));
+orders.putItem(order);
+List<Order> november = orders.query(QueryConditional.sortBeginsWith(
+        Key.builder().partitionValue("CUSTOMER#c-17").sortValue("ORDER#2026-11").build()))
+    .items().stream().toList();
+```
+H: Immutable classes and records work with @DynamoDbImmutable and a builder.
+H: Spring Cloud AWS also offers a DynamoDbTemplate (chapter 15).
+H: Testing: DynamoDB Local or LocalStack in Testcontainers.
+S: From Java I use the DynamoDB Enhanced Client with annotated beans or immutable classes, Query with key conditions, and a version attribute for optimistic locking.
+CK: What does @DynamoDbVersionAttribute add? || Optimistic locking: writes include a condition on the version and increment it, failing if someone else changed the item.
+X: Enhanced Client: @DynamoDbBean/@DynamoDbImmutable, @DynamoDbPartitionKey/SortKey, table.putItem/query, @DynamoDbVersionAttribute. Test with DynamoDB Local.
+R: ddbj
+
+## ElastiCache and caching patterns
+TAG: often
+L: S
+K: **ElastiCache** runs managed in-memory caches: Valkey and Redis OSS (data structures, replication, persistence options) or Memcached (simple, multi-threaded). Put it in front of slow or expensive reads.
+T: Pattern | How | Watch out
+T: Cache-aside (lazy loading) | Read cache; on a miss read the DB and fill the cache | First read is slow; stale until TTL
+T: Write-through | Write to the cache whenever you write the DB | Caches data nobody reads
+T: TTL on every key | Expire entries | Bounds staleness and memory
+H: Other uses: HTTP sessions (Spring Session Data Redis), rate limits, distributed locks, leaderboards (sorted sets).
+H: Spring: `@Cacheable` with Spring Data Redis; Lettuce client with cluster mode and TLS.
+H: Choosing a cache: ElastiCache for RDS-backed or general data; DAX specifically for DynamoDB; CloudFront for HTTP responses at the edge.
+S: I use ElastiCache (Valkey or Redis) with cache-aside and TTLs for hot reads and sessions, DAX for DynamoDB, and CloudFront for cacheable HTTP responses.
+CK: Which caching layer fits each: DynamoDB reads, product pages, an RDS query result? || DAX for DynamoDB; CloudFront for product pages; ElastiCache for the RDS query result.
+X: ElastiCache: Valkey/Redis OSS/Memcached. Cache-aside + TTL, write-through. Sessions, locks, rate limits. DAX for DynamoDB, CloudFront for HTTP.
+R: elasticache
+
+## Backups, migrations and connection management
+TAG: core
+L: S
+K: Running databases well on AWS is mostly about backups you have tested, schema migrations in the pipeline, and connection pools sized for the database.
+H: Backups: automated backups with point-in-time restore (RDS, Aurora, DynamoDB PITR); AWS Backup for policies across services. Test a restore regularly.
+H: Migrations: Flyway or Liquibase run at deploy time; Database Migration Service (DMS) for moving data between engines or into AWS.
+H: Connections: HikariCP pool size × number of instances must stay under the database's max connections; RDS Proxy pools connections for Lambda and bursty fleets.
+H: Credentials rotation: Secrets Manager rotates RDS passwords; apps must re-read secrets (or use IAM auth tokens).
+S: I keep point-in-time recovery on and test restores, run Flyway migrations in the pipeline, size Hikari pools against max connections or use RDS Proxy, and rotate credentials through Secrets Manager.
+CK: 40 Lambda instances each open a 10-connection pool to an RDS database with 300 max connections. What happens, and the fix? || Up to 400 connections exceed the limit and new ones fail; use RDS Proxy (and a pool of 1-2 per Lambda).
+X: PITR + AWS Backup + tested restores. Flyway/Liquibase; DMS. Pool × instances < max_connections; RDS Proxy. Secrets Manager rotation.
+R: rds
+
+IQ: often : S : How do you design a DynamoDB table?
+IA: Start from the list of access patterns, not entities. Choose a high-cardinality partition key and a sort key that turn each pattern into a Query (often with prefixes like CUSTOMER# and ORDER#date), add GSIs for other patterns, keep items under 400 KB, use TTL for expiring data, conditional writes for concurrency, and on-demand capacity until the load is known.
+IN: When would you not use DynamoDB?
+
+IQ: follow : M : Multi-AZ versus read replicas on RDS?
+IA: Multi-AZ keeps a synchronous standby in another AZ and fails over automatically: it is for availability. Read replicas are asynchronous copies that serve reads: they are for read scaling and can lag. Production databases usually have Multi-AZ and add replicas only for read load.
+IN: What happens to connections during failover?
+
+QZ: pick : often : Which DynamoDB operation should most access patterns use?
+QO: Query on the partition key || Scan with a filter || BatchWriteItem || DescribeTable
+QF: Scan reads everything; design keys so you can Query.
+QP: 3
+QZ: pick : often : What does RDS Multi-AZ provide?
+QO: Automatic failover to a synchronous standby || More read capacity from the standby || Cross-region replication || A cache
+QF: Multi-AZ is for availability.
+QP: 2
+QZ: pick : follow : Sessions should expire automatically after 30 minutes in DynamoDB. Which feature?
+QO: TTL on an expiry attribute || A GSI || DynamoDB Streams || A Scan job every minute
+QF: TTL deletes expired items in the background.
+QP: 4
+QZ: pick : often : Many Lambda functions exhaust RDS connections. Fix?
+QO: RDS Proxy || A larger Lambda memory size || DAX || A read replica only
+QF: RDS Proxy pools and shares connections.
+QP: 7
+QZ: pick : follow : Which cache sits specifically in front of DynamoDB?
+QO: DAX || ElastiCache Memcached only || CloudFront || S3 Express One Zone
+QF: DAX is DynamoDB-compatible and in-memory.
+QP: 6

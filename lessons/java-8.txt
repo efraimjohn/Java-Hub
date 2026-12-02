@@ -1,0 +1,781 @@
+// Java deck additions, round 2 (2026-11-12): more interview questions (IQ) and code drills (DR). Drill outputs run on JDK 21.
+
+@ 0
+AT: 13
+IQ: often : M : What is the difference between the JDK, the JRE and the JVM?
+IA: The JVM runs bytecode. The JRE is the JVM plus the standard libraries. The JDK is the JRE plus development tools such as `javac`, `jar`, `jshell` and `jcmd`.
+IE: Source is compiled once to bytecode; each platform has its own JVM, which is what makes Java portable.
+IE: Since Java 11 there is no separate JRE download; `jlink` builds a trimmed runtime instead.
+IN: What does the JIT compiler do?
+
+AT: 15
+IQ: often : M : What does static mean, and can a static method be overridden?
+IA: A static member belongs to the class, not to an instance: one copy shared by all objects. Static methods are hidden, not overridden, because they are bound at compile time.
+IE: A static method cannot use `this` or instance fields directly.
+IE: Static mutable state is shared across threads and tests, so it needs care.
+IN: When does a static initialiser run?
+DR: out : One counter shared by every instance.
+DC:
+```
+class C {
+    static int n;
+    int id;
+    C() {
+        id = ++n;
+    }
+}
+// in main:
+new C();
+new C();
+System.out.println(C.n + " " + new C().id);
+```
+DO: 2 3 || 3 3 || 2 1 || 0 1
+DF: `C.n` is read before the third object is created; that object then gets id 3.
+
+AT: 16
+IQ: often : M : final, finally and finalize: what is each for?
+IA: `final` prevents change: a variable cannot be reassigned, a method cannot be overridden, a class cannot be extended. `finally` is a block that always runs after try. `finalize` was a cleanup hook called by the garbage collector; it is deprecated.
+IE: A final reference can still point to a mutable object.
+IE: Use try-with-resources or `Cleaner` instead of `finalize`.
+IN: When does a finally block not run? (`System.exit`, JVM crash, an endless loop in try)
+
+AT: 17
+DR: out : Constructor chaining.
+DC:
+```
+class K {
+    K() {
+        this(1);
+        System.out.print("A");
+    }
+    K(int x) {
+        System.out.print("B" + x);
+    }
+}
+// in main:
+new K();
+```
+DO: B1A || AB1 || A || B1
+DF: `this(1)` must be the first statement and runs the other constructor before the rest of the body.
+
+AT: 18
+IQ: often : M : Explain the four access levels.
+IA:
+- `private`: the class only.
+- Package-private (no keyword): the same package.
+- `protected`: the package plus subclasses.
+- `public`: everywhere.
+IE: `protected` access from a subclass in another package works only through the subclass type, not through a parent reference.
+IE: Top-level classes can only be public or package-private.
+IE: Modules add another layer: a public type is invisible outside its module unless the package is exported.
+IN: Why keep fields private?
+
+AT: 19
+IQ: often : M : String, StringBuilder or StringBuffer?
+IA: String is immutable. StringBuilder is a mutable buffer for building text, not synchronized. StringBuffer is the older synchronized version, rarely needed.
+IE: Concatenating in a loop with `+` creates a new String each time: use StringBuilder.
+IE: A single `a + b + c` expression is already optimised by the compiler.
+IN: Is StringBuilder thread-safe?
+DR: write : Reverse the order of the words in a sentence: "the quick fox" becomes "fox quick the".
+DS:
+```
+static String reverseWords(String s) {
+    List<String> words = new ArrayList<>(List.of(s.trim().split("\\s+")));
+    Collections.reverse(words);
+    return String.join(" ", words);
+}
+```
+DF: `split("\\s+")` handles repeated spaces. To reverse the letters of each word instead, map each word through `new StringBuilder(w).reverse()`.
+
+AT: 20
+IQ: often : M : Shallow copy vs deep copy?
+IA: A shallow copy duplicates the object but shares the objects its fields point to. A deep copy duplicates those as well, so the two are fully independent.
+IE: `Object.clone()` and `new ArrayList<>(list)` are shallow.
+IE: Deep copy with copy constructors or by serialising; immutable fields can be shared safely.
+IN: Why is `clone()` generally avoided?
+DR: out : `clone()` on a two-dimensional array.
+DC:
+```
+int[][] x = {{1}, {2}};
+int[][] y = x.clone();
+y[0][0] = 9;
+y[1] = new int[] {7};
+System.out.println(x[0][0] + " " + x[1][0]);
+```
+DO: 9 2 || 1 2 || 9 7 || 1 7
+DF: The clone copies the outer array only. `y[0]` is still the same inner array as `x[0]`; replacing `y[1]` changes only `y`.
+
+AT: 4
+IQ: often : M : Why can `==` on two Integer objects be true for 100 and false for 1000?
+IA: Autoboxing calls `Integer.valueOf`, which returns cached objects for -128 to 127. Outside that range each boxing makes a new object, and `==` compares references.
+IE: Always compare wrappers with `equals` (or unbox).
+IE: Comparing a wrapper with a primitive unboxes, so `Integer == int` compares values, and throws NullPointerException for null.
+IN: Which other wrappers are cached?
+DR: out : Wrapper vs primitive comparison.
+DC:
+```
+Integer a = 1000, b = 1000;
+int c = 1000;
+System.out.println((a == b) + " " + (a == c) + " " + a.equals(b));
+```
+DO: false true true || true true true || false false true || false true false
+DF: `a == b` compares two objects. `a == c` unboxes `a` and compares values.
+
+AT: 8
+IQ: follow : S : Why prefer composition over inheritance?
+IA: Inheritance couples a subclass to its parent's implementation and fixes the relationship at compile time. Composition holds a collaborator behind an interface, so behaviour can be swapped, tested and combined.
+IE: Inheritance breaks encapsulation: a change in the parent can silently break subclasses (the fragile base class problem).
+IE: Use inheritance for a true is-a relationship with a class designed for extension; otherwise delegate.
+IE: Strategy, decorator and dependency injection are all composition.
+IN: Give an example where inheritance went wrong.
+
+AT: 9
+IQ: follow : M : What can a Java enum do beyond naming constants?
+IA: An enum is a full class: constants can have fields, constructors, methods and even their own method bodies. It is type-safe, serialisation-safe and a ready-made singleton.
+IE: `EnumMap` and `EnumSet` are compact and fast collections for enum keys.
+IE: Switch over an enum is checked for completeness in a switch expression.
+IE: Do not persist `ordinal()`; store the name or an explicit code.
+IN: How do you look up an enum from a database code?
+DR: write : Write an enum `Status` with codes "N", "P", "S" (NEW, PAID, SHIPPED) and a static `fromCode(String)` lookup.
+DS:
+```
+enum Status {
+    NEW("N"), PAID("P"), SHIPPED("S");
+
+    private final String code;
+    private static final Map<String, Status> BY_CODE =
+            Arrays.stream(values()).collect(Collectors.toMap(s -> s.code, s -> s));
+
+    Status(String code) {
+        this.code = code;
+    }
+    String code() {
+        return code;
+    }
+
+    static Status fromCode(String code) {
+        Status s = BY_CODE.get(code);
+        if (s == null) throw new IllegalArgumentException("Unknown status: " + code);
+        return s;
+    }
+}
+```
+DF: Build the lookup map once. Enum constructors are implicitly private.
+
+@ 1
+AT: 3
+DR: out : computeIfAbsent as a multimap.
+DC:
+```
+Map<String, List<Integer>> m = new HashMap<>();
+m.computeIfAbsent("a", k -> new ArrayList<>()).add(1);
+m.computeIfAbsent("a", k -> new ArrayList<>()).add(2);
+System.out.println(m + " " + m.getOrDefault("b", List.of()));
+```
+DO: {a=[1, 2]} [] || {a=[2]} [] || {a=[1, 2], b=[]} [] || {a=[1]} null
+DF: The function runs only when the key is absent; the second call returns the existing list. `getOrDefault` does not insert anything.
+
+AT: 4
+IQ: often : M : Why was java.time introduced, and which types do you use?
+IA: `Date` and `Calendar` were mutable, not thread-safe and confusing (months from 0). java.time is immutable, thread-safe and separates the concepts clearly.
+IE: `LocalDate`, `LocalTime`, `LocalDateTime`: no time zone. `Instant`: a point on the UTC timeline. `ZonedDateTime` / `OffsetDateTime`: with zone or offset.
+IE: `Duration` for time-based amounts, `Period` for date-based ones.
+IE: Store instants in UTC; convert to a zone only for display.
+IN: Which type would you use for a birthday? For an audit timestamp?
+DR: out : Leap day arithmetic.
+DC:
+```
+System.out.println(LocalDate.of(2024, 2, 29).plusYears(1) + " "
+        + Period.between(LocalDate.of(2024, 1, 31), LocalDate.of(2024, 3, 1)));
+```
+DO: 2025-02-28 P1M1D || 2025-03-01 P1M1D || 2025-02-28 P30D || 2025-02-29 P1M
+DF: An invalid date is adjusted to the last valid day. A Period counts whole months first, then the remaining days.
+
+AT: 5
+IQ: follow : M : Why were default methods added to interfaces, and what happens on a conflict?
+IA: To add methods to existing interfaces, such as `Collection.stream()`, without breaking every implementation. On a conflict a class method wins over a default; between two interfaces the class must override.
+IE: Rule 1: a method from a class (including a superclass) beats any default.
+IE: Rule 2: the more specific interface wins. Rule 3: otherwise override and choose with `A.super.m()`.
+IN: Interface with default methods vs abstract class?
+DR: out : Class method vs interface default.
+DC:
+```
+interface Walker { default String move() { return "walk"; } }
+class Animal { public String move() { return "run"; } }
+class Dog extends Animal implements Walker { }
+// in main:
+System.out.println(new Dog().move());
+```
+DO: run || walk || It does not compile || walkrun
+DF: A method inherited from a class always wins over an interface default.
+
+@ 2
+AT: 1
+DR: out : What type does var infer here?
+DC:
+```
+var list = new ArrayList<>();
+list.add(1);
+list.add("a");
+System.out.println(list);
+```
+DO: [1, a] || It does not compile || [1] || ClassCastException
+DF: With the diamond and nothing to infer from, the type is `ArrayList<Object>`. `var` is not dynamic typing: the type is fixed at compile time.
+
+AT: 3
+IQ: follow : S : What does pattern matching for switch give you over if/else instanceof chains?
+IA: One expression that tests the type, binds a variable, can add a guard with `when`, and is checked by the compiler for completeness and unreachable cases.
+IE: With sealed types the compiler proves every case is covered, so no `default` is needed.
+IE: Record patterns destructure in the same step: `case Point(int x, int y)`.
+IE: `case null` handles null explicitly instead of a NullPointerException.
+IN: What is a dominated case label?
+DR: write : Write `describe(Object o)` with a pattern switch: "int N" for an Integer, "long text" for a String longer than 5 characters, "text" for other Strings, "nothing" for null, "other" otherwise.
+DS:
+```
+static String describe(Object o) {
+    return switch (o) {
+        case null -> "nothing";
+        case Integer i -> "int " + i;
+        case String s when s.length() > 5 -> "long text";
+        case String s -> "text";
+        default -> "other";
+    };
+}
+```
+DF: The guarded case must come before the unguarded `String` case, or it would be dominated.
+
+@ 3
+AT: 11
+IQ: often : M : HashMap vs Hashtable vs ConcurrentHashMap?
+IA: HashMap is unsynchronised and allows one null key. Hashtable is a legacy class that synchronises every method and forbids nulls. ConcurrentHashMap is the modern thread-safe map with fine-grained locking and no nulls.
+IE: `Collections.synchronizedMap` wraps a map with one lock, like Hashtable.
+IE: HashSet is a HashMap underneath, with the elements as keys.
+IN: Why are nulls forbidden in ConcurrentHashMap?
+
+AT: 2
+DR: out : A key that changes after it is stored.
+DC:
+```
+class MKey {
+    int id;
+    MKey(int id) {
+        this.id = id;
+    }
+    @Override public boolean equals(Object o) {
+        return o instanceof MKey k && k.id == id;
+    }
+    @Override public int hashCode() {
+        return id;
+    }
+}
+// in main:
+Map<MKey, String> m = new HashMap<>();
+MKey key = new MKey(1);
+m.put(key, "v");
+key.id = 2;
+System.out.println(m.get(key) + " " + m.get(new MKey(1)) + " " + m.size());
+```
+DO: null null 1 || v null 1 || null v 1 || v v 1
+DF: The entry sits in the bucket for hash 1. Looking up with hash 2 misses the bucket; looking up with a new key 1 finds the bucket but `equals` fails. The entry is stranded.
+
+AT: 13
+IQ: often : M : Fail-fast vs fail-safe iterators?
+IA: Fail-fast iterators (ArrayList, HashMap) throw ConcurrentModificationException when the collection is changed during iteration. Fail-safe ones (CopyOnWriteArrayList, ConcurrentHashMap) iterate over a snapshot or a weakly consistent view and never throw.
+IE: Fail-fast is detected with a modification counter; it is best-effort, not a guarantee.
+IE: The exception also happens in a single thread: removing inside a for-each loop.
+IN: How do you safely remove while iterating?
+
+AT: 6
+IQ: often : M : Which collection would you choose, and why?
+IA: Start from the access pattern: ArrayList for an ordered list, HashMap for lookup by key, HashSet for uniqueness, ArrayDeque for a queue or stack; then add ordering or concurrency needs.
+IE: Sorted: TreeMap, TreeSet (O(log n)). Insertion order: LinkedHashMap, LinkedHashSet.
+IE: Priority: PriorityQueue. Concurrent: ConcurrentHashMap, CopyOnWriteArrayList (read-mostly), BlockingQueue for hand-offs.
+IE: Enum keys: EnumMap, EnumSet.
+IN: What is the complexity of `contains` on a List vs a Set?
+
+AT: 9
+DR: out : PriorityQueue order.
+DC:
+```
+var pq = new PriorityQueue<>(List.of(3, 1, 2));
+System.out.println(pq.poll() + " " + pq.poll() + " " + pq.peek());
+```
+DO: 1 2 3 || 3 1 2 || 3 2 1 || 1 2 2
+DF: A PriorityQueue is a min-heap: `poll` always returns the smallest element. Iterating or printing the queue itself does not show sorted order.
+DR: write : Return the k largest numbers from a list in O(n log k).
+DS:
+```
+static List<Integer> topK(List<Integer> nums, int k) {
+    PriorityQueue<Integer> heap = new PriorityQueue<>();        // min-heap of the best k so far
+    for (int n : nums) {
+        heap.add(n);
+        if (heap.size() > k) heap.poll();                       // drop the smallest
+    }
+    List<Integer> out = new ArrayList<>(heap);
+    out.sort(Comparator.reverseOrder());
+    return out;
+}
+```
+DF: Keeping only k elements in the heap beats sorting everything (O(n log n)) when k is small.
+
+AT: 7
+IQ: follow : M : Unmodifiable vs immutable collection?
+IA: An unmodifiable collection rejects changes through that reference, but `Collections.unmodifiableList(list)` is only a view: changes to the underlying list show through. An immutable collection can never change.
+IE: `List.of` and `List.copyOf` give truly unmodifiable copies (and reject nulls).
+IE: The elements themselves may still be mutable objects.
+IN: How do you expose a collection field safely from a class?
+
+@ 4
+AT: 3
+DR: out : A raw type slips past the compiler.
+DC:
+```
+List raw = new ArrayList<String>();
+raw.add(1);
+List<String> ls = raw;
+System.out.print(ls.size());
+String s = ls.get(0);
+```
+DO: It prints 1, then throws ClassCastException || It does not compile || It prints 1 and s is "1" || ClassCastException at raw.add(1)
+DF: Raw types turn generic checks into warnings. The failure appears later, at the cast the compiler inserted for `get` (heap pollution).
+
+@ 5
+AT: 1
+IQ: often : M : What is a stream, and what is the difference between intermediate and terminal operations?
+IA: A stream is a pipeline over a data source, not a data structure. Intermediate operations (`filter`, `map`, `sorted`) are lazy and return a stream; a terminal operation (`collect`, `forEach`, `count`) triggers the work and ends the stream.
+IE: Elements flow through one at a time, which allows short-circuiting.
+IE: A stream can be used once, and it should not change its source.
+IE: Stateless operations (`map`, `filter`) vs stateful ones (`sorted`, `distinct`) that must see all elements.
+IN: Stream vs for loop: when is the loop better?
+
+AT: 5
+DR: out : A stateful operation in the middle.
+DC:
+```
+Stream.of(5, 3, 8).sorted().peek(System.out::print).findFirst();
+System.out.print(" ");
+Stream.of(5, 3, 8).peek(System.out::print).sorted().findFirst();
+```
+DO: 3 538 || 358 538 || 3 5 || 538 3
+DF: After `sorted`, `findFirst` needs only one element, so `peek` sees 3. Before `sorted`, every element must be read to sort them.
+
+AT: 6
+DR: out : Counting with a downstream collector.
+DC:
+```
+System.out.println(IntStream.range(0, 5).boxed()
+        .collect(Collectors.partitioningBy(v -> v % 2 == 0, Collectors.counting())));
+```
+DO: {false=2, true=3} || {true=3, false=2} || {false=[1, 3], true=[0, 2, 4]} || {false=3, true=2}
+DF: 0 to 4: three even numbers (0, 2, 4) and two odd. `boxed()` is needed because `collect(Collector)` exists on `Stream`, not `IntStream`.
+
+AT: 7
+DR: write : From `List<Employee>` (with `dept()`, `name()`, `salary()` as BigDecimal) build a map from department to average salary, sorted by department.
+DS:
+```
+Map<String, Double> avg = employees.stream()
+        .collect(Collectors.groupingBy(Employee::dept, TreeMap::new,
+                 Collectors.averagingDouble(e -> e.salary().doubleValue())));
+
+// names per department, joined
+Map<String, String> names = employees.stream()
+        .collect(Collectors.groupingBy(Employee::dept, TreeMap::new,
+                 Collectors.mapping(Employee::name, Collectors.joining(", "))));
+```
+DF: The downstream collector decides what each group becomes: `averagingDouble`, `mapping`, `counting`, `maxBy`, `summingInt`.
+
+AT: 8
+DR: write : Given `List<Optional<Integer>>`, sum the values that are present.
+DS:
+```
+int sum = list.stream()
+        .flatMap(Optional::stream)
+        .mapToInt(Integer::intValue)
+        .sum();
+```
+DF: `Optional.stream()` (Java 9) is an empty or one-element stream, so `flatMap` drops the empties.
+
+@ 6
+AT: 2
+IQ: often : M : How does try-with-resources work?
+IA: Any `AutoCloseable` declared in the try header is closed automatically when the block ends, normally or by exception, in reverse order of declaration.
+IE: If both the body and `close()` throw, the body's exception wins and the other is attached as suppressed.
+IE: Resources are closed before `catch` and `finally` run.
+IE: It replaces the error-prone `finally { if (x != null) x.close(); }` pattern.
+IN: Closeable vs AutoCloseable?
+
+AT: 6
+IQ: follow : M : How do you design a custom exception?
+IA: Make it unchecked unless the caller can recover, name it for the problem, keep the cause, and carry the data a handler needs (an error code, an id) as fields.
+IE: Provide the `(message, cause)` constructor so the stack trace chain is preserved.
+IE: Keep the hierarchy small: one base exception per module or domain.
+IN: Why should you not use exceptions for normal control flow?
+DR: write : Write an unchecked `OrderNotFoundException` that carries the order id and keeps an optional cause.
+DS:
+```
+public class OrderNotFoundException extends RuntimeException {
+    private final long orderId;
+
+    public OrderNotFoundException(long orderId) {
+        this(orderId, null);
+    }
+
+    public OrderNotFoundException(long orderId, Throwable cause) {
+        super("Order " + orderId + " not found", cause);
+        this.orderId = orderId;
+    }
+    public long orderId() {
+        return orderId;
+    }
+}
+```
+DF: The message is built in one place, and a handler can read the id without parsing text.
+
+@ 7
+AT: 11
+IQ: often : M : How can you create a thread, and what is the difference between Runnable and Callable?
+IA: Extend `Thread`, pass a `Runnable` to a `Thread`, or, in real code, submit tasks to an `ExecutorService`. A `Callable` returns a result and may throw a checked exception; a `Runnable` does neither.
+IE: `start()` creates the new thread; `run()` just executes on the caller's thread.
+IE: Executors reuse threads and bound their number; raw threads do neither.
+IE: Java 21 adds virtual threads: `Thread.ofVirtual().start(task)`.
+IN: What does `join()` do?
+DR: out : start and join.
+DC:
+```
+Thread t = new Thread(() -> System.out.print("B"));
+t.start();
+t.join();
+System.out.print("A");
+```
+DO: BA || AB || The order varies || B
+DF: `join()` blocks the caller until `t` has finished, so B is always printed first.
+
+AT: 8
+IQ: often : M : What is the difference between wait() and sleep()?
+IA: `sleep` pauses the current thread for a time and keeps any locks it holds. `wait` releases the monitor it is called on and waits until another thread calls `notify` or `notifyAll` on the same object.
+IE: `wait` must be called inside `synchronized` on that object, or it throws IllegalMonitorStateException.
+IE: Always wait in a `while` loop that rechecks the condition.
+IE: In new code prefer `BlockingQueue`, `CountDownLatch` or `Condition`.
+IN: notify or notifyAll?
+DR: bug : This consumer sometimes reads from an empty queue. Fix it.
+DC:
+```
+synchronized Object take() throws InterruptedException {
+    if (queue.isEmpty()) {
+        wait();
+    }
+    return queue.remove();
+}
+```
+DS:
+```
+synchronized Object take() throws InterruptedException {
+    while (queue.isEmpty()) {
+        wait();
+    }
+    return queue.remove();
+}
+```
+DF: A thread can wake up spuriously, or another consumer can take the item first. The condition must be rechecked after every wake-up.
+
+AT: 2
+IQ: follow : S : What is the happens-before relationship?
+IA: A guarantee in the Java Memory Model: if action A happens-before action B, then B sees the effects of A. Without such an edge between two threads, one may see stale or reordered values.
+IE: Edges: unlocking a monitor before the next lock of it; a volatile write before later reads; `Thread.start()` before the thread's actions; a thread's actions before `join()` returns.
+IE: Final fields set in a constructor are visible to all threads once the constructor finishes, if `this` does not escape.
+IN: Why can a non-volatile flag loop for ever?
+
+AT: 7
+IQ: often : S : How do you make a class thread-safe?
+IA: In order of preference: share no state, share only immutable state, confine state to one thread, or guard shared mutable state with a lock or use a concurrent data structure.
+IE: Guard every access to a variable with the same lock, including reads.
+IE: Compound actions (check-then-act, read-modify-write) must be atomic as a whole.
+IE: Document the policy; do not publish `this` from a constructor.
+IN: Is a class built only from thread-safe collections automatically thread-safe?
+
+AT: 10
+IQ: follow : S : When is a ReadWriteLock worth using?
+IA: When reads greatly outnumber writes and the read section is long enough to matter: many readers proceed together, a writer gets exclusive access.
+IE: For short critical sections a plain lock is often faster because of the bookkeeping.
+IE: Writers can starve unless the lock is fair; a read lock cannot be upgraded to a write lock.
+IE: `StampedLock` adds optimistic reads that take no lock and validate afterwards.
+IN: What about ConcurrentHashMap instead?
+
+@ 8
+AT: 2
+IQ: follow : S : How do you size a thread pool?
+IA: For CPU-bound work, about the number of cores. For I/O-bound work, more: roughly cores × (1 + wait time / compute time), then measure and adjust.
+IE: Separate pools for CPU and for blocking I/O so one cannot starve the other.
+IE: The real limit is often downstream: a pool larger than the database connection pool only queues.
+IE: Bound the queue and choose a rejection policy; watch queue length and active threads.
+IN: How do virtual threads change this?
+
+AT: 3
+IQ: follow : S : What happens to an exception thrown inside a task submitted to an executor?
+IA: With `submit`, it is captured in the Future and rethrown, wrapped in ExecutionException, only when you call `get()`. With `execute`, it reaches the thread's uncaught exception handler and the worker thread is replaced.
+IE: A Future nobody reads hides the failure completely.
+IE: With CompletableFuture, handle it with `exceptionally`, `handle` or `whenComplete`.
+IN: How would you make sure no task failure goes unnoticed?
+DR: bug : The task fails but nothing is logged and the program reports success. Fix it.
+DC:
+```
+ExecutorService ex = Executors.newFixedThreadPool(2);
+ex.submit(() -> importFile(path));        // importFile throws IllegalStateException
+ex.shutdown();
+System.out.println("import done");
+```
+DS:
+```
+ExecutorService ex = Executors.newFixedThreadPool(2);
+Future<?> f = ex.submit(() -> importFile(path));
+ex.shutdown();
+try {
+    f.get();                               // rethrows the task's exception
+    System.out.println("import done");
+} catch (ExecutionException e) {
+    log.error("import failed", e.getCause());
+}
+```
+DF: `submit` stores the exception in the Future. Without `get()` it is never seen.
+
+AT: 5
+DR: write : Start three tasks on an executor and wait until all three have finished, using a CountDownLatch.
+DS:
+```
+CountDownLatch done = new CountDownLatch(3);
+for (int i = 0; i < 3; i++) {
+    executor.submit(() -> {
+        try {
+            work();
+        }
+        finally {   // count down even if work() throws
+            done.countDown();
+        }
+    });
+}
+if (!done.await(10, TimeUnit.SECONDS)) {
+    throw new TimeoutException("tasks did not finish");
+}
+```
+DF: Count down in `finally`, and always wait with a timeout. `invokeAll` or `CompletableFuture.allOf` do the same with less code.
+
+AT: 6
+IQ: follow : S : How does request context (user, trace id, MDC) reach code running in a thread pool?
+IA: It does not by default: ThreadLocals belong to the submitting thread. You must copy the context when the task is created and restore and clear it in the worker.
+IE: Wrap tasks with a decorator (Spring's `TaskDecorator`) or use context-propagation libraries (Micrometer).
+IE: Always clear in `finally`, or the next task on that pooled thread inherits stale context.
+IN: What do scoped values change?
+
+AT: 7
+IQ: follow : S : What is the Fork/Join framework, and where do you meet it?
+IA: A pool designed for divide-and-conquer tasks: a task splits itself into subtasks, and idle workers steal queued subtasks from busy ones.
+IE: Parallel streams and `CompletableFuture.supplyAsync` (without an executor) run on the common ForkJoinPool.
+IE: It suits CPU-bound work; blocking calls in it starve everything that shares the common pool.
+IN: How do you run a parallel stream in your own pool?
+
+@ 9
+AT: 1
+DR: write : Run 1,000 blocking calls `fetch(i)` concurrently with virtual threads and collect the results in order.
+DS:
+```
+try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+    List<Future<String>> futures = IntStream.range(0, 1000)
+            .mapToObj(i -> executor.submit(() -> fetch(i)))
+            .toList();
+    List<String> results = new ArrayList<>();
+    for (Future<String> f : futures) results.add(f.get());
+}
+```
+DF: One virtual thread per task, no pool sizing. Limit a scarce resource (database connections) with a `Semaphore`, not by pooling threads.
+
+AT: 4
+IQ: follow : S : What is structured concurrency?
+IA: Treating a group of concurrent subtasks as one unit with a clear scope: they start and finish inside a block, a failure cancels the siblings, and nothing leaks past the scope.
+IE: `StructuredTaskScope` forks subtasks (usually virtual threads) and joins them together.
+IE: It fixes the classic problems of unstructured executors: orphaned threads, lost errors, hard cancellation.
+IE: It is still a preview API in Java 21 to 25, so check the JDK version before using it.
+IN: How do scoped values replace ThreadLocal here?
+
+@ 10
+AT: 5
+IQ: often : S : Which JVM settings matter when running in a container?
+IA: Make the heap follow the container limit with a percentage, leave room for non-heap memory, and make sure the JVM sees the right CPU count.
+IE: `-XX:MaxRAMPercentage=75` instead of a fixed `-Xmx`; the JVM reads cgroup limits (Java 10+, 8u191+).
+IE: Memory is more than heap: metaspace, thread stacks, direct buffers, code cache. Exceed the limit and the container is OOM-killed with no Java error.
+IE: A low CPU limit shrinks the default GC and common-pool thread counts.
+IE: Add `-XX:+HeapDumpOnOutOfMemoryError` and `-XX:+ExitOnOutOfMemoryError`.
+IN: The pod is killed with exit code 137. What happened?
+
+AT: 6
+IQ: follow : S : How does class loading work?
+IA: Classes are loaded on first use by a hierarchy of class loaders (bootstrap, platform, application) that delegate to the parent first; then the class is linked and initialised.
+IE: Parent-first delegation stops application code from replacing core classes.
+IE: App servers use a loader per application, which is why the same class in two WARs is two different classes.
+IE: ClassNotFoundException: asked for by name and not found. NoClassDefFoundError: present at compile time, missing or failed to initialise at run time.
+IN: What causes a classloader leak?
+
+AT: 7
+IQ: follow : S : Strong, soft, weak and phantom references?
+IA: Strong references keep an object alive. A softly reachable object is cleared only when memory is tight; a weakly reachable one at the next GC; phantom references are for cleanup after the object is gone.
+IE: `WeakHashMap` drops entries whose keys are no longer referenced elsewhere.
+IE: Soft references look like a free cache but make GC behaviour hard to predict; a bounded cache is better.
+IN: Name three different OutOfMemoryError messages and what each means.
+
+@ 12
+AT: 8
+IQ: often : M : Factory method, abstract factory or builder?
+IA: A factory method lets a creator decide which subtype to instantiate. An abstract factory creates families of related objects. A builder assembles one complex object step by step.
+IE: Factory examples: `List.of`, `Calendar.getInstance`, Spring's `BeanFactory`.
+IE: Builder examples: `StringBuilder`, `HttpRequest.newBuilder()`, Lombok `@Builder`.
+IE: Use a builder when a constructor would need many optional parameters.
+IN: Static factory method vs constructor?
+
+AT: 9
+DR: write : Write a builder for an immutable `HttpCall` with required `url` and optional `method` (default "GET") and `timeoutSeconds` (default 30).
+DS:
+```
+public final class HttpCall {
+    private final String url, method;
+    private final int timeoutSeconds;
+
+    private HttpCall(Builder b) {
+        url = b.url;
+        method = b.method;
+        timeoutSeconds = b.timeoutSeconds;
+    }
+
+    public static Builder builder(String url) {
+        return new Builder(url);
+    }
+
+    public static final class Builder {
+        private final String url;
+        private String method = "GET";
+        private int timeoutSeconds = 30;
+
+        private Builder(String url) {
+            this.url = Objects.requireNonNull(url);
+        }
+        public Builder method(String m) {
+            method = m;
+            return this;
+        }
+        public Builder timeoutSeconds(int s) {
+            timeoutSeconds = s;
+            return this;
+        }
+        public HttpCall build() {
+            return new HttpCall(this);
+        }
+    }
+}
+// HttpCall.builder("https://x").method("POST").build();
+```
+DF: Required values go into the builder's constructor, optional ones get defaults and fluent setters, and validation belongs in `build()`.
+
+AT: 10
+IQ: often : M : Explain the strategy pattern with a real use.
+IA: Put each variant of an algorithm behind one interface and choose the implementation at run time, instead of branching with if/else or switch.
+IE: Real uses: `Comparator`, payment methods, pricing rules, Spring beans selected by a key.
+IE: Adding a variant means adding a class, not editing existing code (open/closed).
+IE: With lambdas a strategy is often just a function.
+IN: Strategy vs state pattern?
+DR: bug : Every new shipping method means editing this method. Refactor it.
+DC:
+```
+BigDecimal shippingCost(String method, Order o) {
+    if (method.equals("STANDARD")) return o.weight().multiply(new BigDecimal("10"));
+    else if (method.equals("EXPRESS")) return o.weight().multiply(new BigDecimal("25"));
+    else if (method.equals("PICKUP")) return BigDecimal.ZERO;
+    throw new IllegalArgumentException(method);
+}
+```
+DS:
+```
+interface ShippingStrategy {
+    BigDecimal cost(Order o);
+}
+
+private static final Map<String, ShippingStrategy> STRATEGIES = Map.of(
+        "STANDARD", o -> o.weight().multiply(new BigDecimal("10")),
+        "EXPRESS",  o -> o.weight().multiply(new BigDecimal("25")),
+        "PICKUP",   o -> BigDecimal.ZERO);
+
+BigDecimal shippingCost(String method, Order o) {
+    ShippingStrategy s = STRATEGIES.get(method);
+    if (s == null) throw new IllegalArgumentException(method);
+    return s.cost(o);
+}
+```
+DF: In Spring, inject `Map<String, ShippingStrategy>` and each new method is just a new bean.
+
+AT: 11
+IQ: often : M : What is the observer pattern, and where does Java or Spring use it?
+IA: A subject keeps a list of observers and notifies them when something happens, so the publisher does not know who reacts.
+IE: Uses: Spring application events (`@EventListener`), UI listeners, reactive streams, message brokers at system scale.
+IE: Risks: listeners that are never removed (memory leak), hidden control flow, slow listeners blocking the publisher.
+IN: Synchronous vs asynchronous listeners in Spring?
+
+AT: 13
+IQ: often : M : Decorator, proxy and adapter all wrap an object. What is the difference?
+IA: A decorator adds behaviour while keeping the same interface. A proxy controls access to the object behind the same interface. An adapter changes the interface so two incompatible types can work together.
+IE: Decorator: `new BufferedReader(new FileReader(f))`. Proxy: Spring `@Transactional`, Hibernate lazy proxies. Adapter: `Arrays.asList`, `InputStreamReader`.
+IE: Decorators stack; a proxy usually does not change what the object does.
+IN: Static proxy vs dynamic proxy?
+
+@ 13
+AT: 2
+IQ: often : S : How do you store and show times for users in different time zones?
+IA: Store an instant in UTC (`Instant`, or `TIMESTAMP WITH TIME ZONE`), keep the user's zone id separately, and convert only when displaying.
+IE: Use zone ids such as `Asia/Manila`, not fixed offsets, so daylight-saving rules are applied.
+IE: For future local events (a meeting at 9:00 in Manila) store the local time plus the zone, because zone rules can change.
+IE: Pass ISO-8601 strings with an offset through APIs.
+IN: What goes wrong with `LocalDateTime` for an audit timestamp?
+DR: out : Converting between zones.
+DC:
+```
+ZonedDateTime manila = ZonedDateTime.of(2025, 1, 1, 0, 0, 0, 0, ZoneId.of("Asia/Manila"));
+System.out.println(manila.withZoneSameInstant(ZoneId.of("UTC")).toLocalDateTime());
+```
+DO: 2024-12-31T16:00 || 2025-01-01T08:00 || 2025-01-01T00:00 || 2024-12-31T08:00
+DF: Manila is UTC+8, so midnight there is 16:00 the previous day in UTC. `withZoneSameInstant` keeps the moment; `withZoneSameLocal` would keep the clock time.
+
+AT: 5
+DR: out : Rounding modes and division.
+DC:
+```
+System.out.println(new BigDecimal("2.5").setScale(0, RoundingMode.HALF_EVEN) + " "
+        + new BigDecimal("3.5").setScale(0, RoundingMode.HALF_EVEN) + " "
+        + new BigDecimal("2.5").setScale(0, RoundingMode.HALF_UP) + " "
+        + new BigDecimal("1").divide(new BigDecimal("3"), 2, RoundingMode.HALF_UP));
+```
+DO: 2 4 3 0.33 || 3 4 3 0.33 || 2 3 3 0.34 || 2 4 2 0.33
+DF: HALF_EVEN rounds a tie to the even neighbour. `divide` without a scale would throw ArithmeticException for 1/3, because the result has no exact decimal form.
+
+AT: 3
+IQ: follow : S : What is reflection used for, and what does it cost?
+IA: Inspecting and invoking classes, methods and fields at run time. Frameworks rely on it for dependency injection, ORM mapping, serialisation and proxies.
+IE: Costs: slower than direct calls, no compile-time checking, breaks encapsulation.
+IE: Since Java 9 the module system blocks deep reflection into packages that are not opened.
+IE: Annotations with run-time retention are read through reflection.
+IN: How does a JDK dynamic proxy work?
+
+AT: 4
+IQ: follow : S : Why is Java serialization considered dangerous?
+IA: Deserialising creates objects and runs code paths chosen by the data, so untrusted input can trigger gadget chains that execute arbitrary code. It also bypasses constructors and freezes your class layout.
+IE: Never deserialise untrusted bytes; use JSON or another data-only format.
+IE: If you must, apply a serialization filter (`ObjectInputFilter`) with an allow-list.
+IE: Records are safer: they are deserialised through their canonical constructor.
+IN: What is `serialVersionUID` for?
+
+@ 14
+AT: 3
+DR: write : Count the lines containing "ERROR" in the file `app.log` without loading the whole file.
+DS:
+```
+long errors;
+try (Stream<String> lines = Files.lines(Path.of("app.log"))) {
+    errors = lines.filter(l -> l.contains("ERROR")).count();
+}
+```
+DF: `Files.lines` is lazy and holds the file open, so it goes in try-with-resources. `Files.readAllLines` would load everything into memory.

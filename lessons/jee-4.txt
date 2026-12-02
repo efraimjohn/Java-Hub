@@ -1,0 +1,219 @@
+// Jakarta EE deck additions, round 2 (2026-11-12): more interview questions (IQ) and code drills (DR).
+
+@ 1
+AT: 1
+IQ: often : M : What does an application server give you that a plain JVM does not?
+IA: Managed infrastructure: a servlet container, connection pools, transaction management, security, messaging, clustering and deployment tooling, behind standard Jakarta EE APIs.
+IE: The application declares what it needs (a DataSource by JNDI name, a transaction attribute) and the server supplies it.
+IE: Spring Boot moved most of this into the application itself, with an embedded server.
+IN: Why are teams moving from WebLogic or WebSphere to containers?
+
+@ 3
+AT: 1
+IQ: follow : M : CDI and Spring dependency injection: how do they compare?
+IA: The same idea with different vocabularies. CDI is the Jakarta standard: `@Inject`, scopes such as `@ApplicationScoped` and `@RequestScoped`, qualifiers, producers. Spring uses `@Autowired`, `@Component`, `@Bean`, and also understands `@Inject`.
+IE: CDI injects client proxies for normal-scoped beans, so a request-scoped bean can be injected into an application-scoped one.
+IE: CDI resolves by type and qualifier only; Spring also falls back to bean names.
+IN: What is a CDI producer method?
+
+@ 5
+AT: 1
+IQ: often : M : How does Bean Validation work, and where do you put it?
+IA: Constraint annotations on fields or parameters (`@NotNull`, `@Size`, `@Email`, `@Min`) are checked by a validator when something triggers it: `@Valid` on a controller argument, a JPA lifecycle event, or method validation.
+IE: Validate at the boundary (request DTOs) and keep database constraints as the last line of defence.
+IE: `@Valid` cascades into nested objects and collections.
+IE: Cross-field rules need a class-level custom constraint.
+IN: Why is client-side validation not enough?
+DR: write : Write a request DTO for registering a user: required name (2 to 50 characters), valid email, password of at least 12 characters, and an optional birth date that must be in the past.
+DS:
+```
+public record RegisterRequest(
+        @NotBlank @Size(min = 2, max = 50) String name,
+        @NotBlank @Email String email,
+        @NotBlank @Size(min = 12) String password,
+        @Past LocalDate birthDate) { }
+```
+DF: `@NotBlank` rejects null, empty and whitespace-only text. Most constraints treat null as valid, which is why `@Past` alone leaves the date optional.
+
+@ 6
+AT: 3
+IQ: often : S : persist or merge?
+IA: `persist` makes a new instance managed and schedules an INSERT. `merge` copies the state of a detached instance onto a managed copy and returns that copy; the argument stays detached.
+IE: Calling `merge` on a new entity works but may run an extra SELECT.
+IE: After `merge`, changes to the original object are not tracked: use the returned instance.
+IE: `find` hits the database (or the cache); `getReference` returns a proxy with no query.
+IN: When do entities become detached in a web application?
+DR: bug : The price change is never written to the database. Why, and how do you fix it?
+DC:
+```
+@Transactional
+public void reprice(Product detached, BigDecimal price) {
+    em.merge(detached);
+    detached.setPrice(price);
+}
+```
+DS:
+```
+@Transactional
+public void reprice(Product detached, BigDecimal price) {
+    Product managed = em.merge(detached);
+    managed.setPrice(price);
+}
+```
+DF: `merge` returns the managed copy. The object passed in stays detached, so changes to it are ignored at flush.
+
+AT: 4
+IQ: follow : S : Is an EntityManager thread-safe?
+IA: No. The EntityManagerFactory is thread-safe and expensive; an EntityManager is a cheap, single-threaded unit of work tied to one persistence context.
+IE: The injected `@PersistenceContext` EntityManager is a proxy that routes to the persistence context of the current transaction, which is why it is safe to inject into a singleton.
+IE: Never share entities or an EntityManager you created yourself across threads.
+IN: Transaction-scoped vs extended persistence context?
+
+@ 7
+AT: 2
+IQ: often : M : What are the default fetch types in JPA, and what do you set?
+IA: To-one associations (`@ManyToOne`, `@OneToOne`) default to EAGER; to-many (`@OneToMany`, `@ManyToMany`) default to LAZY. Set everything to LAZY and fetch explicitly per query.
+IE: EAGER is applied on every load and cannot be switched off in a query; LAZY can always be fetched with a join fetch or entity graph.
+IE: EAGER to-one associations are a common hidden source of N+1 queries.
+IN: Why can a lazy `@OneToOne` on the non-owning side still load eagerly?
+
+AT: 3
+DR: bug : Removing an item from the list leaves its row in the database. Fix the mapping.
+DC:
+```
+@Entity class Order {
+    @OneToMany(mappedBy = "order", cascade = CascadeType.PERSIST)
+    private List<OrderItem> items = new ArrayList<>();
+
+    void removeItem(OrderItem i) {
+        items.remove(i);
+    }
+}
+```
+DS:
+```
+@Entity class Order {
+    @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<OrderItem> items = new ArrayList<>();
+
+    void addItem(OrderItem i) {
+        items.add(i);
+        i.setOrder(this);
+    }
+    void removeItem(OrderItem i) {
+        items.remove(i);
+        i.setOrder(null);
+    }
+}
+```
+DF: `orphanRemoval = true` deletes a child that is removed from the collection. Helper methods keep both sides of the association in sync.
+
+AT: 4
+IQ: follow : S : Why does GenerationType.IDENTITY hurt batch inserts?
+IA: With IDENTITY the database generates the id during the INSERT, so Hibernate must execute each insert immediately to learn the id. It cannot delay and batch them.
+IE: SEQUENCE with a pooled optimiser (`allocationSize = 50`) gets ids in blocks and allows JDBC batching.
+IE: Enable batching with `hibernate.jdbc.batch_size`, `order_inserts` and `order_updates`.
+IE: MySQL has no sequences, so IDENTITY is common there; consider application-generated ids.
+IN: What are the trade-offs of UUID primary keys?
+
+AT: 5
+IQ: follow : S : Which inheritance mapping strategies does JPA offer?
+IA: SINGLE_TABLE: one table with a discriminator column; fastest, but subclass columns must be nullable. JOINED: a table per class joined by key; normalised, more joins. TABLE_PER_CLASS: a table per concrete class; polymorphic queries need unions.
+IE: `@MappedSuperclass` shares fields without being an entity or queryable.
+IE: Default to SINGLE_TABLE unless constraints or table width argue for JOINED.
+IN: When is composition better than entity inheritance?
+
+@ 8
+AT: 4
+DR: write : A list screen needs only order id, customer name and total. Write a query that loads just those columns into a DTO.
+DS:
+```
+public record OrderRow(Long id, String customerName, BigDecimal total) { }
+
+@Query("""
+       select new com.shop.OrderRow(o.id, c.name, o.total)
+       from Order o join o.customer c
+       where o.status = :status
+       """)
+List<OrderRow> findRows(@Param("status") Status status);
+
+// or an interface projection
+interface OrderView {
+    Long getId();
+    String getCustomerName();
+    BigDecimal getTotal();
+}
+```
+DF: A projection reads only the needed columns, skips dirty checking and cannot trigger lazy loading.
+
+@ 9
+AT: 1
+DR: write : Add optimistic locking to `Account` and show how a service should react to a conflicting update.
+DS:
+```
+@Entity class Account {
+    @Id Long id;
+    BigDecimal balance;
+    @Version long version;            // checked and incremented on every update
+}
+
+@Retryable(retryFor = OptimisticLockingFailureException.class, maxAttempts = 3)
+@Transactional
+public void withdraw(Long id, BigDecimal amt) {
+    Account a = repo.findById(id).orElseThrow();
+    a.setBalance(a.getBalance().subtract(amt));
+}
+```
+DF: The UPDATE includes `where version = ?`. If no row matches, the transaction fails and can be retried from a fresh read, or the user is told to reload.
+
+AT: 3
+IQ: follow : M : JPQL, Criteria API or native SQL?
+IA: JPQL for most queries: object-oriented and portable. Criteria (or Specifications, Querydsl) for queries assembled dynamically from optional filters. Native SQL for database features JPQL lacks: window functions, hints, recursive CTEs.
+IE: Native queries bypass some caching and tie you to one database.
+IE: Always bind parameters; never concatenate values into the query string.
+IN: How do you map a native query result to a DTO?
+
+AT: 5
+DR: bug : Importing 100,000 rows this way gets slower and slower and finally runs out of memory. Fix it.
+DC:
+```
+@Transactional
+public void importAll(List<Row> rows) {
+    for (Row r : rows) {
+        em.persist(new Product(r));
+    }
+}
+```
+DS:
+```
+@Transactional
+public void importAll(List<Row> rows) {
+    int i = 0;
+    for (Row r : rows) {
+        em.persist(new Product(r));
+        if (++i % 50 == 0) {          // same as hibernate.jdbc.batch_size
+            em.flush();
+            em.clear();
+        }
+    }
+}
+```
+DF: Every persisted entity stays in the persistence context, and each flush dirty-checks all of them. Flushing and clearing in batches keeps the context small.
+
+@ 10
+AT: 5
+IQ: follow : S : What is an XA transaction, and why do most teams avoid it?
+IA: A distributed transaction across several resources (two databases, or a database and a message broker) coordinated with two-phase commit: all participants prepare, then all commit.
+IE: Costs: slower, locks held across the network, a coordinator that can block everyone if it fails, and limited support in cloud services.
+IE: Alternatives: a transactional outbox, sagas with compensation, idempotent consumers.
+IN: What happens if the coordinator crashes after the prepare phase?
+
+@ 11
+AT: 1
+IQ: follow : M : JMS queue vs topic?
+IA:
+- A queue is point-to-point: each message is consumed by exactly one consumer, which gives load balancing.
+- A topic is publish-subscribe: every subscriber gets its own copy.
+IE: Durable subscriptions keep topic messages for subscribers that are offline.
+IE: Acknowledgement modes and transacted sessions control redelivery; consumers must handle duplicates.
+IN: How does this compare with Kafka topics and consumer groups?

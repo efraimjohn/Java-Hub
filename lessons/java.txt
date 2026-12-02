@@ -1,0 +1,703 @@
+// Java deck — chapters 1–5. Append new points at the END of a chapter so ids stay stable.
+
+@ 0
+## equals and hashCode
+Q: Why must equal objects share a hash code?
+TAG: often
+L: M
+K: If `a.equals(b)`, then `a.hashCode() == b.hashCode()` must hold. Equal hash codes do not mean equal objects.
+H: Hash: hash collections find the bucket with `hashCode`.
+H: Compare: inside the bucket they confirm with `equals`.
+H: Break it: override only `equals` and two equal keys land in different buckets.
+EX:
+```
+@Override public boolean equals(Object o) {
+  if (this == o) return true;
+  if (!(o instanceof Money m)) return false;
+  return amount.equals(m.amount) && ccy.equals(m.ccy);
+}
+@Override public int hashCode() {
+  return Objects.hash(amount, ccy);
+}
+```
+W: Override `equals` without `hashCode` and `HashSet.contains` returns false for an equal object.
+S: Equal objects must return the same hash code, because hash-based collections look up by hash first and only then call equals.
+F: What happens if hashCode always returns 1?
+F: `instanceof` or `getClass()` in equals?
+F: How do records handle this?
+CK: What do `hashCode` and `equals` each do in a HashMap lookup? || hashCode picks the bucket; equals finds the matching key inside it.
+X: Equal ⇒ same hashCode. Override both or neither. Records do it for you.
+R: ej3, api
+
+## Pass-by-value
+TAG: often
+L: M
+K: Java always passes by value. For objects, the value copied is the reference.
+H: Mutate: the method can change the object the reference points to.
+H: Reassign: assigning a new object to the parameter doesn't touch the caller's variable.
+PC:
+```
+void reset(List<String> l) {
+    l = new ArrayList<>();
+}
+List<String> a = new ArrayList<>(List.of("x"));
+reset(a);
+System.out.println(a);
+```
+PO: [x] || [] || null || compile error
+PF: `l` is a copy of the reference; pointing it elsewhere leaves `a` alone.
+S: Java is strictly pass-by-value; with objects you pass a copy of the reference, so you can mutate the object but not rebind the caller's variable.
+F: Then how does a method "return" two values?
+CK: Can a method make the caller's variable point to a new object? || No. It only gets a copy of the reference.
+X: Always pass-by-value; objects pass a copied reference.
+R: jls
+
+## Strings: immutability, pool, ==
+TAG: often
+L: M
+K: Strings are immutable. Literals are interned in a pool, so `==` can accidentally work — always compare with `equals`.
+H: Immutable: every "change" returns a new String.
+H: Pool: identical literals share one instance.
+H: Build: in loops use `StringBuilder`; `+=` copies the whole string each time.
+PC:
+```
+String a = "hi";
+String b = new String("hi");
+System.out.println((a == b) + " " + a.equals(b));
+```
+PO: false true || true true || false false || true false
+PF: `new String` creates a separate object; `equals` compares characters.
+W: `s += part` in a loop is O(n²) — use `StringBuilder` or `String.join`.
+S: Strings are immutable and literals are pooled, which makes them safe to share and to use as map keys; compare them with equals, never ==.
+F: Why are Strings immutable?
+F: What does `intern()` do?
+CK: Why is `==` on Strings a bug even when it works in a test? || It compares references; it only works when both happen to be the same pooled literal.
+X: Immutable · pooled literals · compare with equals · StringBuilder in loops.
+R: jls
+
+## Integer cache and autoboxing
+TAG: core
+L: M
+K: `Integer.valueOf` caches -128..127, so `==` on boxed numbers is true for small values and false for larger ones. Unboxing null throws NPE.
+PC:
+```
+Integer a = 127, b = 127, c = 128, d = 128;
+System.out.println((a == b) + " " + (c == d));
+```
+PO: true false || true true || false false || false true
+PF: 127 comes from the cache; 128 creates new objects.
+W: `int n = map.get(key);` throws NPE when the key is missing — the null is unboxed.
+S: Compare wrappers with equals; == only works by accident inside the cache range.
+CK: Where does autoboxing throw NullPointerException? || When a null wrapper is unboxed, e.g. assigning map.get(missing) to an int.
+X: Integer cache -128..127; never == on wrappers; null unboxing → NPE.
+R: jls
+
+## Immutable classes
+TAG: often
+L: M
+K: Final class, `private final` fields set once, no setters, and defensive copies of anything mutable coming in or going out.
+H: Lock: `final` class (or private constructor) so no subclass adds state.
+H: Fields: `private final`, set only in the constructor.
+H: Copy: `List.copyOf(input)` in, unmodifiable views out.
+EX:
+```
+public final class Order {
+  private final List<Item> items;
+  public Order(List<Item> items) {
+    this.items = List.copyOf(items);
+  }
+  public List<Item> items() {
+    return items;
+  }
+}
+```
+W: A `final List` field is still a mutable list unless you copy it.
+S: Immutable objects are thread-safe without locks and safe as map keys; records give you most of it for free.
+F: Is a record fully immutable?
+F: Why are immutable objects thread-safe?
+CK: Name the four rules for an immutable class. || final class, private final fields, no setters, defensive copies of mutable state.
+X: final class · private final fields · no setters · copy mutable in/out.
+R: ej3
+
+## Abstract class vs interface
+TAG: often
+L: M
+K: Interfaces define capabilities and can't hold instance state; a class can implement many. Abstract classes can hold state and constructors; a class extends only one.
+T: | Interface | Abstract class
+T: State | constants only | fields
+T: Methods | abstract, default, static, private | any
+T: Inheritance | many | one
+T: Constructor | no | yes
+W: Two interfaces with the same default method → the class must override it (`A.super.m()` to pick one).
+S: I use an interface for a capability and an abstract class only when subclasses really share state or a template.
+F: Why were default methods added?
+CK: When would you pick an abstract class over an interface? || When subclasses share state or a constructor, or you need a template method.
+X: Interface = capability, many; abstract class = shared state, one.
+R: jls
+
+## Overloading, overriding, static
+TAG: core
+L: M
+K: Overloading is chosen at compile time by parameter types. Overriding is chosen at runtime by the object's class. Static methods are hidden, not overridden.
+H: Overload: same name, different parameters.
+H: Override: same signature in a subclass; may return a subtype (covariant return).
+H: Hide: a static method with the same signature; the reference type decides.
+W: `List.remove(1)` removes index 1, not the value 1 — overload resolution picks `remove(int)`.
+S: Overloads are resolved by the compiler, overrides by the JVM at runtime; statics don't take part in polymorphism.
+CK: Which one is decided at runtime? || Overriding.
+X: Overload = compile time; override = runtime; static = hidden.
+R: jls
+
+## Composition over inheritance
+TAG: core
+L: S
+K: Prefer holding a collaborator and delegating to it. Inheritance ties you to the parent's internals.
+H: Problem: a parent change can break subclasses (fragile base class).
+H: Fix: wrap the other object and forward calls; add behaviour around them.
+W: Classic trap: extending `HashSet` to count adds double-counts, because `addAll` calls `add`.
+S: I favour composition and use inheritance only for a true is-a relationship designed for extension.
+CK: Why is extending a concrete library class risky? || You depend on its internal self-calls, which can change and break your subclass.
+X: Delegate, don't extend. Inheritance only for designed is-a.
+R: ej3
+
+QZ: pick : often : `equals` is overridden but `hashCode` isn't. What breaks?
+QO: HashMap and HashSet can't find equal objects || Nothing, equals is enough || Only TreeMap breaks || The class won't compile
+QF: Equal objects get different identity hash codes, so they land in different buckets.
+QP: 1
+QZ: out : code : What prints?
+QC:
+```
+StringBuilder sb = new StringBuilder("a");
+change(sb);
+System.out.println(sb);
+// void change(StringBuilder s) { s.append("b"); s = new StringBuilder("c"); }
+```
+QO: ab || a || c || abc
+QF: The append changes the shared object; the reassignment only changes the local copy.
+QP: 2
+QZ: out : code : What prints?
+QC:
+```
+Integer x = 1000, y = 1000;
+System.out.println(x == y);
+```
+QO: false || true || compile error || NullPointerException
+QF: 1000 is outside the -128..127 cache, so two objects are created.
+QP: 4
+QZ: explain : often : How do you make a class immutable?
+QK: Final class or private constructor || private final fields, no setters || Defensive copies of mutable inputs and outputs
+QP: 5
+QZ: pick : often : Abstract class or interface for "Payable" behaviour shared by Invoice and Salary?
+QO: Interface — it's a capability unrelated classes share || Abstract class — so they share fields || Neither, use a static util || Enum
+QF: Unrelated types sharing a capability is the interface case.
+QP: 6
+QZ: bug : code : What's wrong?
+QC:
+```
+List<Integer> ids = new ArrayList<>(List.of(5, 1, 7));
+ids.remove(1);   // meant to remove the value 1
+```
+QO: It removes index 1 (value 1 stays) || It throws because 1 isn't an index || It removes every 1 || Nothing
+QF: `remove(int)` is chosen over `remove(Object)`. Use `remove(Integer.valueOf(1))`.
+QP: 7
+QZ: explain : follow : Why are Strings immutable in Java?
+QK: Safe to share in the string pool || Safe as HashMap keys (hash can be cached) || Thread-safe and secure for things like file paths and class names
+QP: 3
+
+@ 1
+## Lambdas and functional interfaces
+TAG: often
+L: M
+V: Java 8
+K: A lambda implements a functional interface: an interface with exactly one abstract method.
+H: Supplier: `() -> T`
+H: Consumer: `T -> void`
+H: Function: `T -> R` (Predicate is `T -> boolean`)
+EX:
+```
+Predicate<User> active = u -> u.active();
+Function<User, String> email = User::email;
+Supplier<List<User>> empty = ArrayList::new;
+```
+W: Lambdas can only capture effectively final locals — `count++` inside a lambda won't compile.
+S: A lambda is shorthand for implementing a single-method interface; method references are shorthand for a lambda that just calls a method.
+F: Lambda vs anonymous class — what does `this` mean in each?
+F: What does `@FunctionalInterface` add?
+CK: What makes an interface functional? || Exactly one abstract method.
+X: One abstract method = functional interface. Captured locals must be effectively final.
+R: jls, api
+
+## Optional
+TAG: often
+L: M
+V: Java 8
+K: A return type that says "may be empty". Chain `map` / `flatMap` and finish with `orElse`, `orElseGet` or `orElseThrow`.
+H: Create: `Optional.ofNullable(x)`; `Optional.of(null)` throws.
+H: Transform: `map` for plain values, `flatMap` when the function returns Optional.
+H: Finish: `orElseGet` for expensive defaults; `orElseThrow` to fail.
+EX:
+```
+String city = findUser(id)
+    .flatMap(User::address)
+    .map(Address::city)
+    .orElse("Unknown");
+```
+W: `orElse(load())` always runs `load()`, even when a value is present. Use `orElseGet(this::load)`.
+S: I use Optional only as a return type, never for fields, parameters or collections.
+F: Why not Optional fields?
+F: `get()` vs `orElseThrow()`?
+CK: Where should Optional not be used? || Fields, parameters and collections — return an empty collection instead.
+X: Return type only · map/flatMap · orElseGet for expensive defaults.
+R: api, ej3
+
+## Map helpers: computeIfAbsent, merge
+TAG: core
+L: M
+V: Java 8
+K: `computeIfAbsent` builds a value only when the key is missing; `merge` inserts or combines. Both replace get-check-put code.
+EX:
+```
+byCustomer.computeIfAbsent(o.customer(), k -> new ArrayList<>()).add(o);
+counts.merge(word, 1, Integer::sum);
+int n = counts.getOrDefault(word, 0);
+```
+W: On a ConcurrentHashMap these are atomic; a manual `containsKey` + `put` is not.
+S: computeIfAbsent and merge make grouping and counting one line, and they're atomic on ConcurrentHashMap.
+CK: Count words in a map in one line. || counts.merge(word, 1, Integer::sum)
+X: computeIfAbsent = lazy create; merge = upsert; getOrDefault = no null check.
+R: api
+
+## java.time basics
+TAG: often
+L: M
+V: Java 8
+K: Immutable, thread-safe date-time types. Store `Instant` for events; use `LocalDate` for calendar dates; `ZonedDateTime` when the zone matters.
+T: Type | Holds | Use for
+T: `Instant` | UTC point | timestamps, logs
+T: `LocalDate` | date only | birthdays, due dates
+T: `LocalDateTime` | no zone | rarely for events
+T: `ZonedDateTime` | date-time + zone | display, scheduling
+T: `Duration` / `Period` | time / date amount | timeouts / months
+W: `DateTimeFormatter` is thread-safe; the old `SimpleDateFormat` is not.
+S: I store Instants in UTC and convert to Asia/Manila only for display.
+LG: Java 7: `Date`, `Calendar`, `SimpleDateFormat` — mutable and not thread-safe; Joda-Time filled the gap.
+CK: Which type do you store for an event that happened? || Instant (UTC).
+X: Instant for events · LocalDate for dates · ZonedDateTime for display.
+R: api
+
+## Default and static interface methods
+TAG: core
+L: M
+V: Java 8
+K: Default methods let an interface add behaviour without breaking existing implementations — that's how `Collection.stream()` arrived.
+W: If two interfaces provide the same default, the class must override it and can call `A.super.m()`.
+S: Defaults were added for API evolution, not as a replacement for abstract classes.
+CK: Why were default methods added? || To add methods to existing interfaces without breaking all implementations.
+X: Default = evolve interfaces safely; conflict → override.
+R: jls
+
+QZ: pick : often : `opt.orElse(loadFromDb())` — when does `loadFromDb` run?
+QO: Every time || Only when opt is empty || Never || Only once, then cached
+QF: The argument is evaluated before `orElse` is called. Use `orElseGet`.
+QP: 2
+QZ: bug : code : Why doesn't this compile?
+QC:
+```
+int count = 0;
+orders.forEach(o -> count++);
+```
+QO: count isn't effectively final || forEach needs a Consumer class || count++ needs synchronized || orders must be an array
+QF: Lambdas capture locals by value, so they must not change.
+QP: 1
+QZ: pick : code : Which line counts words correctly?
+QO: counts.merge(w, 1, Integer::sum) || counts.put(w, counts.get(w) + 1) || counts.computeIfAbsent(w, 1) || counts.replace(w, 1)
+QF: The `put` version throws NPE on a new word; merge handles both cases.
+QP: 3
+QZ: pick : often : Which type should you store for "payment completed at"?
+QO: Instant || LocalDateTime || LocalDate || String
+QF: An event is a point on the UTC timeline; LocalDateTime has no zone.
+QP: 4
+QZ: explain : follow : Why shouldn't Optional be used as a field or parameter?
+QK: It's designed as a return type || It adds allocation and isn't Serializable || Callers can still pass null for the Optional itself
+QP: 2
+
+@ 2
+## var
+TAG: core
+L: M
+V: Java 10
+K: Local type inference: the compiler infers the static type from the initializer. The code is still strongly typed.
+W: Locals only — not fields, parameters or return types. `var x = null;` doesn't compile.
+S: I use var when the type is obvious from the right side, and spell it out when it isn't.
+CK: Is `var` dynamic typing? || No. The type is fixed at compile time from the initializer.
+X: Locals only; still static types.
+R: jep
+
+## Records
+TAG: often
+L: M
+V: Java 16
+K: A final, shallowly immutable data carrier. You get the constructor, accessors, `equals`, `hashCode` and `toString`.
+EX:
+```
+record Point(int x, int y) {
+  Point {                          // compact constructor
+    if (x < 0) throw new IllegalArgumentException("x");
+  }
+}
+```
+W: Accessors are `p.x()`, not `getX()`. A `List` component is still mutable unless you copy it.
+S: Records are for plain data like DTOs and value objects; they can't extend classes and their fields are final.
+LG: Java 8: write the class by hand or use Lombok `@Value`.
+F: Can a record be a JPA entity?
+F: Can a record implement an interface?
+CK: What does a record generate? || Canonical constructor, accessors, equals, hashCode, toString.
+X: record = final data class with equals/hashCode/toString; accessors x().
+R: jep
+
+## Switch expressions and pattern matching
+TAG: often
+L: S
+V: Java 21
+K: `switch` returns a value, `case X ->` never falls through, and patterns test type and bind variables. Over a sealed type the compiler checks every case.
+EX:
+```
+double area(Shape s) {
+  return switch (s) {
+    case Circle(double r) -> Math.PI * r * r;
+    case Square(double side) -> side * side;
+  };
+}
+```
+H: Arrow cases: no fall-through (Java 14).
+H: instanceof patterns: `if (o instanceof String s)` (Java 16).
+H: Switch patterns + record patterns + `when` guards (Java 21).
+W: Without `sealed`, a type switch needs a `default`.
+LG: Java 8: `if (o instanceof Circle) { Circle c = (Circle) o; ... }` chains.
+S: Sealed types plus pattern switches give exhaustive, cast-free type handling.
+CK: Why doesn't this switch need a default? || Shape is sealed, so the compiler knows all subtypes are covered.
+X: switch returns a value; -> no fall-through; sealed + patterns = exhaustive.
+R: jep
+
+## Sealed classes
+TAG: core
+L: S
+V: Java 17
+K: A sealed type lists exactly which classes may extend it with `permits`. Each permitted class is `final`, `sealed` or `non-sealed`.
+EX:
+```
+sealed interface Payment permits Card, GCash, Cash {}
+record Card(String last4) implements Payment {}
+```
+S: Sealed hierarchies model closed sets of cases, like algebraic data types.
+CK: What must each permitted subclass declare? || final, sealed or non-sealed.
+X: sealed + permits = closed hierarchy, exhaustive switches.
+R: jep
+
+## Text blocks and newer String/collection APIs
+TAG: core
+L: M
+V: Java 15
+K: Text blocks (`"""`) hold multi-line strings. Java 11+ added `isBlank`, `strip`, `lines`, `repeat`; Java 21 added sequenced collections with `getFirst`/`getLast`.
+T: API | Since
+T: `String.isBlank/strip/lines/repeat` | 11
+T: `Files.readString/writeString` | 11
+T: Text blocks | 15
+T: `Stream.toList()` | 16
+T: `getFirst()` / `getLast()` / `reversed()` | 21
+W: `Stream.toList()` is unmodifiable — code that later calls `add` breaks.
+CK: Which Java version added `list.getLast()`? || Java 21 (sequenced collections).
+X: 11: String/Files helpers · 15: text blocks · 16: toList · 21: getFirst/getLast.
+R: jep, api
+
+## Java 22–25 highlights
+TAG: core
+L: X
+V: Java 25
+K: Unnamed variables `_` (22), stream gatherers (24), and in 25: scoped values, flexible constructor bodies, module imports and compact source files.
+T: Feature | Final in | One line
+T: `_` unnamed variable | 22 | ignore a variable or pattern
+T: Stream gatherers | 24 | custom intermediate ops
+T: Scoped values | 25 | ThreadLocal replacement
+T: Flexible constructor bodies | 25 | code before `super(...)`
+T: Compact source files | 25 | `void main()` with no class
+W: Structured concurrency is still a preview in Java 25.
+CK: Which Java 25 feature replaces ThreadLocal for virtual threads? || Scoped values.
+X: 22 `_` · 24 gatherers · 25 scoped values, flexible ctors, compact source.
+R: jep
+
+QZ: pick : often : What does a record NOT give you?
+QO: Setters || equals and hashCode || toString || a canonical constructor
+QF: Record fields are final, so there are no setters.
+QP: 2
+QZ: out : code : What prints?
+QC:
+```
+Object o = 42;
+String s = switch (o) {
+  case Integer i when i > 40 -> "big";
+  case Integer i -> "small";
+  default -> "other";
+};
+System.out.println(s);
+```
+QO: big || small || other || compile error
+QF: The guarded case matches first.
+QP: 3
+QZ: pick : code : Where can you use `var`?
+QO: Local variables || Fields || Method parameters || Return types
+QF: var is only for locals (and lambda params since 11).
+QP: 1
+QZ: bug : code : This compiles on Java 11 but fails later. Why?
+QC:
+```
+List<String> names = users.stream().map(User::name).toList();
+names.add("admin");
+```
+QO: toList() returns an unmodifiable list || map can't take a method reference || toList needs Collectors || Nothing fails
+QF: `Stream.toList()` (Java 16) is unmodifiable; `Collectors.toList()` happened to be mutable.
+QP: 5
+QZ: explain : follow : Why do sealed types make switches safer?
+QK: The compiler knows every permitted subtype || Missing cases become compile errors || No default branch hiding new cases
+QP: 4
+
+@ 3
+## HashMap internals
+Q: How does HashMap find a value?
+TAG: often
+L: S
+V: Java 8
+K: An array of buckets. `hashCode` picks the bucket, `equals` picks the entry inside it.
+PC:
+```
+Map<String, Integer> m = new HashMap<>();
+m.put("a", 1);
+m.put("a", 2);
+System.out.println(m.size() + " " + m.get("a"));
+```
+PO: 1 2 || 2 1 || 2 2 || 1 1
+PF: Same key → same bucket → equals matches → the value is replaced.
+H: Hash: `h ^ (h >>> 16)` spreads the high bits.
+H: Index: `(n - 1) & hash` picks one of n buckets.
+H: Match: walk the bucket comparing with `equals`.
+H: Grow: past 75% full it doubles; a bucket of 8+ becomes a tree.
+T: Setting | Default | Why
+T: Capacity | `16` | always a power of two
+T: Load factor | `0.75` | space vs collisions
+T: Treeify | `8` (table ≥ 64) | O(log n) worst case
+W: If every key hashes the same, every lookup walks one bucket (O(log n) since Java 8).
+I: The key's `hashCode` returns `1` for every key?
+I: You change a field used in `hashCode` after `put`?
+S: It's an array of buckets: hashCode picks the bucket, equals finds the key, and it resizes at 75% load.
+F: Why must equal keys have equal hash codes?
+F: What happens with a mutable key?
+F: Why is capacity a power of two?
+F: HashMap vs ConcurrentHashMap?
+LG: Java 7 and older: buckets were linked lists only, so collision floods made lookups O(n).
+CK: What do hashCode and equals each do in a lookup? || hashCode picks the bucket; equals finds the key in it.
+X: Buckets by hashCode, match by equals. 16 · 0.75 · treeify at 8.
+R: api
+
+## Mutable keys
+TAG: often
+L: M
+K: If a key's hashCode changes after `put`, the entry sits in the old bucket and `get` can't find it.
+S: Map keys must be immutable, or at least never change the fields used in hashCode.
+CK: Why can't you find an entry after changing its key? || The new hash points to a different bucket than where it was stored.
+X: Never mutate a key's hashed fields after put.
+R: ej3
+
+## ArrayList vs LinkedList
+TAG: often
+L: M
+K: ArrayList wins almost every time: O(1) index access and cache-friendly memory. LinkedList only wins for many inserts at a known node.
+T: | ArrayList | LinkedList
+T: get(i) | O(1) | O(n)
+T: add at end | amortized O(1) | O(1)
+T: insert in middle | O(n) shift | O(1) at node, O(n) to find it
+T: memory | compact array | node per element
+S: ArrayList almost always wins in practice because of memory locality; for queues I use ArrayDeque.
+CK: Why is LinkedList slower in practice even for inserts? || Finding the position is O(n) and nodes scatter in memory, killing cache locality.
+X: ArrayList by default; ArrayDeque for queues; LinkedList rarely.
+R: api
+
+## Fail-fast iterators
+TAG: often
+L: M
+K: Changing a collection while iterating it with for-each throws `ConcurrentModificationException`.
+PC:
+```
+List<String> l = new ArrayList<>(List.of("a", "", "b", "c"));
+for (String s : l) if (s.isEmpty()) l.remove(s);
+System.out.println(l);
+```
+PO: ConcurrentModificationException || [a, b, c] || [a, , b, c] || NullPointerException
+PF: The iterator sees the list changed under it on the next step. (Remove the second-to-last element instead and the loop ends quietly without the exception: a classic trap.)
+EX:
+```
+l.removeIf(String::isEmpty);          // or iterator.remove()
+```
+W: It's usually a single thread — not a concurrency bug.
+CK: How do you remove while iterating? || removeIf, or Iterator.remove().
+X: Don't modify inside for-each; use removeIf / Iterator.remove.
+R: api
+
+## ConcurrentHashMap
+TAG: often
+L: S
+K: A thread-safe map with fine-grained locking and lock-free reads. Use its atomic methods (`compute`, `merge`, `computeIfAbsent`).
+T: | HashMap | ConcurrentHashMap | synchronizedMap
+T: Thread-safe | no | yes | yes
+T: Locking | — | per bin / CAS | whole map
+T: Null keys/values | allowed | not allowed | allowed
+W: `if (!map.containsKey(k)) map.put(k, v)` is still a race — use `putIfAbsent` or `computeIfAbsent`.
+S: ConcurrentHashMap gives safe concurrent access without locking the whole map; I rely on its atomic compute methods.
+F: Why are nulls not allowed?
+F: Is iteration consistent?
+CK: Why does ConcurrentHashMap reject null? || A null from get must mean absent; with concurrency you can't tell it from a stored null.
+X: Lock-free reads, atomic compute/merge, no nulls.
+R: api
+
+## Choosing a collection
+TAG: core
+L: M
+K: Pick by the access you need: order, sorting, uniqueness or keys.
+T: Need | Use
+T: Fast lookup by key | `HashMap`
+T: Keys sorted / range queries | `TreeMap` (floorKey, ceilingKey)
+T: Insertion order | `LinkedHashMap` / `LinkedHashSet`
+T: Stack or queue | `ArrayDeque`
+T: Top-k / priority | `PriorityQueue`
+T: Enum keys | `EnumMap` / `EnumSet`
+W: TreeSet/TreeMap use `compareTo` for equality — an inconsistent comparator silently drops elements.
+CK: Which map keeps keys sorted and supports "nearest key"? || TreeMap (NavigableMap).
+X: HashMap · TreeMap sorted · LinkedHashMap ordered · ArrayDeque · PriorityQueue · EnumMap.
+R: api
+
+## Unmodifiable vs immutable collections
+TAG: core
+L: M
+V: Java 9
+K: `List.of` / `List.copyOf` are immutable and reject null. `Collections.unmodifiableList` is a read-only view of a list that can still change underneath. `Arrays.asList` is fixed-size.
+W: `Map.of` throws on duplicate keys and stops at 10 pairs (use `Map.ofEntries`).
+CK: Does `unmodifiableList(list)` stop changes to `list`? || No. It's a view; changes to the original show through.
+X: List.of/copyOf = immutable, no nulls; unmodifiable = view; asList = fixed-size.
+R: api
+
+## LRU cache
+TAG: write
+L: S
+K: `LinkedHashMap` in access order plus `removeEldestEntry` is a complete LRU cache.
+EX:
+```
+class Lru<K, V> extends LinkedHashMap<K, V> {
+  private final int max;
+  Lru(int max) {
+    super(16, 0.75f, true);
+    this.max = max;
+  }
+  @Override protected boolean removeEldestEntry(Map.Entry<K, V> e) {
+    return size() > max;
+  }
+}
+```
+W: It isn't thread-safe; wrap it or use Caffeine in production.
+S: For an interview LRU I extend LinkedHashMap in access order; in production I use Caffeine.
+F: Implement it without LinkedHashMap?
+CK: Which constructor flag makes LinkedHashMap track access order? || The third argument, accessOrder = true.
+X: LinkedHashMap(16, .75f, true) + removeEldestEntry.
+R: api
+
+QZ: explain : often : Explain how HashMap works internally.
+QK: Array of buckets indexed by hash || equals finds the key in the bucket || Resize at 0.75 load, treeify at 8
+QP: 1
+QZ: pick : follow : Why is HashMap capacity always a power of two?
+QO: So the index is a fast bitmask `(n-1) & hash` || To save memory || Because hashCode is 32 bits || It's required by equals
+QF: A power of two lets the index use a mask instead of modulo.
+QP: 1
+QZ: bug : code : Where's the race?
+QC:
+```
+// cache is a ConcurrentHashMap
+if (!cache.containsKey(id)) {
+  cache.put(id, load(id));
+}
+```
+QO: Two threads can both pass the check and load twice || ConcurrentHashMap doesn't allow containsKey || put isn't thread-safe || No race
+QF: Check-then-act isn't atomic; use `computeIfAbsent`.
+QP: 5
+QZ: out : code : What happens?
+QC:
+```
+List<String> l = Arrays.asList("a", "b");
+l.add("c");
+```
+QO: UnsupportedOperationException || [a, b, c] || NullPointerException || compile error
+QF: `Arrays.asList` is fixed-size.
+QP: 7
+QZ: pick : often : ArrayList or LinkedList for a list you mostly read by index?
+QO: ArrayList || LinkedList || Either, same speed || Vector
+QF: Index access is O(1) on ArrayList and O(n) on LinkedList.
+QP: 3
+QZ: explain : follow : Why doesn't ConcurrentHashMap allow null keys or values?
+QK: get() returning null must mean "absent" || containsKey + get can't be done atomically || HashMap can allow it because it's single-threaded
+QP: 5
+QZ: pick : code : Which collection gives "the largest key ≤ x"?
+QO: TreeMap.floorKey(x) || HashMap.get(x) || LinkedHashMap.lastKey() || PriorityQueue.peek()
+QF: TreeMap is a NavigableMap with floor/ceiling lookups.
+QP: 6
+
+@ 4
+## Type erasure
+TAG: often
+L: S
+K: Generic types exist only at compile time; at runtime `List<String>` is just `List`.
+W: So no `new T()`, no `new T[]`, no `instanceof List<String>`. Pass a `Class<T>` token when you need the type.
+S: Generics are checked by the compiler and erased in bytecode, which is why frameworks ask for Class<T> arguments.
+CK: Why can't you write `new T()`? || T is erased at runtime, so the JVM doesn't know which class to build.
+X: Erased at runtime; pass Class<T> for the type.
+R: jls
+
+## Wildcards and PECS
+TAG: often
+L: S
+K: Producer `extends`, consumer `super`. Read from `<? extends T>`, write into `<? super T>`. Generics are invariant: `List<Integer>` is not a `List<Number>`.
+EX:
+```
+static <T> void copy(List<? super T> dst, List<? extends T> src) {
+  for (T t : src) dst.add(t);
+}
+```
+W: You can't add to a `List<? extends Number>` — it might be a list of Doubles.
+S: If a parameter gives you items, use extends; if it takes items, use super.
+CK: Which wildcard for a method that only reads numbers from a list? || List<? extends Number>.
+X: PECS: extends to read, super to write; generics are invariant.
+R: ej3
+
+## Bounded types and raw types
+TAG: core
+L: S
+K: `<T extends Comparable<T>>` lets you call `compareTo` on T. Raw types (`List` without `<>`) switch off checking and fail later with ClassCastException.
+EX:
+```
+static <T extends Comparable<T>> T max(List<T> xs) {
+  T best = xs.get(0);
+  for (T x : xs) if (x.compareTo(best) > 0) best = x;
+  return best;
+}
+```
+CK: What do you lose with a raw type? || Compile-time type checks; errors show up as ClassCastException at runtime.
+X: Bounds unlock methods on T; never use raw types.
+R: jls, ej3
+
+QZ: pick : often : Is `List<Integer>` a subtype of `List<Number>`?
+QO: No, generics are invariant || Yes, Integer extends Number || Only at runtime || Only with var
+QF: If it were, you could add a Double into a list of Integers.
+QP: 2
+QZ: pick : code : A method only reads Numbers from a list. Which signature?
+QO: sum(List<? extends Number> xs) || sum(List<? super Number> xs) || sum(List<Number> xs) || sum(List xs)
+QF: Producer extends.
+QP: 2
+QZ: explain : follow : Why can't you create a generic array `new T[10]`?
+QK: T is erased at runtime || Arrays check element types at runtime || So the JVM can't create the right array type
+QP: 1

@@ -1,0 +1,148 @@
+// System Design deck additions, round 2 (2026-11-12): more interview questions with model answers (IQ).
+
+@ 0
+AT: 2
+IQ: follow : S : What is hexagonal architecture, and what does it buy you?
+IA: The domain logic sits in the centre and talks to the outside world through ports (interfaces). Adapters implement those ports for HTTP, databases and messaging, so dependencies point inwards.
+IE: The domain can be unit-tested without a web server or database.
+IE: Swapping a database or adding a new entry point touches adapters only.
+IE: The cost is more interfaces and mapping; skip it for simple CRUD.
+IN: How does it differ from classic layered architecture?
+
+AT: 3
+IQ: follow : S : What are CQRS and event sourcing, and when are they worth it?
+IA: CQRS separates the write model from one or more read models. Event sourcing stores every change as an event and derives the current state from the events.
+IE: CQRS helps when reads and writes have very different shapes or loads; read models are eventually consistent.
+IE: Event sourcing gives a full audit trail and time travel, at the price of event versioning, replays and harder queries.
+IE: They are independent: you can use CQRS without event sourcing. Most systems need neither.
+IN: How do you change the shape of an event that is already stored?
+
+AT: 5
+IQ: often : S : Synchronous or asynchronous communication between services?
+IA: Synchronous (REST, gRPC) when the caller needs the answer now; asynchronous (events, queues) when the work can happen later and the services should not fail together.
+IE: A chain of synchronous calls multiplies latency and failure: availability is the product of every link.
+IE: Async buffers load and decouples deployments, but brings eventual consistency, ordering and duplicate handling.
+IE: Commands that need an immediate result stay synchronous; notifications and integrations go async.
+IN: How does a user get the result of an asynchronous operation?
+
+AT: 6
+IQ: follow : S : Why does each microservice own its database, and how do you query across services?
+IA: A shared database couples services through the schema: no one can change a table or deploy independently. Each service owns its data and exposes it through its API or events.
+IE: Cross-service queries: API composition for simple cases, or a read model built from events for reports.
+IE: Joins and foreign keys across services are gone; consistency becomes eventual.
+IN: How do you migrate from a shared database?
+
+@ 1
+AT: 1
+IQ: follow : S : What is a bounded context?
+IA: A boundary inside which one domain model and its vocabulary are consistent. The same word, such as "customer" or "order", can mean different things in sales, billing and shipping.
+IE: Contexts map well to modules or services and to team ownership.
+IE: Translate at the boundary (anti-corruption layer) instead of sharing one giant model.
+IN: How do you discover the boundaries?
+
+AT: 2
+IQ: follow : S : What is an aggregate, and how big should it be?
+IA: A cluster of objects changed together and kept consistent as a unit, reached only through its root. One transaction changes one aggregate.
+IE: Keep aggregates small; refer to other aggregates by id, not by object reference.
+IE: Rules that span aggregates are enforced eventually, with domain events.
+IE: A large aggregate means lock contention and big loads.
+IN: Order and OrderItems: one aggregate or two?
+
+@ 2
+AT: 2
+IQ: often : S : What problems do read replicas introduce?
+IA: Replication lag: a read right after a write may hit a replica that does not have the change yet, so the user does not see their own update.
+IE: Fixes: read your own writes from the primary for a short time, route by session, or wait for the replica to catch up.
+IE: Replicas scale reads only; writes still go to one primary.
+IE: Failover can lose the last writes with asynchronous replication.
+IN: Synchronous vs asynchronous replication?
+
+AT: 3
+IQ: follow : S : What is sharding, and what makes it hard?
+IA: Splitting one data set across several databases by a shard key, so each holds a part. It scales writes and storage beyond one machine.
+IE: Hard parts: choosing a key that spreads load and matches queries, cross-shard queries and transactions, rebalancing, hot shards.
+IE: Try first: indexing, caching, read replicas, partitioning inside one database, vertical scaling.
+IN: Range vs hash sharding?
+
+AT: 6
+IQ: follow : S : How does two-phase commit work, and why is it avoided in microservices?
+IA: A coordinator asks every participant to prepare; if all vote yes it tells them to commit, otherwise to roll back. Participants hold locks from prepare until the decision.
+IE: It blocks: if the coordinator fails after prepare, participants wait with locks held.
+IE: It needs every resource to support XA and couples availability of all participants.
+IE: Sagas and the outbox pattern trade atomicity for availability.
+IN: Where is 2PC still a reasonable choice?
+
+AT: 7
+IQ: often : S : SQL or NoSQL: how do you choose?
+IA: Default to a relational database: flexible queries, joins, transactions, mature tooling. Choose a NoSQL store when a specific access pattern or scale needs it.
+IE: Key-value (Redis, DynamoDB): simple lookups at huge scale. Document (MongoDB): aggregates read and written whole. Wide-column (Cassandra): massive write volume. Search (Elasticsearch): text search.
+IE: With NoSQL you design tables around the queries, and changing access patterns later is costly.
+IE: Many systems use both: the relational database as the source of truth, others as derived stores.
+IN: What do you give up by leaving transactions behind?
+
+@ 3
+AT: 2
+IQ: often : S : How do you set timeouts and retries for a remote call?
+IA: Every remote call gets a timeout based on the dependency's normal latency. Retry only idempotent operations, a small number of times, with exponential backoff and jitter.
+IE: No timeout means a slow dependency takes all your threads.
+IE: Retries at several layers multiply: three layers of three retries is 27 calls. Use a retry budget.
+IE: The total time of all attempts must fit within the caller's own deadline.
+IN: Why add jitter?
+
+@ 4
+AT: 3
+IQ: often : S : How would you design a rate limiter for an API?
+IA: Count requests per client key in a shared store and reject with 429 when the limit is passed. Token bucket is the usual algorithm: it allows short bursts while holding an average rate.
+IE: Key by API key, user or IP; store counters in Redis with atomic operations so all instances agree.
+IE: Fixed windows are simple but allow double bursts at the edges; sliding windows or token buckets are smoother.
+IE: Return `Retry-After` and decide whether to fail open or closed when the store is down.
+IN: Where do you put it: gateway or service?
+
+@ 5
+AT: 2
+IQ: often : S : What is a consumer group, and what happens during a rebalance?
+IA: Consumers with the same group id share a topic's partitions: each partition is read by one consumer in the group. When a consumer joins, leaves or stalls, partitions are reassigned.
+IE: During a rebalance consumption pauses; uncommitted work may be processed again by the new owner.
+IE: A consumer that takes longer than `max.poll.interval.ms` is considered dead and triggers a rebalance.
+IE: More consumers than partitions gives idle consumers.
+IN: How do you scale consumption of a topic?
+
+AT: 4
+IQ: often : S : A message keeps failing in a consumer. What do you do with it?
+IA: Retry a few times with backoff for transient errors, then move it to a dead-letter queue with the error details, so the rest of the partition can continue.
+IE: Distinguish transient failures (retry) from permanent ones such as bad data (straight to the DLQ).
+IE: Monitor and alert on the DLQ; build a way to fix and replay.
+IE: With strict ordering, skipping a message may break later ones: decide per key.
+IN: What is a poison message?
+
+AT: 5
+IQ: follow : S : Kafka or RabbitMQ?
+IA: Kafka is a durable, partitioned log: consumers track their position, messages are retained and can be replayed, throughput is very high. RabbitMQ is a broker with flexible routing that pushes messages and removes them once acknowledged.
+IE: Kafka fits event streaming, many independent consumers, replay and analytics.
+IE: RabbitMQ fits task queues, per-message routing, priorities and delays.
+IE: Ordering: per partition in Kafka; per queue in RabbitMQ with one consumer.
+IN: How do you get a delayed retry in each?
+
+@ 6
+AT: 1
+IQ: often : M : Which HTTP status codes do you return for common API outcomes?
+IA: 200 OK, 201 Created (with Location), 204 No Content; 400 for invalid input, 401 unauthenticated, 403 forbidden, 404 not found, 409 conflict, 422 semantic validation, 429 too many requests; 500 for unexpected errors, 503 when temporarily unavailable.
+IE: 4xx means the client must change something; 5xx means retrying later may help.
+IE: Never return 200 with an error inside the body.
+IN: PUT vs PATCH vs POST?
+
+AT: 4
+IQ: follow : S : REST or gRPC?
+IA: REST over JSON for public and browser-facing APIs: universal, readable, cacheable. gRPC for internal service-to-service calls that need low latency, strict contracts and streaming.
+IE: gRPC uses HTTP/2 and Protocol Buffers: compact, typed, code-generated clients.
+IE: It is harder to call from browsers and to debug by hand.
+IN: How do you evolve a protobuf message safely?
+
+@ 7
+AT: 6
+IQ: often : S : How do you deploy a change that needs a database schema change, with zero downtime?
+IA: Use expand and contract: first make an additive, backward-compatible schema change, deploy code that works with both shapes, migrate the data, and only then remove the old column in a later release.
+IE: Old and new application versions run side by side during a rolling deploy, so every step must be compatible with both.
+IE: Renaming a column is three releases: add the new one and write to both, backfill and switch reads, drop the old one.
+IE: Run migrations with a tool (Flyway, Liquibase); avoid long locks on big tables; have a rollback path.
+IN: Blue-green vs rolling vs canary deployment?

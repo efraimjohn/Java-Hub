@@ -1,0 +1,373 @@
+// Spring deck additions, round 2 (2026-11-12): more interview questions (IQ) and code drills (DR). Not run against a Spring build.
+
+@ 0
+AT: 3
+IQ: often : M : Two beans implement the same interface. How does Spring decide which one to inject?
+IA: By type first. If several match it looks for a `@Qualifier`, then a `@Primary` bean, then a bean whose name equals the field or parameter name. If none of that settles it, start-up fails.
+IE: Inject `List<T>` or `Map<String, T>` to get all of them, which is how strategy lookups are built.
+IE: `@ConditionalOnProperty` or `@Profile` can make only one of them exist.
+IN: When would you use a custom qualifier annotation?
+DR: write : Two `Notifier` beans exist: `EmailNotifier` (default) and `SmsNotifier`. Show both the default and the explicit injection.
+DS:
+```
+@Component @Primary
+class EmailNotifier implements Notifier { }
+
+@Component("sms")
+class SmsNotifier implements Notifier { }
+
+@Service
+class AlertService {
+    private final Notifier standard;       // EmailNotifier: the primary
+    private final Notifier urgent;
+
+    AlertService(Notifier standard, @Qualifier("sms") Notifier urgent) {
+        this.standard = standard;
+        this.urgent = urgent;
+    }
+}
+```
+DF: `@Primary` supplies the default; `@Qualifier` at the injection point overrides it.
+
+AT: 4
+IQ: follow : M : What are @Conditional annotations, and where have you used one?
+IA: They register a bean only when a condition holds. Boot's auto-configuration is built on them, and you can use them for feature flags and environment differences.
+IE: `@ConditionalOnProperty`, `@ConditionalOnClass`, `@ConditionalOnMissingBean`, `@ConditionalOnBean`, `@Profile` (a condition on active profiles).
+IE: `@ConditionalOnMissingBean` in your own library lets users override a default.
+IN: Why can `@ConditionalOnBean` be unreliable in ordinary configuration classes? (it depends on registration order)
+
+AT: 6
+IQ: follow : S : How do application events work, and what is @TransactionalEventListener for?
+IA: A bean publishes an event through `ApplicationEventPublisher`; methods annotated `@EventListener` receive it, synchronously and in the same thread and transaction by default.
+IE: `@TransactionalEventListener(phase = AFTER_COMMIT)` runs the listener only after the surrounding transaction commits: right for emails and messages that must not go out if the transaction rolls back.
+IE: Add `@Async` to decouple slow listeners; then failures no longer affect the publisher.
+IE: Events are in-process and not durable: for reliability across services use the outbox pattern.
+IN: What happens to an AFTER_COMMIT listener when there is no transaction?
+
+@ 1
+AT: 3
+IQ: follow : S : How would you move a legacy Spring XML/WAR application to Spring Boot?
+IA: Incrementally: keep the XML working inside Boot first, then replace it piece by piece, and switch packaging to an executable jar last.
+IE: Step 1: add Boot and import the old context with `@ImportResource`; keep the WAR and extend `SpringBootServletInitializer`.
+IE: Step 2: move properties to `application.properties`, replace hand-made infrastructure beans (DataSource, view resolvers, transaction manager) with auto-configuration.
+IE: Step 3: convert XML beans to Java config or component scanning; add tests around each move.
+IE: Step 4: embedded server and jar packaging, once JNDI and server-specific features are replaced.
+IN: What server-provided features have to be replaced when you leave WebLogic or WebSphere?
+
+@ 2
+AT: 3
+DR: write : Write an aspect that logs the execution time of every public method in classes annotated `@Service`.
+DS:
+```
+@Aspect
+@Component
+class TimingAspect {
+    private static final Logger log = LoggerFactory.getLogger(TimingAspect.class);
+
+    @Around("within(@org.springframework.stereotype.Service *)")
+    Object time(ProceedingJoinPoint pjp) throws Throwable {
+        long start = System.nanoTime();
+        try {
+            return pjp.proceed();                         // must return the result
+        } finally {
+            long ms = (System.nanoTime() - start) / 1_000_000;
+            log.info("{} took {} ms", pjp.getSignature().toShortString(), ms);
+        }
+    }
+}
+```
+DF: `@Around` must call `proceed()` and return its value. Timing in `finally` also covers calls that throw.
+
+@ 3
+AT: 3
+IQ: often : M : What is Spring Boot Actuator, and which endpoints do you rely on?
+IA: Production endpoints for monitoring and management: `health` for probes, `metrics` and `prometheus` for dashboards, `info`, `loggers` to change log levels at run time, `env`, `threaddump`, `heapdump` for diagnosis.
+IE: Only `health` is exposed over HTTP by default; expose others deliberately and secure them.
+IE: Liveness and readiness groups map to Kubernetes probes.
+IE: Custom `HealthIndicator` beans and Micrometer meters add your own checks and numbers.
+IN: Why should a liveness probe not check the database?
+
+AT: 5
+IQ: follow : S : How do you shut a Spring Boot service down without dropping requests?
+IA: Use graceful shutdown: on SIGTERM the server stops accepting new requests, finishes the active ones within a timeout, then closes the context.
+IE: `server.shutdown=graceful` (the default since Boot 3.4; `immediate` turns it off) and `spring.lifecycle.timeout-per-shutdown-phase=30s` for the grace period.
+IE: The orchestrator must stop routing first: fail readiness or add a pre-stop delay.
+IE: The process must receive the signal: use the exec form of the container entry point.
+IE: Message consumers and schedulers need the same care: stop polling, finish in-flight work.
+IN: What happens to an in-flight request when the timeout is reached?
+DR: write : Bind `shop.mail.host`, `shop.mail.port` and `shop.mail.from` to a validated, immutable configuration class.
+DS:
+```
+@ConfigurationProperties(prefix = "shop.mail")
+@Validated
+public record MailProperties(
+        @NotBlank String host,
+        @Min(1) @Max(65535) int port,
+        @Email String from) { }
+
+@SpringBootApplication
+@ConfigurationPropertiesScan
+class App { }
+```
+DF: A record gives constructor binding. With `@Validated` a bad value stops start-up instead of failing at the first email.
+
+@ 5
+AT: 2
+DR: write : Write a REST endpoint `POST /api/orders` that validates the body, saves the order and returns 201 with a Location header.
+DS:
+```
+record NewOrder(@NotBlank String sku, @Min(1) int qty) { }
+
+@RestController
+@RequestMapping("/api/orders")
+class OrderController {
+    private final OrderService service;
+    OrderController(OrderService service) {
+        this.service = service;
+    }
+
+    @PostMapping
+    ResponseEntity<OrderDto> create(@Valid @RequestBody NewOrder body) {
+        OrderDto saved = service.create(body);
+        URI location = ServletUriComponentsBuilder.fromCurrentRequest()
+                .path("/{id}").buildAndExpand(saved.id()).toUri();
+        return ResponseEntity.created(location).body(saved);
+    }
+}
+```
+DF: `@Valid` triggers Bean Validation and a 400 on failure. DTOs in and out keep the entity out of the API.
+
+AT: 3
+IQ: often : M : How do you handle errors consistently across all controllers?
+IA: One `@RestControllerAdvice` class with `@ExceptionHandler` methods that map exception types to a status code and a standard error body.
+IE: Spring 6 has `ProblemDetail` (RFC 9457) as a ready error format.
+IE: Map validation errors to 400 with field details, missing resources to 404, conflicts to 409, the rest to 500 without internals.
+IE: Log once here, with the correlation id.
+IN: How do you handle errors thrown in a filter, before the controller?
+DR: write : Write a global handler that turns `OrderNotFoundException` into 404 and validation failures into 400 with field messages.
+DS:
+```
+@RestControllerAdvice
+class ApiErrors {
+
+    @ExceptionHandler(OrderNotFoundException.class)
+    ProblemDetail notFound(OrderNotFoundException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ProblemDetail invalid(MethodArgumentNotValidException e) {
+        ProblemDetail pd = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
+        pd.setProperty("errors", e.getBindingResult().getFieldErrors().stream()
+                .collect(Collectors.toMap(FieldError::getField,
+                         f -> String.valueOf(f.getDefaultMessage()), (a, b) -> a)));
+        return pd;
+    }
+}
+```
+DF: The merge function in `toMap` avoids a duplicate-key failure when one field has two violations.
+
+AT: 4
+IQ: often : S : RestTemplate, WebClient or RestClient: which do you use, and what must every HTTP client have?
+IA: `RestClient` (Spring 6.1+) for new blocking code, `WebClient` for reactive or streaming, `RestTemplate` only in existing code (in maintenance for years, deprecated since Spring Framework 7). Whatever the client: timeouts, a connection pool, and a retry policy only for safe calls.
+IE: The default has no read timeout in many set-ups: one slow dependency can exhaust your threads.
+IE: Set connect and read timeouts, limit the pool, add a circuit breaker for unreliable services.
+IE: Declarative option: HTTP interface clients (`@HttpExchange`).
+IN: Which requests are safe to retry?
+
+@ 6
+AT: 3
+IQ: often : M : How does a Spring Data repository method like findByEmail work without an implementation?
+IA: At start-up Spring Data creates a proxy for the interface, parses each method name into a query (property names plus keywords) and validates it against the entity. Calls go to the generated query or to `SimpleJpaRepository`.
+IE: A typo in a property name fails at start-up, not at run time.
+IE: Use `@Query` for anything complex, projections for partial data, `Pageable` for paging.
+IE: `findById` loads the entity; `getReferenceById` returns a lazy proxy without a query, useful for setting a foreign key.
+IN: What are the drawbacks of very long derived method names?
+
+AT: 5
+IQ: follow : S : How do you size and troubleshoot a JDBC connection pool?
+IA: Keep it small: a pool larger than what the database can run in parallel only adds contention. Size from measured concurrent database work, and watch waiting threads and acquisition time.
+IE: HikariCP defaults to 10; many services need no more. Total across all instances must stay under the database's limit.
+IE: "Connection is not available, request timed out" means all connections are busy: slow queries, long transactions, a leak, or remote calls made while holding a connection.
+IE: Find leaks with `leakDetectionThreshold`; fix by shortening transactions and turning off open-in-view.
+IN: Why can REQUIRES_NEW deadlock a small pool?
+
+AT: 6
+DR: bug : After this bulk update, entities already loaded in the same transaction still show the old status. Fix it.
+DC:
+```
+@Query("update Order o set o.status = 'EXPIRED' where o.createdAt < :cutoff")
+int expire(@Param("cutoff") Instant cutoff);
+```
+DS:
+```
+@Modifying(clearAutomatically = true, flushAutomatically = true)
+@Query("update Order o set o.status = 'EXPIRED' where o.createdAt < :cutoff")
+int expire(@Param("cutoff") Instant cutoff);
+```
+DF: An update query needs `@Modifying`, and it bypasses the persistence context. `clearAutomatically` drops stale managed entities; `flushAutomatically` writes pending changes first.
+
+AT: 8
+IQ: follow : S : What does repository.save() actually do?
+IA: It calls `persist` for a new entity and `merge` for an existing one. "New" is decided from the id or version being null, or from `Persistable.isNew()`.
+IE: With an assigned id (a UUID you set yourself) Spring thinks the entity exists and runs a SELECT before the INSERT. Implement `Persistable` or use a version field.
+IE: For a managed entity inside a transaction, calling `save` is unnecessary: dirty checking writes the change.
+IE: `merge` returns a different, managed instance; keep using the returned object.
+IN: save vs saveAndFlush?
+
+@ 7
+AT: 3
+DR: write : Configure security so `/actuator/health` and `POST /api/auth/login` are public, `/api/admin/**` needs role ADMIN, and everything else needs authentication, for a stateless API.
+DS:
+```
+@Configuration
+@EnableMethodSecurity
+class SecurityConfig {
+    @Bean
+    SecurityFilterChain api(HttpSecurity http) throws Exception {
+        return http
+            .csrf(csrf -> csrf.disable())                                   // stateless, token-based
+            .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .authorizeHttpRequests(a -> a
+                .requestMatchers("/actuator/health").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                .anyRequest().authenticated())
+            .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))
+            .build();
+    }
+}
+```
+DF: Specific matchers first, `anyRequest()` last. Disabling CSRF is acceptable only because no session cookie authenticates the caller.
+
+AT: 4
+IQ: often : S : What is CSRF, and when is it safe to disable the protection?
+IA: Cross-site request forgery: another site makes the user's browser send a request to your application, and the browser attaches the session cookie automatically. The defence is a secret token the attacker's page cannot read.
+IE: It matters whenever the browser sends credentials by itself: session cookies, basic auth.
+IE: Safe to disable for a stateless API authenticated by a bearer token in a header, because the browser does not add that header on its own.
+IE: `SameSite` cookies reduce the risk but are not a full replacement.
+IN: CSRF vs XSS vs CORS?
+
+AT: 6
+IQ: often : S : Explain OAuth2 and OpenID Connect as used by a Spring application.
+IA: OAuth2 is delegated authorization: a client obtains an access token from an authorization server and presents it to a resource server. OpenID Connect adds identity on top with an ID token.
+IE: Roles: resource owner (user), client (app), authorization server (Keycloak, Okta, Entra ID), resource server (your API).
+IE: Browser and mobile apps use the authorization code flow with PKCE; service-to-service uses client credentials.
+IE: In Spring: `oauth2Login` for a web app, `oauth2ResourceServer().jwt()` for an API that validates tokens with the issuer's public keys.
+IN: Access token vs refresh token vs ID token?
+
+@ 8
+AT: 1
+DR: write : Write a JUnit 5 parameterized test checking that `PriceCalculator.discount(qty)` returns 0 for 1 to 9 items, 5 for 10 to 49 and 10 for 50 or more.
+DS:
+```
+class PriceCalculatorTest {
+    private final PriceCalculator calc = new PriceCalculator();
+
+    @ParameterizedTest(name = "qty {0} gives {1}%")
+    @CsvSource({ "1, 0", "9, 0", "10, 5", "49, 5", "50, 10", "500, 10" })
+    void discountByQuantity(int qty, int expected) {
+        assertEquals(expected, calc.discount(qty));
+    }
+
+    @Test
+    void rejectsZeroQuantity() {
+        assertThrows(IllegalArgumentException.class, () -> calc.discount(0));
+    }
+}
+```
+DF: Test the boundaries (9 and 10, 49 and 50), not only the middle of each range.
+
+AT: 2
+DR: write : Unit-test `OrderService.place(order)`: it must save the order and send one confirmation email. Use Mockito, no Spring context.
+DS:
+```
+@ExtendWith(MockitoExtension.class)
+class OrderServiceTest {
+    @Mock OrderRepository repo;
+    @Mock MailSender mail;
+    @InjectMocks OrderService service;
+
+    @Test
+    void savesAndNotifies() {
+        Order order = new Order("TEE", 2);
+        when(repo.save(order)).thenReturn(order);
+
+        service.place(order);
+
+        verify(repo).save(order);
+        verify(mail, times(1)).sendConfirmation(order);
+        verifyNoMoreInteractions(mail);
+    }
+}
+```
+DF: `@InjectMocks` builds the service from the mocks through its constructor. No Spring context means the test runs in milliseconds.
+
+AT: 3
+IQ: often : M : What makes a good unit test?
+IA: It tests one behaviour, runs fast with no I/O, is deterministic, and fails for one clear reason. It checks results and observable interactions, not implementation details.
+IE: Arrange, act, assert; a name that states the expected behaviour.
+IE: Mock only true collaborators at the boundary; over-mocking couples tests to the code's structure.
+IE: Cover boundaries and failure paths, not just the happy path.
+IN: What do you do about a flaky test?
+
+@ 9
+AT: 1
+DR: write : Write a `@WebMvcTest` for `GET /api/orders/{id}`: 200 with the sku when found, 404 when the service throws `OrderNotFoundException`.
+DS:
+```
+@WebMvcTest(OrderController.class)
+class OrderControllerTest {
+    @Autowired MockMvc mvc;
+    @MockBean OrderService service;          // @MockitoBean on Spring Boot 3.4+
+
+    @Test
+    void returnsOrder() throws Exception {
+        when(service.get(1L)).thenReturn(new OrderDto(1L, "TEE", 2));
+        mvc.perform(get("/api/orders/1"))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.sku").value("TEE"));
+    }
+
+    @Test
+    void notFound() throws Exception {
+        when(service.get(9L)).thenThrow(new OrderNotFoundException(9L));
+        mvc.perform(get("/api/orders/9")).andExpect(status().isNotFound());
+    }
+}
+```
+DF: The slice loads the controller and its advice only; the service is a mock.
+
+AT: 2
+IQ: follow : S : Why use Testcontainers instead of H2 for integration tests?
+IA: H2 is a different database: different SQL dialect, types, locking and index behaviour, so tests pass that would fail in production. Testcontainers runs the real database in Docker for the test.
+IE: It catches native queries, migrations (Flyway, Liquibase) and vendor-specific behaviour.
+IE: Keep it fast: one container reused across the suite, started once.
+IE: Boot 3.1+ has `@ServiceConnection` to wire the container's connection details.
+IN: How do you keep such tests isolated from each other?
+
+@ 10
+AT: 2
+IQ: follow : S : Which resilience patterns do you apply to a remote call, and in what order?
+IA: A timeout first, then bounded retries with backoff for idempotent calls, a circuit breaker around those, a bulkhead to cap concurrency, and a fallback where a degraded answer is acceptable.
+IE: Resilience4j provides them as annotations or decorators: `@TimeLimiter`, `@Retry`, `@CircuitBreaker`, `@Bulkhead`, `@RateLimiter`.
+IE: Retries multiply load on a struggling service: add jitter and a retry budget.
+IE: Expose the breaker state as a metric and alert on it.
+IN: What is the difference between a rate limiter and a bulkhead?
+
+AT: 4
+IQ: follow : S : How do you consume Kafka messages reliably with Spring?
+IA: Process, then commit the offset (at-least-once), make the handler idempotent, and route messages that keep failing to a dead-letter topic instead of blocking the partition.
+IE: `@KafkaListener` with a `DefaultErrorHandler`: a few retries with backoff, then `DeadLetterPublishingRecoverer`.
+IE: Keep processing shorter than `max.poll.interval.ms`, or the consumer is kicked out and the group rebalances.
+IE: Concurrency is limited by the number of partitions; ordering holds only per partition.
+IN: How do you reprocess the dead-letter topic?
+
+AT: 5
+IQ: often : S : What does observability mean for a Spring service?
+IA: Being able to explain what the system is doing from its outputs: logs, metrics and traces, tied together by a correlation or trace id.
+IE: **Logs:** structured (JSON), with the trace id in the MDC, at the right level.
+IE: **Metrics:** Micrometer to Prometheus: request rate, error rate, latency percentiles, pool and JVM figures.
+IE: **Traces:** Micrometer Tracing or OpenTelemetry follow one request across services.
+IE: Alert on user-facing symptoms (error rate, latency), not on every cause.
+IN: Which four signals would you put on the first dashboard?

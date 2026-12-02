@@ -1,0 +1,855 @@
+// Supplements fundamentals, part 1 (2026-11-19): bash, git, Docker, nginx, JSON, XML.
+// New points use O: weights between the existing "everyday commands" point (2) and the workflow points (3, 4),
+// so they show in that order without changing any id. Never put a pipe character in a T row.
+// Outputs of the bash, git, jq and xmllint examples were run on 2026-11-19. Docker and nginx were not run.
+
+@ 0
+## bash: paths, wildcards and quoting
+O: 2.1
+TAG: core
+L: M
+K: Every command works on paths. Know absolute and relative paths, the shortcuts `~ . ..`, and how the shell expands `*` before the command even starts.
+T: Write | Means
+T: `/opt/app/app.jar` | Absolute: starts at the root `/`
+T: `logs/app.log` | Relative: from the current directory (`pwd`)
+T: `~` `.` `..` | Home directory; this directory; the parent
+T: `*.log` | Every name ending in `.log` in this directory
+T: `?` and `[0-9]` | Exactly one character; one character from a set
+T: `{a,b}.txt` | Expands to `a.txt b.txt` (even if they do not exist)
+T: `"..."` | Expands `$VAR` and `$(cmd)` inside, keeps spaces
+T: `'...'` | Everything literal: no expansion at all
+PC:
+```
+cd /tmp/demo          # contains: a.log  b.log  notes.txt
+NAME="my file"
+echo *.log
+echo '$NAME' "$NAME"
+echo {1..3}
+```
+PO: a.log b.log / $NAME my file / 1 2 3 || *.log / my file my file / {1..3} || a.log b.log / $NAME my file / 123 || a.log b.log notes.txt / my file my file / 1 2 3
+PF: The shell replaces `*.log` with the matching names before `echo` runs. Single quotes keep `$NAME` literal; double quotes expand it. `{1..3}` is brace expansion and produces separate words.
+W: When nothing matches, bash passes the pattern through unchanged: `rm *.tmp` with no `.tmp` files tries to delete a file literally named `*.tmp`.
+CK: What is the difference between `'$HOME'` and `"$HOME"`? || Single quotes print the text `$HOME`; double quotes print the value of the variable.
+X: Absolute `/…`, relative to `pwd`, `~ . ..`. Globs `* ? [ ]` expand before the command runs. `"…"` expands, `'…'` is literal.
+R: bash
+
+## bash: permissions and users
+O: 2.2
+TAG: often
+L: M
+K: Every file has an owner, a group and three sets of permissions: read, write and execute for the owner, the group and everyone else. Most "Permission denied" errors come down to these nine bits.
+EX:
+```
+$ ls -l run.sh
+-rwxr-x--- 1 deploy app 512 Nov 19 09:00 run.sh
+#  owner: rwx   group: r-x   others: ---
+
+chmod 750 run.sh          # rwx r-x ---  (4 = read, 2 = write, 1 = execute)
+chmod u+x,o-r run.sh      # the same idea with letters
+chown deploy:app run.sh   # change owner and group (needs root)
+sudo systemctl restart app
+whoami   # who am I, which groups am I in
+id
+```
+T: Number | Letters | Typical use
+T: `644` | `rw-r--r--` | Normal file
+T: `755` | `rwxr-xr-x` | Script or directory everyone may enter
+T: `600` | `rw-------` | Private key, file with secrets
+T: `700` | `rwx------` | Private directory such as `~/.ssh`
+H: Directories: `x` on a directory means you may enter it; you need `x` on every directory in the path.
+H: root: The superuser ignores permissions. Use `sudo` for one command instead of logging in as root.
+W: `chmod 777` "fixes" the error by letting everyone write the file. Find the right owner or group instead.
+CK: What do the digits in `chmod 640 app.properties` mean? || Owner read and write (6), group read (4), others nothing (0).
+X: rwx for owner/group/others; r=4 w=2 x=1. `644` files, `755` scripts/dirs, `600` secrets. `chown user:group`. Never `777`.
+R: bash
+
+## bash: environment variables and PATH
+O: 2.3
+TAG: often
+L: M
+K: Environment variables are named values that a process passes to the programs it starts. `PATH` tells the shell where to look for commands; `JAVA_HOME` and Spring settings are passed the same way.
+EX:
+```
+echo "$PATH"                      # directories searched for commands, separated by ':'
+which java                        # which java runs
+export JAVA_HOME=/opt/jdk-21      # set for this shell and every program it starts
+export PATH="$JAVA_HOME/bin:$PATH"
+SPRING_PROFILES_ACTIVE=prod java -jar app.jar     # set for this one command only
+env | grep SPRING                 # list variables
+```
+H: Set without export: `X=1` is a shell variable only; child programs do not see it.
+H: Make it permanent: Put `export` lines in `~/.bashrc` (interactive shells) or the service definition (systemd `Environment=`), not in your head.
+H: Spring Boot: `SPRING_DATASOURCE_URL` sets `spring.datasource.url` (relaxed binding).
+PC:
+```
+X=1
+export Y=2
+bash -c 'echo "x=$X y=$Y"'
+```
+PO: x= y=2 || x=1 y=2 || x= y= || x=1 y=
+PF: `bash -c` starts a child process. Only exported variables are copied into it, so `X` is empty there.
+W: A cron job or systemd service does not read your `~/.bashrc`. A command that works in your terminal can fail there with "command not found".
+CK: Why does a script started by cron fail with "java: command not found" when it works in your terminal? || Cron runs with a minimal environment and a short PATH; it does not load your shell profile. Set PATH or use the full path.
+X: `export NAME=value` for child processes; `NAME=value cmd` for one command. `PATH` = where commands are found (`which`). Cron/systemd do not read `.bashrc`.
+R: bash
+
+## bash: processes, jobs and services
+O: 2.4
+TAG: often
+L: M
+K: Every running program is a process with an id (PID). You can run commands in the background, bring them back, and let systemd keep a service running after you log out.
+T: Command | What it does
+T: `cmd &` | Run in the background; the shell is free again
+T: `Ctrl+C` / `Ctrl+Z` | Stop the foreground command / pause it
+T: `jobs`, `fg`, `bg` | List background jobs; bring one to the front; resume it in the background
+T: `nohup cmd > out.log 2>&1 &` | Keep running after you log out
+T: `systemctl status app` | Is the service running, since when, last log lines
+T: `systemctl restart app` | Restart a managed service
+T: `journalctl -u app -f` | Follow a service's log
+T: `pgrep -f app.jar` | Find a PID by its command line
+H: Signals: `kill -15` (SIGTERM, the default) asks politely; `kill -9` (SIGKILL) cannot be caught. `Ctrl+C` sends SIGINT.
+H: Real servers: Run the app as a systemd service (or a container), not with `nohup`, so it restarts after a crash or a reboot.
+W: Closing an SSH session sends SIGHUP to its jobs. A plain `cmd &` dies with the session.
+CK: How do you keep a long command running after you disconnect from SSH? || Run it as a service, or use `nohup … &`, `tmux` or `screen`.
+X: `&`, `jobs`, `fg`, `Ctrl+Z`. `nohup` survives logout. Services: `systemctl status/restart`, `journalctl -u app -f`. `pgrep -f`.
+R: bash
+
+## bash: if, loops and functions
+O: 3.5
+TAG: core
+L: M
+K: bash has the usual control flow. The condition of an `if` is a command: exit code 0 means true.
+EX:
+```
+#!/usr/bin/env bash
+set -euo pipefail
+
+check() {                          # a function: arguments are $1, $2 …
+  local url="$1"
+  if curl -fs "$url" > /dev/null; then
+    echo "UP   $url"
+  else
+    echo "DOWN $url"
+    return 1
+  fi
+}
+
+for host in app1 app2; do
+  check "http://$host:8080/actuator/health" || echo "alert for $host"
+done
+
+count=0
+while read -r line; do
+  [[ "$line" == *ERROR* ]] && count=$((count + 1))
+done < app.log
+echo "errors: $count"
+```
+T: Test | True when
+T: `[[ -f path ]]` / `[[ -d path ]]` | A file / a directory exists
+T: `[[ -z "$s" ]]` / `[[ -n "$s" ]]` | String is empty / not empty
+T: `[[ "$a" == "$b" ]]` | Strings are equal
+T: `(( n > 5 ))` | Number comparison
+PC:
+```
+n=0
+for f in a b c; do
+  n=$((n + 1))
+done
+if [[ $n -eq 3 ]]; then
+  echo "three"
+else
+  echo "other"
+fi
+```
+PO: three || other || 3 || It prints nothing
+PF: The loop runs three times, so `n` is 3 and `-eq` compares it as a number.
+W: Spaces matter: `[[ $a == $b ]]` needs a space after `[[` and before `]]`, and `a=1` must have no spaces around `=`.
+CK: In bash, what decides whether an `if` branch runs? || The exit code of the condition command: 0 runs the `then` branch.
+X: `if cmd; then … fi` (0 = true). `[[ -f ]]`, `[[ -z ]]`, `(( n > 5 ))`. `for x in …; do … done`. `while read -r line`. Functions use `$1`, `local`, `return`.
+R: bash
+
+QZ: pick : often : A script contains `cd /opt/app/logs` and then `rm *.log`. What is the main risk?
+QO: If `cd` fails, `rm` deletes .log files in the wrong directory || `rm` cannot use wildcards || `cd` needs `sudo` || `*.log` is passed to `rm` as one file name
+QF: Without `set -e` (or `cd … || exit`), a failed `cd` leaves you where you were and `rm` still runs.
+QP: 5
+QZ: pick : often : Which permission setting suits a file that holds a database password?
+QO: `600` || `644` || `755` || `777`
+QF: Only the owner may read and write it. `644` lets every user on the machine read it.
+QP: 6
+QZ: pick : follow : `java -version` works in your terminal but the cron job says `java: command not found`. Why?
+QO: Cron does not load your shell profile, so PATH is short || Cron cannot run Java || The cron job needs `sudo` || Java must be reinstalled for cron
+QF: Cron starts with a minimal environment. Set PATH in the crontab or use the full path to `java`.
+QP: 7
+QZ: out : code : What does this print?
+QC:
+```
+NAME="Ana"
+echo 'Hi $NAME' "Hi $NAME"
+```
+QO: Hi $NAME Hi Ana || Hi Ana Hi Ana || Hi $NAME Hi $NAME || Hi Ana Hi $NAME
+QF: Single quotes are literal; double quotes expand variables.
+QP: 5
+
+@ 1
+## git: working tree, staging area and commits
+O: 1.1
+TAG: often
+L: M
+K: git keeps three copies of your work: the **working tree** (files you edit), the **staging area** or index (what the next commit will contain) and the **repository** (the saved commits). Most commands move changes between them.
+EX:
+```
+edit App.java           # change in the working tree
+git status              # see what changed and what is staged
+git diff                # working tree vs staging area
+git add App.java        # copy the change into the staging area
+git diff --staged       # staging area vs last commit
+git commit -m "Fix NPE in checkout"   # save the staged snapshot as a commit
+git restore App.java            # throw away an unstaged change
+git restore --staged App.java   # unstage, keep the change in the file
+```
+H: Commit: A snapshot of the whole project plus author, date, message and a pointer to its parent. Its id is a SHA hash such as `3f9c2ab`.
+H: HEAD: The commit you are on now, usually through a branch.
+H: Small commits: One logical change per commit makes review, revert and `bisect` easy.
+W: `git diff` shows nothing for changes you already staged. Use `git diff --staged` (or `git status`) before committing.
+CK: You ran `git add` and then edited the file again. What does the next commit contain? || The version you staged; the later edit stays in the working tree until you add it.
+X: Working tree → `git add` → staging area → `git commit` → repository. `diff` vs `diff --staged`. `restore` / `restore --staged`.
+R: git
+
+## git: branches are pointers
+O: 1.2
+TAG: often
+L: M
+K: A branch is just a movable name that points at a commit. Creating one is instant; committing moves the current branch forward.
+EX:
+```
+git switch -c feature/login    # create a branch here and switch to it
+git branch                     # list local branches (* = current)
+git switch main                # go back
+git log --oneline --graph --all --decorate    # see branches as a graph
+git branch -d feature/login    # delete after it was merged
+```
+H: Merging: Joining two lines of work. If `main` has not moved, git just moves the pointer forward (a fast-forward).
+H: Detached HEAD: You checked out a commit, not a branch. New commits there belong to no branch until you create one.
+PC:
+```
+git init -q demo && cd demo
+git commit -q --allow-empty -m one
+git switch -q -c feature
+git commit -q --allow-empty -m two
+git switch -q main 2>/dev/null || git switch -q master
+git log --oneline | wc -l
+```
+PO: 1 || 2 || 0 || 3
+PF: The commit "two" was made on `feature`. `main` still points at "one", so its history has one commit.
+W: Deleting a branch with `-D` (capital) deletes it even when it was never merged. The commits can usually be found again with `git reflog` for a while.
+CK: What does `git switch -c feature` do to existing commits? || Nothing. It creates a new pointer at the current commit and moves HEAD to it.
+X: Branch = pointer to a commit. `switch -c` new, `switch` move, `branch -d` delete merged. `log --oneline --graph --all`. Detached HEAD = no branch.
+R: git
+
+## git: remotes, push and pull
+O: 1.3
+TAG: often
+L: M
+K: A remote is another copy of the repository, usually on GitHub or GitLab, named `origin`. You download its commits with `fetch`, combine them with `merge` or `rebase`, and upload yours with `push`.
+EX:
+```
+git clone git@github.com:acme/shop.git     # copy a repository; sets origin
+git remote -v                              # list remotes
+git fetch                                  # download new commits; your files do not change
+git pull --rebase                          # fetch + rebase your local commits on top
+git push -u origin feature/login           # first push of a branch; -u sets the upstream
+git push                                   # later pushes
+git status                                 # "ahead 2, behind 1" compared with the upstream
+```
+H: Tracking branch: `origin/main` is your local copy of where `main` was on the remote at the last fetch.
+H: Upstream: The remote branch your local branch pushes to and pulls from. `-u` sets it once.
+H: Rejected push: The remote has commits you do not have. Pull (or fetch and rebase), then push again.
+W: Never force-push a shared branch such as `main`. If you must rewrite your own feature branch, use `--force-with-lease`.
+CK: What is `origin/main`? || Your local record of where the remote's `main` was at the last fetch. `git fetch` updates it.
+X: `clone`, `remote -v`, `fetch` (no file changes), `pull --rebase`, `push -u origin branch` once then `push`. `origin/main` = last fetched state.
+R: git
+
+## git: .gitignore and what never to commit
+O: 1.4
+TAG: core
+L: M
+K: `.gitignore` lists files git should not track: build output, IDE files, local settings and secrets. A secret that was committed once stays in the history.
+EX:
+```
+# .gitignore for a Maven + Angular project
+target/
+node_modules/
+dist/
+.idea/
+*.iml
+.env
+application-local.properties
+*.log
+```
+T: Commit | Do not commit
+T: Source, tests, `pom.xml`, `package.json` | `target/`, `dist/`, `node_modules/`
+T: `package-lock.json`, Maven wrapper | IDE folders, OS files (`.DS_Store`)
+T: Example config with placeholders | Real passwords, API keys, `.env`
+H: Already tracked: `.gitignore` does not affect tracked files. Run `git rm --cached file` once, then commit.
+H: Leaked secret: Rotate it first (it is already copied), then clean the history if required.
+W: Deleting a committed password in a new commit does not remove it: the old commit still holds it.
+CK: You add `.env` to `.gitignore`, but git still shows changes to it. Why? || The file was already tracked. Untrack it with `git rm --cached .env` and commit.
+X: `.gitignore` for build output, IDE files, local config, secrets. Tracked files need `git rm --cached`. Leaked secret: rotate first.
+R: git
+
+## git: reading history
+O: 2.5
+TAG: core
+L: M
+K: History answers "what changed, when and why". A few commands cover most needs during reviews and incident work.
+T: Command | Answers
+T: `git log --oneline -20` | The last 20 commits, one line each
+T: `git log -p -- src/Order.java` | Every change to one file, with diffs
+T: `git log --author=ana --since=2.weeks` | Filtered history
+T: `git show 3f9c2ab` | One commit: message and diff
+T: `git blame -L 40,60 Order.java` | Who last changed each line, in which commit
+T: `git diff main...feature` | What the feature branch changed since it left `main`
+T: `git log -S "retryCount"` | Commits that added or removed a piece of text
+T: `git bisect start` | Binary search for the commit that introduced a bug
+H: Good messages: A short summary line, then why the change was needed. History is read far more often than it is written.
+CK: Which command finds the commit that introduced a bug when you know a good and a bad version? || `git bisect` (start, mark good and bad, test each step).
+X: `log --oneline`, `log -p -- file`, `show <sha>`, `blame -L`, `diff main...feature`, `log -S text`, `bisect`.
+R: git
+
+QZ: pick : often : You changed a file and ran `git add`. Which command shows that change?
+QO: `git diff --staged` || `git diff` || `git log` || `git show`
+QF: `git diff` compares the working tree with the staging area. Staged changes appear with `--staged`.
+QP: 5
+QZ: pick : often : What is a git branch?
+QO: A movable name that points at a commit || A full copy of the project's files || A folder on the remote server || A list of changed files
+QF: That is why creating and switching branches is instant.
+QP: 6
+QZ: pick : follow : `.env` is in `.gitignore` but its changes still appear in `git status`. Why?
+QO: It was committed before, so git still tracks it || `.gitignore` only works after a push || The pattern needs a leading slash || git ignores `.gitignore` for hidden files
+QF: Ignore rules apply only to untracked files. Run `git rm --cached .env` and commit.
+QP: 8
+QZ: pick : often : Your push is rejected because the remote has new commits. What do you do?
+QO: Pull (fetch and rebase or merge), then push again || Push with `--force` || Delete the remote branch || Clone the repository again
+QF: Integrate the remote commits first. Force-pushing would erase someone else's work.
+QP: 7
+
+@ 2
+## Docker: images, layers and tags
+O: 1.1
+TAG: often
+L: M
+K: An **image** is a read-only template made of layers: each Dockerfile instruction adds one. A **tag** names a version of an image, and a **registry** (Docker Hub, GitHub, your company's) stores them.
+EX:
+```
+eclipse-temurin:21-jre                       # repository : tag
+ghcr.io/acme/shop:1.4.2                      # registry / repository : tag
+docker pull eclipse-temurin:21-jre           # download
+docker images                                # local images
+docker build -t acme/shop:1.4.2 .            # build and tag
+docker tag acme/shop:1.4.2 ghcr.io/acme/shop:1.4.2
+docker push ghcr.io/acme/shop:1.4.2          # upload to a registry
+docker history acme/shop:1.4.2               # the layers and their sizes
+```
+H: Layers are cached: An unchanged instruction reuses its layer, which is why the order of a Dockerfile matters for build speed.
+H: `latest` is just a tag name. It does not mean "newest" and it changes under you.
+W: Deploy with a fixed tag (a version or a git commit id), never `latest`, or two servers can run different code.
+CK: Why should production deploy `shop:1.4.2` and not `shop:latest`? || `latest` can point to a different image tomorrow; a fixed tag always means the same build and makes rollback possible.
+X: Image = layered read-only template. `repo:tag`, registry prefix. `build -t`, `tag`, `push`, `pull`. Pin versions, not `latest`.
+R: docker
+
+## Docker: containers, ports and environment
+O: 1.2
+TAG: often
+L: M
+K: A **container** is a running instance of an image with its own file system, network and processes. You map ports to reach it and pass configuration through environment variables.
+EX:
+```
+docker run -d --name shop \
+  -p 8080:8080 \                         # host port : container port
+  -e SPRING_PROFILES_ACTIVE=prod \
+  -e SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/shop \
+  --restart unless-stopped \
+  acme/shop:1.4.2
+
+docker ps                 # running containers (-a includes stopped ones)
+docker logs -f shop       # follow its output
+docker exec -it shop sh   # a shell inside
+docker stop shop && docker rm shop
+```
+H: Lifecycle: Created → running → stopped → removed. Stopping keeps the container; `rm` deletes it.
+H: Throwaway: Anything written inside the container is lost when it is removed. Keep data in volumes.
+H: One process: A container is built around one main process (PID 1). When it exits, the container stops.
+W: `-p 8080:8080` publishes on every host interface. For a database used only by local apps, bind it to localhost: `-p 127.0.0.1:5432:5432`.
+CK: In `-p 9090:8080`, which port does the browser on the host use? || 9090. The first number is the host port; 8080 is the port inside the container.
+X: Container = running image. `run -d --name -p host:container -e KEY=val`. `ps`, `logs -f`, `exec -it sh`, `stop`, `rm`. Data in volumes.
+R: docker
+
+## Docker: volumes and bind mounts
+O: 1.3
+TAG: core
+L: M
+K: A container's own files disappear with it. Store data that must survive in a **volume** (managed by Docker) or a **bind mount** (a folder from the host).
+EX:
+```
+# named volume: database data survives docker rm
+docker volume create pgdata
+docker run -d --name db -v pgdata:/var/lib/postgresql/data postgres:16
+
+# bind mount: the container sees a host folder (handy in development)
+docker run --rm -v "$PWD/config:/app/config:ro" acme/shop:1.4.2
+
+docker volume ls
+docker volume rm pgdata          # deletes the data
+```
+T: | Named volume | Bind mount
+T: Where the data lives | A Docker-managed folder | A host path you choose
+T: Good for | Databases, uploads in containers | Source code and config in development
+T: Portable between machines | Yes, by name | Depends on the host path
+H: `:ro` mounts read-only, so the container cannot change your files.
+W: `docker compose down -v` and `docker volume prune` delete volumes and the data in them.
+CK: A PostgreSQL container was removed and recreated and all data is gone. What was missing? || A volume for its data directory (`-v pgdata:/var/lib/postgresql/data`).
+X: Container files are temporary. Named volume `-v name:/path` for data; bind mount `-v /host:/path(:ro)` for dev and config. `down -v` deletes data.
+R: docker
+
+## Docker: networks between containers
+O: 1.4
+TAG: core
+L: M
+K: Containers on the same user-defined network (compose creates one) reach each other **by container or service name**. Inside a container, `localhost` means that container itself.
+EX:
+```
+docker network create shopnet
+docker run -d --name db   --network shopnet postgres:16
+docker run -d --name shop --network shopnet \
+  -e SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/shop acme/shop:1.4.2
+#                                         ^^ the container name works as a host name
+```
+T: From | To reach | Use
+T: Container | Another container on the same network | Its name: `db:5432`
+T: Host (your laptop) | A container | `localhost:<published port>`
+T: Container | A service on the host | `host.docker.internal` (Docker Desktop; on Linux add it with `--add-host`)
+W: `localhost:5432` inside the app container looks for PostgreSQL in the app container itself. That is the classic "connection refused" in containers.
+CK: Your app container must call PostgreSQL in another container named `db`. Which host name? || `db`, with both containers on the same user-defined network (compose does this for you).
+X: Same network → call by name (`db:5432`). `localhost` inside = the container itself. Host → container via published port.
+R: docker
+
+## Docker: Dockerfile instructions
+O: 2.5
+TAG: often
+L: M
+K: A Dockerfile is a list of instructions that builds an image step by step. A handful of instructions cover almost every Java service.
+T: Instruction | Does
+T: `FROM eclipse-temurin:21-jre` | The base image; first line
+T: `WORKDIR /app` | Directory for the following steps (created if missing)
+T: `COPY target/app.jar app.jar` | Copy files from the build context into the image
+T: `RUN apt-get update && apt-get install -y curl` | Run a command at build time; creates a layer
+T: `ENV TZ=Asia/Manila` | Environment variable in the image
+T: `EXPOSE 8080` | Documents the port (does not publish it)
+T: `USER app` | Run as this user instead of root
+T: `ENTRYPOINT ["java", "-jar", "app.jar"]` | The main process
+T: `CMD ["--spring.profiles.active=prod"]` | Default arguments, replaced by arguments to `docker run`
+H: `.dockerignore`: like `.gitignore` for the build context. Exclude `target/` sources you do not copy, `.git`, `node_modules`.
+H: Exec form: Write `ENTRYPOINT ["java", …]` as a JSON array so Java is PID 1 and receives SIGTERM.
+W: `RUN` runs when the image is built, `CMD`/`ENTRYPOINT` when the container starts. Downloading data in `CMD` happens on every start.
+CK: What is the difference between `RUN` and `CMD`? || `RUN` executes while building the image; `CMD` gives the default command or arguments when a container starts.
+X: FROM, WORKDIR, COPY, RUN (build time), ENV, EXPOSE (docs only), USER, ENTRYPOINT (process) + CMD (default args). Exec form `["…"]`. `.dockerignore`.
+R: docker
+
+QZ: pick : often : What happens to files a container writes outside any volume when the container is removed?
+QO: They are deleted with the container || They are kept in the image || They move to the host's /tmp || They stay until the image is removed
+QF: The container's writable layer is removed with it. Use a volume for data that must stay.
+QP: 7
+QZ: pick : often : `docker run -p 9090:8080 shop`. Which URL works from the host's browser?
+QO: http://localhost:9090 || http://localhost:8080 || http://shop:8080 || http://localhost:9090:8080
+QF: The left number is the host port.
+QP: 6
+QZ: pick : follow : What does `EXPOSE 8080` in a Dockerfile do?
+QO: Documents the port; you still publish it with `-p` || Publishes port 8080 on the host || Opens the firewall || Makes the app listen on 8080
+QF: `EXPOSE` is metadata. Publishing happens at `docker run -p` or in compose `ports:`.
+QP: 9
+QZ: pick : often : Why tag production images with a version instead of `latest`?
+QO: A version always means the same image, so deploys and rollbacks are repeatable || `latest` images are slower || Registries delete `latest` after a day || `latest` cannot be pushed
+QF: `latest` is a moving label.
+QP: 5
+
+@ 3
+## nginx: config files, blocks and directives
+O: 1.1
+TAG: core
+L: M
+K: nginx is configured with **directives** (`name value;`) grouped in **blocks** (`name { … }`). An `http` block holds `server` blocks (one per site), and each `server` holds `location` blocks (one per URL pattern).
+EX:
+```
+# /etc/nginx/nginx.conf (shortened)
+events {}
+http {
+    include       mime.types;
+    include       /etc/nginx/conf.d/*.conf;      # site files
+
+    server {                                     # one virtual host
+        listen      80;
+        server_name shop.example.com;
+
+        location / {                             # every path not matched more specifically
+            root  /usr/share/nginx/html;
+        }
+        location /api/ {
+            proxy_pass http://127.0.0.1:8080;
+        }
+    }
+}
+```
+H: Every directive ends with `;`. A missing semicolon is the most common syntax error.
+H: Inheritance: A directive set in `http` applies to every `server` and `location` below unless they set their own.
+H: `server_name`: nginx picks the `server` block by the `Host` header; the `default_server` handles everything else.
+I: Check after every change: `nginx -t`, then `nginx -s reload` (or `systemctl reload nginx`).
+CK: What decides which `server` block handles a request? || The listening port, then the `Host` header matched against `server_name` (else the default server).
+X: Directives `name value;` in blocks: http → server (per site, `listen`, `server_name`) → location (per path). `include`. `nginx -t` then reload.
+R: nginx
+
+## nginx: how location matching works
+O: 1.2
+TAG: often
+L: S
+K: For each request nginx chooses one `location`. Exact matches win, then the longest prefix (unless a regex matches), so the order in the file matters only for regex locations.
+T: Form | Matches | Priority
+T: `location = /health` | Exactly `/health` | 1: wins immediately
+T: `location ^~ /static/` | Prefix; skips regex checks | 2: if it is the longest prefix
+T: `location ~ \.php$` / `~*` | Regex (case-sensitive / insensitive) | 3: first regex in file order
+T: `location /api/` | Prefix | 4: longest prefix if no regex matched
+T: `location /` | Every path | Last resort
+H: proxy_pass and the slash: `proxy_pass http://app:8080/;` (with a path) replaces the matched prefix; `proxy_pass http://app:8080;` (no path) passes the URI unchanged.
+EX:
+```
+location /api/ {
+    proxy_pass http://app:8080/;     # /api/orders  ->  /orders
+}
+location /api2/ {
+    proxy_pass http://app:8080;      # /api2/orders ->  /api2/orders
+}
+```
+W: The trailing slash on `proxy_pass` changes the path the backend receives. A 404 from Spring behind nginx is often this.
+CK: `location /api/ { proxy_pass http://app:8080/; }`. What path does Spring receive for `/api/orders`? || `/orders`: the matched `/api/` prefix is replaced by `/`.
+X: `=` exact → longest prefix (`^~` stops regex) → first matching regex `~` `~*` → longest plain prefix → `/`. `proxy_pass` with a path replaces the prefix.
+R: nginx
+
+## nginx: serving static files
+O: 1.3
+TAG: core
+L: M
+K: nginx serves files from disk very fast. `root` maps the URL onto a folder, `index` names the default file, and `try_files` decides what to send when a file does not exist.
+EX:
+```
+server {
+    listen 80;
+    root   /var/www/shop;
+    # URL /img/logo.png -> /var/www/shop/img/logo.png
+    index  index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        # single-page app: unknown paths get the app
+    }
+    location /assets/ {
+        expires 30d;
+        # long browser caching for hashed files
+        add_header Cache-Control "public";
+    }
+    location /downloads/ {
+        alias /data/files/;
+        # URL /downloads/a.pdf -> /data/files/a.pdf
+    }
+}
+```
+T: | `root` | `alias`
+T: Result path | root + full URI | alias + the URI after the location prefix
+T: Example for `/downloads/a.pdf` | `/var/www/downloads/a.pdf` | `/data/files/a.pdf`
+H: gzip: `gzip on;` with `gzip_types text/css application/javascript application/json;` shrinks text responses.
+W: With `alias`, end both the location and the alias with `/`, or paths are joined wrongly.
+CK: With `root /var/www;` which file serves `/img/a.png`? || `/var/www/img/a.png`: root plus the full URI.
+X: `root` + URI; `alias` replaces the location prefix. `index`. `try_files $uri $uri/ /index.html` for SPAs. `expires` for static assets. `gzip on`.
+R: nginx
+
+## nginx: HTTPS and redirects
+O: 1.4
+TAG: often
+L: M
+K: nginx usually terminates TLS: it holds the certificate, speaks HTTPS to the browser and plain HTTP to the app behind it. Port 80 only redirects to HTTPS.
+EX:
+```
+server {
+    listen 80;
+    server_name shop.example.com;
+    return 301 https://$host$request_uri;          # everything to HTTPS
+}
+
+server {
+    listen 443 ssl;
+    server_name shop.example.com;
+    ssl_certificate     /etc/letsencrypt/live/shop.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/shop.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # tell Spring the original scheme
+    }
+}
+```
+H: Certificates: Let's Encrypt (with certbot) issues free certificates that expire after about 90 days; renewal is automated.
+H: `fullchain.pem`: your certificate plus the intermediate certificates. Using only the leaf certificate breaks some clients.
+H: Spring: Set `server.forward-headers-strategy=framework` (or native) so redirects and links use https.
+W: The private key file must be readable only by root and nginx (`600`). Anyone with it can impersonate the site.
+CK: Why does the app behind nginx need `X-Forwarded-Proto`? || The app receives plain HTTP from nginx; the header tells it the browser used HTTPS so it builds correct redirect URLs.
+X: `listen 443 ssl` + `ssl_certificate` (fullchain) + key. Port 80: `return 301 https://$host$request_uri`. HSTS header. Forward `X-Forwarded-Proto`.
+R: nginx
+
+QZ: pick : often : `location /api/ { proxy_pass http://app:8080/; }`. A request for `/api/orders` reaches Spring as?
+QO: `/orders` || `/api/orders` || `/api//orders` || `/app/orders`
+QF: With a path in `proxy_pass` (here `/`), the matched prefix is replaced.
+QP: 6
+QZ: pick : follow : Which location wins for `/health` when the config has `location /`, `location /he` and `location = /health`?
+QO: `location = /health` || `location /he` || `location /` || The one written first
+QF: An exact match is chosen immediately.
+QP: 6
+QZ: pick : often : An Angular app is served by nginx. Refreshing `/orders/42` returns 404. What fixes it?
+QO: `try_files $uri $uri/ /index.html;` || `index index.html;` || `alias /orders/;` || `gzip on;`
+QF: The path is a client-side route, not a file. `try_files` falls back to the app's index page.
+QP: 7
+QZ: pick : often : After editing nginx config, what do you run first?
+QO: `nginx -t` || `nginx -s stop` || `systemctl restart nginx` || `kill -9` the master process
+QF: Test the syntax first; then reload without dropping connections.
+QP: 5
+
+@ 4
+## JSON: syntax rules and data types
+O: 1.1
+TAG: often
+L: M
+K: JSON has six value types and a few strict rules. Most "invalid JSON" errors come from habits of JavaScript that JSON does not allow.
+T: Type | Example
+T: string | `"Ana"` (double quotes only)
+T: number | `42`, `-3.5`, `1e3` (no `NaN`, no leading zeros like `007`)
+T: boolean | `true`, `false`
+T: null | `null`
+T: object | `{"id": 7, "tags": ["a"]}` (keys are strings)
+T: array | `[1, "two", null]`
+H: Not allowed: Single quotes, comments, trailing commas, unquoted keys, `undefined`.
+H: Escapes in strings: `\"`, `\\`, `\n`, `\t`, `é`.
+H: Encoding: JSON exchanged between systems must be UTF-8.
+PC:
+```
+echo '{"a": 1, "b": [true, null], "c": "x\ty"}' | jq -c '.b'
+echo '{"a": 1,}' | jq . > /dev/null 2>&1 && echo valid || echo invalid
+```
+PO: [true,null] / invalid || [true, null] / valid || [true,null] / valid || null / invalid
+PF: `jq -c` prints compact JSON, so `.b` is `[true,null]`. The trailing comma after `1` makes the second document invalid, so `jq` fails.
+W: Large integers above 2^53 (such as some database ids) lose precision in JavaScript. Send them as strings.
+CK: Name three things that are valid in JavaScript objects but not in JSON. || Single quotes, comments, trailing commas (also unquoted keys and `undefined`).
+X: string (double quotes), number, true/false, null, object, array. No comments, no trailing commas, no single quotes. UTF-8. Big ids as strings.
+R: json
+
+## JSON: designing payloads for an API
+O: 1.2
+TAG: core
+L: M
+K: A good JSON payload is predictable: consistent names, standard formats for dates and money, and the same shape every time.
+EX:
+```
+{
+  "id": "ord_8f2a",
+  "status": "SHIPPED",
+  "createdAt": "2026-11-19T09:15:00+08:00",
+  "total": { "amount": "1499.50", "currency": "PHP" },
+  "items": [
+    { "sku": "MOUSE-01", "qty": 2 }
+  ],
+  "note": null
+}
+```
+T: Topic | Convention
+T: Names | camelCase (Jackson's default), the same everywhere
+T: Dates and times | ISO 8601 strings with an offset or `Z`
+T: Money | A decimal string (or minor units as an integer) plus the currency code
+T: Enumerations | Upper-case strings such as `"SHIPPED"`
+T: Lists | Always an array, even with one or zero items
+T: Empty | Decide once: `null` or leave the field out
+H: Error responses: Use one shape for all errors, such as Problem Details (RFC 9457): `type`, `title`, `status`, `detail`.
+H: Content type: Send `Content-Type: application/json`.
+W: Floats for money (`1499.5`) round in JavaScript and in `double`. Use a string or integer minor units.
+CK: How should a timestamp appear in a JSON API? || An ISO 8601 string with an offset or `Z`, for example `2026-11-19T09:15:00+08:00`.
+X: camelCase, ISO 8601 dates with offset, money as decimal string + currency, enums as strings, arrays always arrays, one error shape (RFC 9457).
+R: json
+
+## JSON Schema: validating a payload
+O: 3.5
+TAG: core
+L: S
+K: **JSON Schema** describes the allowed shape of a JSON document: types, required fields, formats and limits. It is used to validate input and to document APIs (OpenAPI uses it).
+EX:
+```
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["sku", "qty"],
+  "properties": {
+    "sku": { "type": "string", "pattern": "^[A-Z]+-[0-9]+$" },
+    "qty": { "type": "integer", "minimum": 1, "maximum": 99 },
+    "note": { "type": ["string", "null"], "maxLength": 200 }
+  },
+  "additionalProperties": false
+}
+```
+H: In Spring: You usually validate with Bean Validation (`@NotNull`, `@Min`) on the request DTO, and springdoc generates the schema for the OpenAPI document.
+H: Contract tests: Validate real responses against the published schema in CI.
+CK: What does `"additionalProperties": false` do? || It rejects any field that is not listed under `properties`.
+X: JSON Schema = types, `required`, `properties`, `pattern`, `minimum`, `additionalProperties`. Basis of OpenAPI. Spring: Bean Validation on DTOs.
+R: json
+
+QZ: pick : often : Which of these is valid JSON?
+QO: `{"qty": 2, "note": null}` || `{'qty': 2}` || `{"qty": 2,}` || `{qty: 2}`
+QF: JSON needs double-quoted keys and strings and allows no trailing comma.
+QP: 4
+QZ: pick : follow : A JavaScript client shows order id 9007199254740993 as ...992. Why?
+QO: JavaScript numbers lose precision above 2^53; send the id as a string || JSON cannot hold numbers over 1,000,000 || Jackson rounds long values || The id needs a decimal point
+QF: JavaScript uses 64-bit floating point for numbers. Large ids go as strings.
+QP: 4
+QZ: pick : often : How should a JSON API send a timestamp?
+QO: An ISO 8601 string with an offset, such as `2026-11-19T09:15:00+08:00` || A local date string such as `11/19/2026 9:15` || The day name and time || A float of hours since midnight
+QF: ISO 8601 with an offset is unambiguous and parsed by every platform.
+QP: 5
+
+@ 5
+## XML: syntax rules (well-formed XML)
+O: 1.1
+TAG: often
+L: M
+K: XML is **well-formed** when it follows the basic syntax rules. A parser rejects the whole document at the first broken rule.
+EX:
+```
+<?xml version="1.0" encoding="UTF-8"?>
+<order id="A-1042" currency="PHP">          <!-- exactly one root element -->
+  <!-- & must be written &amp; -->
+  <customer>Ana &amp; Ben</customer>
+  <item sku="MOUSE-01" qty="2"/>            <!-- empty element, self-closed -->
+  <note><![CDATA[Fragile: <glass> & <cups>]]></note>   <!-- CDATA: no escaping needed -->
+</order>
+```
+T: Rule | Example of breaking it
+T: One root element | Two top-level `<order>` elements
+T: Every tag closed, properly nested | `<a><b></a></b>`
+T: Case-sensitive names | `<Order>…</order>`
+T: Attribute values quoted | `<item qty=2>`
+T: Escape `<` and `&` in text | `Ana & Ben`
+H: The five escapes: `&lt;` `&gt;` `&amp;` `&quot;` `&apos;`.
+H: Check from the shell: `xmllint --noout file.xml` prints nothing when the file is well-formed.
+PC:
+```
+printf '<a><b>1</b><b>2</b></a>' | xmllint --xpath 'count(/a/b)' -
+echo
+printf '<a>x & y</a>' | xmllint --noout - 2>/dev/null && echo ok || echo broken
+```
+PO: 2 / broken || 2 / ok || 1 / broken || 0 / ok
+PF: There are two `b` elements. A bare `&` is not allowed in XML text, so the second document is not well-formed.
+CK: What must `<` and `&` become inside XML text? || `&lt;` and `&amp;` (or put the text in a CDATA section).
+X: One root, close and nest every tag, case-sensitive, quote attributes, escape `&lt; &amp;` (or CDATA). `xmllint --noout` checks it.
+R: xml
+
+## XML: elements, attributes and namespaces
+O: 1.2
+TAG: core
+L: M
+K: Data goes in **elements** (which can nest and repeat) or **attributes** (simple values about an element). **Namespaces** keep names from different vocabularies apart, as in a Maven POM, SOAP or Spring XML.
+EX:
+```
+<order xmlns="urn:acme:orders:v1"
+       xmlns:pay="urn:acme:payments:v1">
+  <id>A-1042</id>
+  <line sku="MOUSE-01" qty="2"/>
+  <pay:method>CARD</pay:method>
+</order>
+```
+T: Use an element | Use an attribute
+T: The value can repeat or have structure | One simple value
+T: It is the data itself | It describes the data (id, unit, language)
+T: Order matters | Order does not matter
+H: Namespace: A URI that names the vocabulary. It is only an identifier; nothing is downloaded from it.
+H: Prefix: `pay:` is a local short name for its namespace URI. The default namespace (`xmlns="…"`) applies to unprefixed elements.
+W: XPath and JAXB match the namespace URI, not the prefix. A query for `/order` finds nothing when the document has a default namespace.
+CK: In `<pay:method>`, what identifies the namespace: the prefix `pay` or the URI? || The URI bound to the prefix; prefixes are local abbreviations.
+X: Elements for data and repetition, attributes for simple metadata. Namespace = URI; prefix is a local alias; default `xmlns` covers unprefixed names.
+R: xml
+
+## XML: well-formed vs valid
+O: 1.3
+TAG: core
+L: M
+K: **Well-formed** means the syntax is correct. **Valid** means it also follows a schema (XSD or DTD): the right elements, in the right order, with the right types.
+EX:
+```
+xmllint --noout order.xml                         # well-formed?
+xmllint --noout --schema order.xsd order.xml      # valid against the schema?
+```
+T: | Well-formed | Valid
+T: Checks | Syntax only | Syntax and the schema's rules
+T: Needs a schema | No | Yes (XSD or DTD)
+T: Example failure | Unclosed tag | `<qty>two</qty>` where the schema says integer
+H: Integration: Banks, government systems and SOAP partners publish an XSD. Validate what you send and what you receive.
+CK: An XML file opens fine in the browser but the partner rejects it. What kind of check probably failed? || Validation against their schema: it is well-formed but not valid.
+X: Well-formed = syntax. Valid = well-formed + matches XSD/DTD. `xmllint --noout --schema x.xsd file.xml`.
+R: xml
+
+QZ: pick : often : Which XML is well-formed?
+QO: `<a><b/></a>` || `<a><b></a></b>` || `<a>x & y</a>` || `<a></A>`
+QF: Tags must nest and close properly, names are case-sensitive, and `&` must be escaped.
+QP: 4
+QZ: pick : follow : An XPath `/order/id` returns nothing, but the document has `<order xmlns="urn:acme:orders:v1">`. Why?
+QO: The elements are in a namespace; the query must use it || XPath cannot read attributes || The document is not well-formed || XPath needs `//` at the start
+QF: Unprefixed names in the query mean "no namespace". Bind a prefix to the URI in the query.
+QP: 5
+QZ: pick : often : What is the difference between well-formed and valid XML?
+QO: Well-formed is correct syntax; valid also matches a schema || They mean the same || Valid means it has no namespaces || Well-formed means it matches an XSD
+QF: Every valid document is well-formed, not the other way round.
+QP: 6
+
+LA: `git fetch` || `git pull`
+LD: Downloads new commits and updates `origin/*`; your branch and files do not change. || `fetch` plus merging (or rebasing) into your current branch: your files change.
+LH: fetch looks, pull changes.
+LQ: Safe to run any time to see what others pushed || `git fetch` || `git pull`
+
+LA: `git reset --hard` || `git revert`
+LD: Moves the branch back and throws away later commits and uncommitted changes. Rewrites history. || Adds a new commit that undoes an earlier one. History is kept.
+LH: Shared branch → revert.
+LQ: Undo a commit that is already on the shared `main` || `git revert` || `git reset --hard`
+
+LA: Image || Container
+LD: A read-only template built from a Dockerfile, stored in a registry. || A running (or stopped) instance of an image, with its own writable layer.
+LH: Image = class, container = object.
+LQ: What `docker build` produces || Image || Container
+
+LA: `CMD` || `ENTRYPOINT`
+LD: Default command or arguments; replaced by whatever you pass to `docker run`. || The main executable; arguments from `docker run` are appended to it.
+LH: ENTRYPOINT = the program, CMD = its default arguments.
+LQ: Set `java -jar app.jar` so it always runs || `ENTRYPOINT` || `CMD`
+
+LA: Volume || Bind mount
+LD: Storage managed by Docker, referred to by name. || A specific host folder mounted into the container.
+LH: Data → volume. Your source or config → bind mount.
+LQ: Keep PostgreSQL data across container rebuilds || Volume || Bind mount
+
+LA: `root` || `alias`
+LD: Appends the full request URI to the folder. || Replaces the matched location prefix with the folder.
+LH: alias swaps the prefix.
+LQ: `/downloads/a.pdf` must come from `/data/files/a.pdf` || `alias` || `root`
+
+LA: Well-formed XML || Valid XML
+LD: Correct syntax: one root, closed tags, escaped characters. || Well-formed and matches a schema (XSD or DTD).
+LH: Valid needs a schema.
+LQ: The partner's XSD rejects your file || Valid XML || Well-formed XML
+
+LA: `'single'` quotes in bash || `"double"` quotes in bash
+LD: Everything literal: no variable or command expansion. || Expands `$VAR` and `$(cmd)` but keeps spaces together.
+LH: Single = literal.
+LQ: Print the text `$HOME` exactly || `'single'` quotes in bash || `"double"` quotes in bash

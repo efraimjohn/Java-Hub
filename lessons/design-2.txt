@@ -1,0 +1,108 @@
+// System Design deck — additions.
+
+@ 0
+## Database per service
+TAG: core
+L: S
+K: Each service owns its data so it can change schema and deploy alone. You lose cross-service joins and transactions — use APIs, events and sagas instead.
+CK: What do you give up with database-per-service? || Cross-service joins and ACID transactions.
+X: Own your data; integrate via APIs and events.
+R: msio
+
+@ 1
+## Domain services and repositories
+TAG: core
+L: S
+K: A domain service holds logic that belongs to no single entity (a transfer between accounts). A DDD repository loads and saves whole aggregates.
+CK: Where does "transfer money between two accounts" live? || A domain service, since it spans two aggregates.
+X: Domain service for cross-entity logic; repository per aggregate.
+R: msio
+
+@ 2
+## SQL vs NoSQL
+TAG: often
+L: S
+K: SQL for relations, transactions and ad-hoc queries; NoSQL for huge scale, flexible schema or one dominant access pattern (key-value, document, wide-column).
+CK: When is a key-value store the better choice? || Very high scale lookups by key with simple access patterns (sessions, carts, caches).
+X: SQL by default; NoSQL for scale or specific access patterns.
+R: ddia
+
+## Change data capture
+TAG: core
+L: S
+K: CDC (e.g. Debezium) streams the database change log as events, so other systems follow changes without dual writes.
+CK: How can you publish events from a legacy DB you can't change? || Change data capture on its transaction log.
+X: CDC = DB log → events.
+R: ddia
+
+## Quorums
+TAG: core
+L: X
+K: With N replicas, writes to W and reads from R with W + R > N guarantee a read overlaps the latest write.
+CK: N = 3. Which W and R guarantee fresh reads? || W = 2, R = 2 (W + R > N).
+X: W + R > N.
+R: ddia
+
+@ 3
+## Graceful degradation
+TAG: core
+L: S
+K: When a dependency fails, serve a reduced result — cached data, defaults or a hidden widget — instead of an error page.
+CK: The recommendations service is down. What should the product page do? || Render without recommendations (or with cached ones).
+X: Degrade, don't fail.
+R: msio
+
+@ 4
+## CDN and eviction policies
+TAG: core
+L: M
+K: A CDN caches static content near users. Caches evict by LRU, LFU or TTL.
+CK: LRU vs LFU? || LRU evicts the least recently used; LFU the least frequently used.
+X: CDN for static; LRU/LFU/TTL.
+R: ddia
+
+## Fixed vs sliding window limits
+TAG: core
+L: X
+K: Fixed windows allow double bursts at the window edge; sliding windows smooth it by weighting the previous window.
+CK: Why can a fixed-window limiter allow 2× the limit? || Bursts at the end of one window and the start of the next.
+X: Sliding window smooths edge bursts.
+R: msio
+
+@ 5
+## acks, compaction, lag
+TAG: core
+L: S
+K: `acks=all` waits for all in-sync replicas; compacted topics keep the latest value per key; consumer lag is the main consumer health metric.
+CK: Which producer setting protects against losing a write when a broker dies? || acks=all (with min.insync.replicas).
+X: acks=all · compacted topics · watch consumer lag.
+R: kafka
+
+@ 6
+## ETags and backward compatibility
+TAG: core
+L: X
+K: ETags enable caching (`If-None-Match` → 304) and safe updates (`If-Match` → 412 on conflict). Backward-compatible APIs only add optional fields and endpoints.
+CK: How can an API stop a client overwriting someone else's change? || Require If-Match with the ETag; reject with 412 if it changed.
+X: ETag for caching and optimistic concurrency; additive changes only.
+R: msio
+
+@ 7
+## Design: file uploads, audit logs, job schedulers
+TAG: core
+L: S
+K: Uploads go straight to object storage with pre-signed URLs and are processed asynchronously. Audit logs are append-only and immutable. Schedulers run each job once across nodes with a lock or a leader.
+CK: Why upload via pre-signed URLs? || Big files bypass your servers and go straight to object storage.
+X: Pre-signed uploads · append-only audit · one runner per job.
+R: ddia
+
+@ 2
+QZ: pick : code : N = 3 replicas. Which settings give fresh reads?
+QO: W = 2, R = 2 || W = 1, R = 1 || W = 1, R = 2 || W = 3, R = 0
+QF: W + R must exceed N.
+QP: 9
+@ 6
+QZ: pick : follow : How do you stop lost updates over a REST API?
+QO: ETag + If-Match, 412 on mismatch || Longer timeouts || PUT instead of PATCH || 202 Accepted
+QF: Optimistic concurrency over HTTP.
+QP: 5

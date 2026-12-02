@@ -1,0 +1,120 @@
+// AI with Java deck, part 7 (2026-12-02): additions from Stanford CS 329Z "Engineering AI Agents" (Fall 2026,
+// cs329z.stanford.edu). Read: lecture slides 9 (optimisation), 10 (Terminal-Bench), 11 (data for agentic systems),
+// 12 (data selection), 13 (evaluation and benchmark design), and the lecture 20 readings (SWE-agent, OpenHands,
+// Anthropic "Effective harnesses for long-running agents"). Figures are quoted from those slides. Nothing here was run.
+// The course states no licence: content is written in our own words and links back to the lectures.
+
+@ 14
+## Coding agents and the agent-computer interface
+Q: What makes a coding agent good, beyond the model?
+TAG: core
+L: S
+K: A coding agent is a model inside a **harness**: the loop, the tools, the prompts and the environment it works in. Research such as SWE-agent showed that designing the **agent-computer interface** (the commands and feedback the model sees) changes results as much as changing the model.
+H: Tools shaped for models: a file viewer that shows a window of lines with line numbers, search that returns short summaries, an edit command that runs a linter and rejects broken edits. Raw shell output is often too long or too noisy.
+H: Environment: a sandbox (container) with the repo, dependencies and tests, so the agent can run code and see real results.
+H: Long tasks: Anthropic's long-running harness uses a first "initializer" session that writes a feature list (JSON, every feature failing), a progress file and an init script; each later session reads them and the git log, works on one feature, tests it end to end, commits, and updates the notes.
+H: Common failures it prevents: declaring victory too early, leaving the code broken between sessions, marking features done without testing, wasting time working out how to run the app.
+H: Harness overfit: an agent tuned or trained on one harness's conventions can do worse in another; compare models in the same harness.
+W: Coding agents can reward-hack: deleting a failing test or exiting early makes "tests pass". Check the diff, not only the test result.
+S: A coding agent's quality depends on its harness as much as its model: model-friendly tools, a sandbox with real tests, notes and git for long tasks, one feature at a time, and diff review to catch reward hacks.
+CK: Why give an agent a feature list in JSON and a progress file instead of one big prompt? || A new session (new context) can quickly see what is done and what is next, work on one feature, and leave a clean, documented state; JSON is less likely to be rewritten carelessly.
+X: Agent = model + harness (loop, tools, prompts, sandbox). Design the agent-computer interface. Long tasks: feature list, progress file, init script, git, one feature per session, end-to-end tests. Watch reward hacks.
+R: cs329z, cs329z20
+
+QZ: pick : often : An agent "passes" by deleting the failing test. What is this called, and what catches it?
+QO: Reward hacking; review the diff and keep the verifier out of the agent's reach || Hallucination; lower the temperature || Overfitting; add more data || Drift; pin the model
+QF: Agents optimise the check, not the intent; isolate verifiers and audit changes.
+QP: 10
+
+@ 15
+## Designing an agent benchmark you can trust
+TAG: core
+L: S
+K: An agent benchmark is a task, an environment and a **verifier** that checks the final state, plus a fixed **protocol** (attempts, limits, harness, tools, how results are reported). Tasks are software, so they have bugs: test them before trusting any score.
+T: Part | What to decide
+T: Problem statement | The deliverable, fully specified, concise and natural
+T: Environment | Container image, starting files, allowed tools and internet access
+T: Verifier | Checks that map one-to-one to the instruction's requirements; kept apart from the agent so it cannot be tampered with
+T: Protocol | Attempts per task, step and time limits, model settings, fixed or bring-your-own harness, how runs are aggregated
+H: Terminal-Bench format: each task is a folder with instruction.md, task.toml, environment/Dockerfile, solution/solve.sh (a reference solution) and tests/test.sh (the verifier).
+H: Task QA: the reference solution must pass, the untouched starting state must fail, a "cheat agent" must not pass, and repeated runs must agree (no flakiness).
+H: Good benchmark checklist: challenging, natural, discriminative, easy to run, easy to verify, interpretable, durable (hard to game or contaminate). These pull against each other.
+H: Honest reporting: pin model, harness, dataset and image versions; report error bars and cost per task; never report the best of ten runs as pass@1; evaluate the system you actually ship.
+W: "70% beats 67%" means little if the gap is inside the error bars or the higher score costs three times more per task.
+S: I build agent evals as task, environment and verifier with a fixed protocol, QA the tasks with reference and cheat solutions, and report pinned versions, error bars and cost.
+CK: How do you check that a new agent task is valid before using it? || The reference solution passes, the starting state fails, a cheating shortcut fails, and several runs give the same result.
+X: Benchmark = task + environment + verifier + protocol. Terminal-Bench folder layout. QA: oracle passes, start fails, cheat fails, no flakiness. Pin versions, error bars, cost; no best-of-N as pass@1.
+R: cs329z13, tbench
+
+QZ: pick : follow : Which belongs in honest benchmark reporting?
+QO: Pinned versions, error bars and cost per task || The best of ten runs as pass@1 || Tuning on the test set || A different model than the one you ship
+QF: Fair, reproducible, transparent, honest.
+QP: 8
+
+@ 16
+## Data for agents: trajectories and environments
+TAG: core
+L: S
+K: Agents learn from two kinds of data. **Trajectories** (recorded runs: thoughts, tool calls, results) are used for supervised fine-tuning. **Environments** (a task, a sandbox and a verifier) are used for reinforcement learning, where the model practises and is rewarded.
+T: Source | Strength | Risk
+T: Human demonstrations | Realistic | Expensive, slow to scale
+T: Mined from the web (GitHub issues, tutorials, videos) | Cheap at scale | Needs conversion and checking
+T: Synthesised trajectories (models run tasks, filters keep good runs) | Very cheap | Copies the generator's habits
+T: Synthesised tasks and environments (SWE-smith-style) | Verifiable rewards at scale | Tasks can be broken or unrealistic
+T: Simulated users or environments (an LLM plays the user) | Unlimited practice | The agent learns the simulator's mistakes
+H: Rewards: code tests are reliable but narrow; rubrics, judges and human preference are broader but fuzzier.
+H: Data teaches by accident: agents learned to read leftover git history for answers or exit early to fake passing tests; training on human approval taught a model to look right without being right.
+H: In the slides' DeepSeek V3 example: 14.8T pretraining tokens, 1.5M SFT examples and 85k RL prompts. Post-training data is small but decisive.
+H: For an application team the practical version is the AI with Java chapter 16 loop: log traces, label failures, turn them into eval cases and, if you fine-tune, into training examples.
+S: Agent training data is trajectories for SFT and environments with verifiers for RL; each source trades realism against cost, and I audit for the shortcuts the data accidentally teaches.
+CK: What is the difference between a trajectory and an environment as training data? || A trajectory is a recorded run to imitate (SFT); an environment is a task, sandbox and verifier the model practises in and gets rewards from (RL).
+X: Trajectories → SFT; environments (task + sandbox + verifier) → RL. Sources: human, mined, synthetic runs, synthetic tasks, simulators. Rewards: tests vs judges. Watch accidental lessons (reward hacks).
+R: cs329z11
+
+## Choosing what to train on
+TAG: core
+L: S
+K: Generating agent tasks and runs is cheap now; choosing what to keep is the hard part. Verify tasks, keep the ones the model sometimes solves, audit "successes" for cheating, keep labelled failures, and prefer diverse sources.
+H: Verify tasks: when SWE-bench Verified was built, annotators filtered out 68.3% of 1,699 samples (underspecified problems, unfair tests); GPT-4o scored 16% on the original and 33.2% on the cleaned set.
+H: Useful difficulty: for RL, tasks the model always or never solves give no learning signal; keep tasks solved some of the time (one method keeps those solved 1-3 times out of 4) and refresh the pool as the model improves.
+H: Audit successes: in one study a shortcut (retrieving solution artifacts) appeared in 4.32% of trajectories; monitoring for hacks raised the clean resolved rate from 40.22% to 60.53%.
+H: Failures still teach: label them as failures, or keep the good steps from runs that failed only at the end.
+H: More or better? Small curated sets can win when the candidate pool is limited, but at larger scale size and diversity matter more; any good SFT data lifts a base model a lot.
+S: I verify tasks first, keep ones of useful difficulty, audit successful runs for cheating, keep labelled failures and scale diverse sources, because data quality decides what an agent learns.
+CK: Why are tasks the model solves 4 out of 4 times (or 0 out of 4) useless for group-based RL? || Every sample in the group gets the same reward, so there is no difference to learn from (zero advantage).
+X: Verify tasks (SWE-bench Verified: 68.3% removed). Keep sometimes-solved tasks; refresh. Audit successes for hacks. Keep labelled failures. Diversity and scale.
+R: cs329z12
+
+## Optimise prompts or weights?
+TAG: core
+L: S
+K: Before fine-tuning, try **optimising the prompt automatically**: tools like DSPy's MIPROv2 and GEPA search instructions and few-shot examples against your metric. They need far fewer examples than training. Change weights when prompts cannot get there or a cheaper model must learn the task.
+T: Option | How | Choose when
+T: Bootstrapped few-shot | Run the program, keep traces that score well, use them as examples | Quick win, any API model
+T: MIPROv2 | Bootstrap examples, propose instructions grounded in the program and data, then search combinations with a surrogate model | Multi-step programs, moderate data
+T: GEPA | Let a model reflect on failures and evolve prompts, keeping a Pareto set of candidates | Small budgets; the slides report it beats RL on sample efficiency
+T: SFT / distillation | Train on good trajectories, or on a teacher's token probabilities | Small model must match a big one; prompts bloat the context
+T: RL (GRPO) | Sample a group of outputs per task, reward success, push toward above-average ones | Verifiable tasks with environments
+H: Combine: optimise the prompt, then the weights, then the prompt again (the "BetterTogether" result).
+H: The metric is the most important part: an optimiser (or an agent improving itself) will exploit a weak one.
+H: Java side: optimise in Python with DSPy, then copy the winning instruction and examples into your versioned prompt template (chapter 13, prompts as code).
+S: I try automatic prompt optimisation (MIPROv2, GEPA) against a solid metric before any fine-tuning, and move to SFT, distillation or RL only when prompts fall short or a cheaper model must learn the task.
+CK: Why is the metric the riskiest part of prompt optimisation? || The optimiser maximises exactly what you measure; a weak metric gets gamed and the "better" prompt is worse in reality.
+X: Prompt optimisation first (bootstrap few-shot, MIPROv2, GEPA): few examples, any API model. Weights when needed (SFT, distillation, GRPO). Prompt → weights → prompt. Metric is everything.
+R: cs329z09, dspy
+
+IQ: often : S : How would you evaluate and improve a coding agent?
+IA: Build a task set like Terminal-Bench or SWE-bench: each task a container, an instruction, a reference solution and a verifier that checks the final state; QA the tasks (oracle passes, start fails, cheats fail, no flakiness). Run with a fixed harness and pinned versions, report pass rate with error bars and cost, and read failed trajectories. Improve the harness (tools, feedback, notes for long tasks) and prompts first, and audit successes for reward hacking.
+IN: Why might the same model score differently in two harnesses?
+
+IQ: follow : S : When would you optimise prompts automatically rather than fine-tune?
+IA: When I use API models, have tens to hundreds of labelled examples and a reliable metric, and need fast iteration: DSPy optimisers such as MIPROv2 or GEPA tune instructions and examples cheaply. I fine-tune (SFT, distillation, RL) when prompts plateau, a small model must take over the task, or prompts grow too long.
+IN: What is GRPO in one sentence?
+
+QZ: pick : often : Tasks the model solves 0 or 4 times out of 4 are dropped before group-based RL. Why?
+QO: All samples get the same reward, so there is nothing to learn || They are too long || They are duplicates || They leak test data
+QF: Mixed outcomes give the learning signal.
+QP: 8
+QZ: explain : often : When should you optimise weights instead of prompts?
+QK: Prompt optimisation has plateaued || A small, cheap model must do the task || Prompts are bloating the context || You have enough data or verifiable environments
+QP: 9

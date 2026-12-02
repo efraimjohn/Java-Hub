@@ -1,0 +1,852 @@
+// AWS for Java developers, part 2 (2026-11-26): chapters 6-10 (networking, serverless, containers, messaging,
+// deployment & IaC). Limits checked on docs.aws.amazon.com on 2026-11-26 (Lambda async payload 1 MB since Oct 2025,
+// SQS messages up to 1 MiB since Aug 2025). Java (Lambda, SDK, CDK) code and YAML templates were not run or deployed here.
+
+@ 5
+## VPC, subnets and routing
+Q: What is a VPC and why do subnets matter?
+TAG: often
+L: M
+K: A **VPC** is your private network in a region. You split it into **subnets**, each in one AZ. A **public subnet** has a route to an **internet gateway**; a **private subnet** does not, so its resources cannot be reached from the internet.
+EX:
+```
+VPC 10.0.0.0/16  (ap-southeast-1)
+  public-a   10.0.1.0/24   AZ a   route 0.0.0.0/0 -> internet gateway   (ALB, NAT gateway)
+  public-b   10.0.2.0/24   AZ b   route 0.0.0.0/0 -> internet gateway
+  private-a  10.0.11.0/24  AZ a   route 0.0.0.0/0 -> NAT gateway a      (app instances, Lambda in VPC)
+  private-b  10.0.12.0/24  AZ b   route 0.0.0.0/0 -> NAT gateway b
+  data-a/b   10.0.21.0/24 …       no internet route                     (RDS, ElastiCache)
+```
+H: Route tables decide where traffic goes; the internet gateway gives public subnets two-way internet access.
+H: NAT gateway: lets private resources call out (package downloads, external APIs) without being reachable; billed per hour and per GB.
+H: CIDR: plan ranges that do not overlap with other VPCs or the office network, so you can connect them later.
+H: Default VPC: every region has one for quick labs; build your own for real workloads.
+S: I place load balancers in public subnets, applications in private subnets with NAT for outbound calls, and databases in isolated subnets, across at least two AZs.
+CK: Why put the RDS database in a subnet with no route to the internet? || It never needs to be reached from or call out to the internet; only the app's security group can reach it, which removes a whole class of exposure.
+X: VPC (region) → subnets (one AZ). Public = route to IGW. Private = NAT for outbound. Isolated for DBs. Non-overlapping CIDRs.
+R: vpc
+
+## Security groups versus network ACLs
+TAG: often
+L: M
+K: Two firewalls: **security groups** (stateful, allow-only, per network interface) and **network ACLs** (stateless, allow and deny, per subnet, numbered rules). Most designs rely on security groups and leave NACLs open or use them for coarse blocks.
+T: | Security group | Network ACL
+T: Level | Network interface (instance, task, Lambda ENI) | Subnet
+T: State | Stateful: return traffic allowed | Stateless: allow return traffic (ephemeral ports) explicitly
+T: Rules | Allow only | Allow and deny, evaluated in number order
+T: Default | Deny all inbound, allow all outbound | Default NACL allows all
+T: Typical use | Precise app-to-app rules | Block an IP range at the subnet edge
+S: I control traffic with security groups referencing each other and use NACLs only for coarse subnet-wide allow or deny rules, remembering they are stateless.
+CK: You need to block one abusive IP range for a whole subnet. Security group or NACL? || A network ACL deny rule; security groups cannot deny.
+X: SG: stateful, allow-only, ENI. NACL: stateless, allow+deny, subnet, ordered rules, ephemeral ports.
+R: vpc
+
+## Load balancers
+TAG: often
+L: S
+K: **Elastic Load Balancing** spreads traffic across targets in several AZs. The **Application Load Balancer (ALB)** works at HTTP level (paths, hosts, headers); the **Network Load Balancer (NLB)** at TCP/UDP level for extreme performance or static IPs.
+T: | ALB | NLB
+T: Layer | 7 (HTTP, HTTPS, gRPC, WebSocket) | 4 (TCP, UDP, TLS)
+T: Routing | Path, host, header, query rules | Ports
+T: Targets | Instances, IPs, Lambda, ECS tasks | Instances, IPs, ALB
+T: Extras | TLS termination with ACM certificates, OIDC/Cognito authentication, WAF | Static IP per AZ, very high throughput, preserves client IP
+H: Target groups + health checks: only healthy targets receive traffic.
+H: TLS: certificates from AWS Certificate Manager (free public certificates, auto-renewed).
+H: Client IP: the ALB passes it in X-Forwarded-For; configure Spring (`server.forward-headers-strategy`) to trust it.
+S: I use an ALB with HTTPS (ACM certificate), path or host rules and health checks in front of HTTP services, and an NLB when I need TCP, static IPs or extreme throughput.
+CK: Route /api/* to the Spring service and everything else to the web front end. Which load balancer and feature? || An ALB with path-based listener rules to two target groups.
+X: ALB (L7, paths/hosts, ACM TLS, auth, WAF, Lambda targets) vs NLB (L4, static IP, speed). Target groups + health checks. X-Forwarded-For.
+R: elb
+
+## Route 53 and CloudFront
+TAG: core
+L: S
+K: **Route 53** is AWS's DNS service with health checks and routing policies. **CloudFront** is the CDN: it caches content at edge locations near users and protects origins.
+T: Route 53 policy | Use
+T: Simple | One record
+T: Weighted | Split traffic (canary between stacks)
+T: Latency-based | Send users to the closest healthy region
+T: Failover | Primary and secondary with health checks
+T: Geolocation | Route by user country
+H: Alias records point a domain (including the zone apex like shop.ph) at AWS resources such as an ALB or CloudFront distribution, at no query charge.
+H: CloudFront: origins (S3 with OAC, ALB, API Gateway), cache behaviours by path, TTLs and cache keys, HTTPS, WAF, signed URLs or cookies for private content.
+H: Invalidation: remove cached files after a deploy, or use versioned file names (main.3f2a.js) to avoid invalidations.
+S: I use Route 53 alias records and routing policies for DNS and failover, and CloudFront in front of S3 and ALBs for caching, HTTPS and protection, with versioned asset names.
+CK: Users in Manila see an old version of the front end after a deploy. Two fixes? || Use content-hashed file names for assets (and a short TTL for index.html), or create a CloudFront invalidation.
+X: Route 53: alias, simple/weighted/latency/failover/geo, health checks. CloudFront: edge cache, OAC for S3, behaviours, TTL, WAF, signed URLs, invalidation.
+R: cloudfront
+
+## VPC endpoints and PrivateLink
+TAG: core
+L: S
+K: **VPC endpoints** let resources in private subnets reach AWS services without the internet or a NAT gateway. **Gateway endpoints** (S3, DynamoDB) are route-table entries and free; **interface endpoints** (PrivateLink) put a private IP for a service, such as SQS, Secrets Manager or Bedrock, inside your subnets.
+H: Security: traffic stays on the AWS network; endpoint policies and `aws:SourceVpce` conditions in bucket policies restrict access.
+H: Cost: gateway endpoints are free and save NAT data charges for S3 and DynamoDB traffic.
+H: PrivateLink also exposes your own service to other VPCs or accounts through an NLB.
+H: DVA-C03 point: use interface endpoints so AI calls (Bedrock) and secrets never cross the internet.
+S: I add gateway endpoints for S3 and DynamoDB and interface endpoints for services like Secrets Manager, SQS and Bedrock, so private workloads reach AWS without the internet and with endpoint policies.
+CK: A private Lambda reads large files from S3 through a NAT gateway, and the bill is high. Fix? || Add an S3 gateway endpoint: free, private, and no NAT data processing charges.
+X: Gateway endpoints (S3, DynamoDB, free). Interface endpoints = PrivateLink (SQS, Secrets Manager, KMS, Bedrock…). Endpoint policies, aws:SourceVpce.
+R: privatelink
+
+## Connecting networks
+TAG: core
+L: M
+K: Bigger setups connect VPCs to each other and to on-premises networks. Know the options by name and when each fits.
+T: Option | Connects | Notes
+T: VPC peering | Two VPCs | Simple, non-transitive, no overlapping CIDRs
+T: Transit Gateway | Many VPCs and VPNs in a hub | Central routing at scale
+T: Site-to-Site VPN | Office or data centre over the internet | Encrypted, quick to set up
+T: Direct Connect | Dedicated private line to AWS | Consistent latency, high bandwidth
+T: Client VPN | Laptops to a VPC | Developers reaching private resources
+S: I peer a few VPCs directly, use Transit Gateway as a hub for many, VPN for quick on-premises links and Direct Connect for dedicated bandwidth.
+CK: VPC A is peered with B, and B with C. Can A reach C through B? || No: peering is not transitive; peer A and C directly or use a Transit Gateway.
+X: Peering (1:1, non-transitive), Transit Gateway (hub), Site-to-Site VPN, Direct Connect, Client VPN.
+R: vpc
+
+IQ: often : S : Design the network for a three-tier web app on AWS.
+IA: A VPC across two or three AZs: public subnets for the ALB (and NAT gateways), private subnets for the app tier (EC2, ECS tasks or Lambda), isolated subnets for RDS and ElastiCache; security groups chained ALB → app → data; gateway endpoints for S3 and DynamoDB and interface endpoints for other AWS APIs; CloudFront and WAF in front; Route 53 alias to CloudFront.
+IN: How would you cut NAT gateway costs?
+
+QZ: pick : often : What makes a subnet public?
+QO: A route to an internet gateway in its route table || A public IP range || A security group rule || Being in the default VPC
+QF: Routing makes it public.
+QP: 1
+QZ: pick : often : Which can block a specific IP range?
+QO: A network ACL deny rule || A security group deny rule || An internet gateway || A target group
+QF: Security groups only allow.
+QP: 2
+QZ: pick : follow : Private instances download from S3 through a NAT gateway. Cheapest secure fix?
+QO: An S3 gateway VPC endpoint || A second NAT gateway || A public subnet || CloudFront
+QF: Gateway endpoints are free and keep traffic private.
+QP: 5
+QZ: pick : often : Route /api/* and /* to different services by path. Which load balancer?
+QO: Application Load Balancer || Network Load Balancer || Gateway Load Balancer || Classic DNS round robin
+QF: Path rules are a layer-7 ALB feature.
+QP: 3
+
+@ 6
+## Lambda basics
+Q: What is AWS Lambda and how is it billed?
+TAG: often
+L: M
+K: **Lambda** runs your function when an event arrives (an HTTP request, a queue message, a file upload, a schedule), scales automatically, and bills per request and per millisecond of run time multiplied by memory. You manage no servers.
+T: Setting | Range or note
+T: Memory | 128 MB to 10,240 MB; CPU grows with memory
+T: Timeout | Up to 15 minutes
+T: /tmp storage | 512 MB to 10,240 MB
+T: Payload | 6 MB request/response for synchronous calls; 1 MB for asynchronous calls (raised from 256 KB in October 2025)
+T: Concurrency | Default regional limit (often 1,000, raisable); reserved and provisioned concurrency per function
+T: Packaging | .zip (up to 250 MB unzipped with layers) or container image (up to 10 GB)
+EX:
+```
+public class OrderHandler implements RequestHandler<APIGatewayV2HTTPEvent, APIGatewayV2HTTPResponse>
+{
+    private static final DynamoDbClient DDB = DynamoDbClient.create();   // created once per execution environment
+
+    @Override
+    public APIGatewayV2HTTPResponse handleRequest(APIGatewayV2HTTPEvent event, Context context)
+    {
+        String id = event.getPathParameters().get("id");
+        context.getLogger().log("lookup " + id);
+        var item = DDB.getItem(r -> r.tableName(System.getenv("TABLE"))
+            .key(Map.of("pk", AttributeValue.fromS("ORDER#" + id)))).item();
+        return APIGatewayV2HTTPResponse.builder()
+            .withStatusCode(item.isEmpty() ? 404 : 200)
+            .withBody(item.isEmpty() ? "" : item.get("status").s())
+            .build();
+    }
+}
+```
+H: Execution environment reuse: code outside the handler (clients, config) runs once per environment and is reused across invocations; create SDK clients there.
+H: Configuration: environment variables, the execution role, VPC settings, layers (shared libraries) and extensions.
+H: Libraries: aws-lambda-java-core and aws-lambda-java-events; Powertools for AWS Lambda (Java) for logging, metrics, tracing and idempotency.
+S: Lambda runs event-driven functions with automatic scaling and per-millisecond billing; I size memory (which also sets CPU), keep timeouts short, and create SDK clients outside the handler for reuse.
+CK: Why create the DynamoDbClient in a static field instead of inside handleRequest? || The execution environment is reused across invocations; creating the client once avoids repeating slow set-up on every call.
+X: Event → function; pay per request + GB-ms. Memory 128 MB-10 GB (CPU scales), 15 min max, /tmp up to 10 GB, 6 MB sync / 1 MB async. Init outside handler.
+R: lambda
+
+## Cold starts and SnapStart for Java
+TAG: often
+L: S
+K: A **cold start** happens when Lambda creates a new execution environment: it downloads code, starts the JVM and runs your init code. Java cold starts can take seconds. **SnapStart** snapshots an initialised environment when you publish a version and restores from it, cutting Java start-up dramatically.
+H: SnapStart works on published versions (use an alias); supported for Java managed runtimes (11 and later).
+H: Uniqueness: code that creates random seeds, unique IDs or network connections during init runs once and is shared by restored copies; re-create those after restore (runtime hooks via CRaC `afterRestore`).
+H: Other levers: more memory (more CPU for JIT), fewer and lighter dependencies, avoid classpath scanning at start, tiered compilation level 1 (`JAVA_TOOL_OPTIONS=-XX:+TieredCompilation -XX:TieredStopAtLevel=1`), GraalVM native images on a custom runtime.
+H: Provisioned concurrency keeps environments initialised all the time (costs money even when idle); use it for strict latency targets.
+EX:
+```
+OrdersFunction:
+  Type: AWS::Serverless::Function
+  Properties:
+    Runtime: java21
+    Handler: shop.OrderHandler::handleRequest
+    MemorySize: 2048
+    AutoPublishAlias: live
+    SnapStart:
+      ApplyOn: PublishedVersions
+```
+S: I reduce Java cold starts with SnapStart on published versions, enough memory, lean dependencies and fast init, and use provisioned concurrency only where latency must be guaranteed.
+CK: Why must you be careful with random numbers generated during init when using SnapStart? || Every environment restored from the same snapshot would share them; regenerate unique values after restore.
+X: Cold start = new env (JVM + init). SnapStart (published versions/alias, Java 11+), CRaC afterRestore for uniqueness. Memory, lean deps, tiered level 1. Provisioned concurrency.
+R: lambda, snapstart
+
+## Invocation types, retries and destinations
+TAG: often
+L: S
+K: How Lambda handles failures depends on how it is invoked. **Synchronous** calls return errors to the caller; **asynchronous** calls are queued and retried by Lambda; **event source mappings** poll streams and queues and retry batches.
+T: Invocation | Examples | On error
+T: Synchronous | API Gateway, ALB, SDK invoke | Caller gets the error and decides
+T: Asynchronous | S3 events, SNS, EventBridge | Lambda retries twice (configurable), then sends to an on-failure destination or DLQ
+T: Event source mapping (polling) | SQS, Kinesis, DynamoDB Streams, MSK | Batch retried; use partial batch responses; for streams, bisect batches and set maximum retry age
+H: Destinations (async): send success or failure records with context to SQS, SNS, EventBridge, Lambda or S3; richer than a DLQ.
+H: Idempotency: retries mean duplicates; make handlers idempotent (Powertools idempotency with a DynamoDB table).
+H: SQS partial batch response: report only the failed message ids so the successful ones are not retried.
+EX:
+```
+public class InvoiceWorker implements RequestHandler<SQSEvent, SQSBatchResponse>
+{
+    @Override
+    public SQSBatchResponse handleRequest(SQSEvent event, Context context)
+    {
+        List<SQSBatchResponse.BatchItemFailure> failures = new ArrayList<>();
+        for (SQSEvent.SQSMessage message : event.getRecords())
+        {
+            try
+            {
+                process(message.getBody());
+            }
+            catch (Exception e)
+            {
+                failures.add(new SQSBatchResponse.BatchItemFailure(message.getMessageId()));
+            }
+        }
+        return new SQSBatchResponse(failures);       // requires ReportBatchItemFailures on the mapping
+    }
+}
+```
+S: I design for the invocation type: errors returned on sync calls, retries plus on-failure destinations on async calls, and partial batch responses with idempotent handlers for queues and streams.
+CK: One bad message in a batch of 10 from SQS makes all 10 reappear. Fix? || Enable ReportBatchItemFailures and return only the failed message id; also send poison messages to a DLQ after a few receives.
+X: Sync (caller handles), async (2 retries → destination/DLQ), polling (batch retries, partial batch response, bisect). Idempotent handlers.
+R: lambda
+
+## Concurrency and scaling
+TAG: core
+L: S
+K: Each concurrent request needs its own execution environment. **Concurrency** = requests per second × average duration. Limits protect you and downstream systems.
+H: Account limit: concurrent executions per region (default often 1,000, can be raised).
+H: Reserved concurrency: guarantees capacity for a function and caps it (setting 0 stops it). Use it to protect a database from a burst.
+H: Provisioned concurrency: pre-initialised environments for predictable low latency; can be scheduled with Application Auto Scaling.
+H: Throttling: synchronous callers get 429 TooManyRequestsException; async events are retried for up to 6 hours.
+EX:
+```
+// concurrency estimate
+int requestsPerSecond = 200;
+double avgSeconds = 0.25;
+System.out.println((int) Math.ceil(requestsPerSecond * avgSeconds));
+// 50
+```
+S: I estimate concurrency as rate × duration, use reserved concurrency to cap functions that hit fragile backends, and provisioned concurrency for latency-critical paths.
+CK: A function calls an RDS database that handles 50 connections. How do you stop Lambda from overwhelming it? || Set reserved concurrency (for example 40) on the function and put RDS Proxy in front of the database.
+X: Concurrency = rate × duration. Regional limit. Reserved (guarantee + cap). Provisioned (warm). 429 throttles; async retried.
+R: lambda
+
+## Lambda in a VPC and with other services
+TAG: core
+L: S
+K: By default a function runs outside your VPC with internet access. Attach it to private subnets to reach RDS or ElastiCache; then it needs a NAT gateway or VPC endpoints to reach the internet or AWS APIs.
+H: VPC attachment uses Hyperplane network interfaces shared by functions with the same subnet and security group settings; it no longer adds big cold-start delays.
+H: Permissions: the execution role needs `AWSLambdaVPCAccessExecutionRole` (ENI management) plus its own data permissions.
+H: Connecting to RDS: RDS Proxy, secrets from Secrets Manager (cached with the Parameters and Secrets extension or Powertools).
+H: Function URLs: a built-in HTTPS endpoint for one function (IAM or no auth), simpler than API Gateway for webhooks.
+S: I attach functions to private subnets only when they need VPC resources, add endpoints or NAT for outbound access, and use RDS Proxy and cached secrets for databases.
+CK: After moving a Lambda into a private subnet, its calls to an external payment API time out. Why? || Private subnets have no internet route; add a NAT gateway route (or call through a proxy), or keep the function outside the VPC.
+X: Default: outside VPC. In VPC: private subnets + SG; needs NAT/endpoints for outbound. VPC access policy. RDS Proxy. Function URLs.
+R: lambda
+
+## API Gateway
+TAG: often
+L: S
+K: **API Gateway** puts a managed HTTPS front door before Lambda, HTTP backends or AWS services: routing, authentication, throttling, validation and stages.
+T: Type | Choose when
+T: HTTP API | Lower cost and latency; JWT authorizers; most Lambda and HTTP proxy APIs
+T: REST API | Need request validation, mapping templates (VTL), usage plans and API keys, caching, WAF, private APIs
+T: WebSocket API | Two-way real-time messaging
+H: Integration timeout: 29 seconds by default (REST APIs can request more); return quickly and do long work asynchronously.
+H: Stages (dev, prod) with stage variables; canary releases on REST stages.
+H: Auth: IAM (SigV4), Cognito user pools, JWT authorizers, Lambda authorizers (custom token or request checks).
+H: Throttling: account and per-route limits return 429; usage plans give per-client quotas with API keys (keys identify, they do not secure).
+H: Errors: 502 usually means a bad Lambda proxy response format; 504 a timeout.
+S: I front APIs with API Gateway, choosing HTTP APIs by default and REST APIs for validation, mapping, usage plans or caching, with JWT or Cognito auth, throttling and stages.
+CK: A Lambda behind API Gateway takes 40 seconds and the client gets 504. Fix? || Return quickly with a job id (202) and do the work asynchronously (SQS, Step Functions), or raise the timeout where allowed; 29 s is the default limit.
+X: HTTP API (cheap, JWT) vs REST API (validation, VTL, usage plans, cache) vs WebSocket. 29 s default timeout. Stages, authorizers, throttling (429), 502/504.
+R: apigw
+
+## Step Functions and event-driven workflows
+TAG: core
+L: S
+K: **Step Functions** runs workflows as state machines: steps, choices, parallel branches, waits, retries and catches, defined in JSON (Amazon States Language) or drawn visually. It turns a chain of Lambdas into something visible and recoverable.
+EX:
+```
+{
+  "StartAt": "ReserveStock",
+  "States": {
+    "ReserveStock": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {"FunctionName": "reserve-stock", "Payload.$": "$"},
+      "Retry": [{"ErrorEquals": ["States.TaskFailed"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2.0}],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "Next": "CancelOrder"}],
+      "Next": "ChargeCard"
+    },
+    "ChargeCard": {"Type": "Task", "Resource": "arn:aws:states:::lambda:invoke",
+                   "Parameters": {"FunctionName": "charge-card", "Payload.$": "$"}, "End": true},
+    "CancelOrder": {"Type": "Task", "Resource": "arn:aws:states:::lambda:invoke",
+                    "Parameters": {"FunctionName": "cancel-order", "Payload.$": "$"}, "End": true}
+  }
+}
+```
+T: | Standard | Express
+T: Duration | Up to one year | Up to five minutes
+T: Semantics | Exactly-once step execution, full history | At-least-once, high volume
+T: Use | Orders, approvals, long processes (saga) | High-rate event processing
+H: Direct service integrations: call DynamoDB, SQS, SNS, ECS, Bedrock and more without a Lambda in between.
+H: Wait for a callback (task token) to pause for human approval.
+S: I model multi-step processes as Step Functions state machines with retries, catches and compensation steps (sagas), using Standard for long business flows and Express for high-volume events.
+CK: How do you undo a stock reservation when charging the card fails? || A Catch on the failing step routes to a compensation step (CancelOrder / release stock): the saga pattern.
+X: State machine (ASL): Task, Choice, Parallel, Map, Wait; Retry + Catch; Standard (1 yr, exactly-once) vs Express (5 min, at-least-once); service integrations; task tokens.
+R: sfn
+
+IQ: often : S : How do you reduce Java Lambda cold starts?
+IA: Enable SnapStart on published versions (with uniqueness handled after restore), give the function enough memory (CPU), trim dependencies and avoid heavy reflection or classpath scanning at init, create clients outside the handler, consider tiered compilation level 1 or a GraalVM native image, and use provisioned concurrency for strict latency.
+IN: What problems can SnapStart introduce?
+
+IQ: often : S : How does Lambda handle failures for SQS, S3 and API Gateway triggers?
+IA: API Gateway invokes synchronously, so the error goes back to the client. S3 invokes asynchronously: Lambda retries twice, then sends to an on-failure destination or DLQ. SQS uses an event source mapping: failed batches return to the queue after the visibility timeout; with partial batch responses only failed messages return, and a redrive policy moves poison messages to a DLQ. Handlers must be idempotent.
+IN: How do you make a handler idempotent?
+
+QZ: pick : often : Where should a Java Lambda create its SDK clients?
+QO: Outside the handler method (static or constructor) || Inside the handler on every call || In a layer only || In the API Gateway mapping
+QF: Init code runs once per environment and is reused.
+QP: 1
+QZ: pick : often : What does SnapStart reduce?
+QO: Java cold-start time || Memory cost || The 15-minute timeout || API Gateway latency only
+QF: It restores from a snapshot of an initialised environment.
+QP: 2
+QZ: pick : follow : One failing SQS message causes the whole batch to be retried. What do you enable?
+QO: ReportBatchItemFailures (partial batch response) || Provisioned concurrency || A longer Lambda timeout only || A NAT gateway
+QF: Return only the failed message ids.
+QP: 3
+QZ: out : code : What does this print?
+QC:
+```
+System.out.println((int) Math.ceil(100 * 0.5));
+```
+QO: 50 || 100 || 200 || 1
+QF: Concurrency ≈ 100 requests per second × 0.5 s = 50 environments.
+QP: 4
+QZ: pick : often : Which API Gateway type supports request validation, VTL mapping templates and usage plans?
+QO: REST API || HTTP API || WebSocket API || Function URL
+QF: HTTP APIs are lighter and lack these features.
+QP: 6
+
+@ 7
+## Container images and ECR
+TAG: often
+L: M
+K: **Amazon ECR** is AWS's private container registry. Build your Spring Boot image, tag it, push it to ECR, and ECS, EKS or Lambda pull it from there with IAM permissions.
+EX:
+```
+$ aws ecr create-repository --repository-name orders --image-scanning-configuration scanOnPush=true \
+      --image-tag-mutability IMMUTABLE
+$ aws ecr get-login-password --region ap-southeast-1 | docker login --username AWS \
+      --password-stdin 123456789012.dkr.ecr.ap-southeast-1.amazonaws.com
+$ ./mvnw spring-boot:build-image -Dspring-boot.build-image.imageName=orders:1.4.0
+$ docker tag orders:1.4.0 123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/orders:1.4.0
+$ docker push 123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/orders:1.4.0
+```
+H: Tags: use immutable version tags (git SHA or semantic version), not only `latest`, so deployments are reproducible and rollbacks exact.
+H: Scanning: basic or enhanced (Amazon Inspector) vulnerability scans on push.
+H: Lifecycle policies: delete untagged and old images automatically.
+H: Multi-architecture images (amd64 + arm64) let the same tag run on Graviton.
+S: I push version-tagged, immutable images to ECR with scanning on push and lifecycle policies, and deploy by exact tag.
+CK: Why avoid deploying the `latest` tag? || It changes over time, so you cannot tell which code is running or roll back to an exact version; use immutable version tags.
+X: ECR repo (scan on push, immutable tags, lifecycle policy). docker login via get-login-password → tag → push. Version/SHA tags. Multi-arch for Graviton.
+R: ecr
+
+## ECS concepts: clusters, task definitions, services
+TAG: often
+L: S
+K: **ECS** runs containers. A **task definition** describes containers (image, CPU, memory, ports, environment, secrets, logging, roles); a **service** keeps N copies (tasks) running behind a load balancer; a **cluster** groups capacity.
+T: Concept | Meaning
+T: Task definition | Versioned JSON blueprint of one or more containers
+T: Task | A running instance of a task definition
+T: Service | Keeps the desired count of tasks, integrates with ALB, does rolling or blue/green deployments
+T: Task role | Permissions for the application inside the container (S3, DynamoDB…)
+T: Task execution role | Permissions for ECS itself: pull the image from ECR, write logs, read secrets for injection
+T: Launch type | Fargate (serverless) or EC2 (your instances)
+H: Secrets: reference Secrets Manager or Parameter Store in the task definition; ECS injects them as environment variables at start.
+H: Logs: the awslogs driver (or FireLens) sends stdout to CloudWatch Logs.
+H: Service auto scaling: target tracking on CPU, memory or ALB requests per target.
+W: Mixing up the task role and the execution role is the classic ECS mistake: "cannot pull image" is the execution role; "AccessDenied from S3 in my app" is the task role.
+S: I describe containers in task definitions with separate task and execution roles, run them as ECS services on Fargate behind an ALB, inject secrets and send logs to CloudWatch.
+CK: The task fails with "unable to pull secrets or registry auth". Which role needs fixing? || The task execution role (ECS uses it to pull images and read secrets).
+X: Task definition (image, cpu/mem, env, secrets, logs) → service (desired count, ALB, deploys) in a cluster. Task role (app) vs execution role (ECS). Fargate or EC2.
+R: ecs
+
+## Fargate
+TAG: core
+L: M
+K: **Fargate** runs ECS (and EKS) tasks without managing servers: you choose CPU and memory per task and pay for what the task reserves while it runs. It is the usual default for containerised Spring services on AWS.
+H: Networking: each task gets its own network interface (awsvpc mode) and security group.
+H: Sizing: pick task CPU and memory, then set the JVM heap with -XX:MaxRAMPercentage so it follows the task size.
+H: Fargate Spot: cheaper capacity that can be interrupted (2-minute warning) for fault-tolerant tasks.
+H: Graviton (ARM64) tasks are cheaper for the same work when your image supports arm64.
+H: Ephemeral storage per task (20 GB default, configurable); use EFS for shared persistent files.
+S: I run containers on Fargate by default, with a security group per task, JVM heap as a percentage of task memory, Graviton where possible and Fargate Spot for interruptible work.
+CK: Fargate or ECS on EC2: which has less to operate, and when might EC2 still be chosen? || Fargate (no instances to patch or scale); EC2 when you need GPUs, special instance types, very high steady utilisation or daemons on the host.
+X: Fargate = serverless containers (ECS/EKS). awsvpc + SG per task. CPU/mem per task, MaxRAMPercentage. Fargate Spot, Graviton. EFS for shared files.
+R: ecs
+
+## EKS in one point
+TAG: core
+L: M
+K: **EKS** is managed Kubernetes. AWS runs the control plane; you run workloads with standard Kubernetes manifests or Helm on managed node groups, Karpenter-provisioned nodes or Fargate. Choose it when the organisation already standardises on Kubernetes.
+H: Pod permissions: EKS Pod Identity or IAM roles for service accounts (IRSA) give pods AWS credentials without keys.
+H: Ingress: the AWS Load Balancer Controller creates ALBs and NLBs from Ingress and Service objects.
+H: Deploy: kubectl apply or Helm, often from GitOps tools (Argo CD, Flux) or CodePipeline.
+H: ECS versus EKS: ECS is simpler and AWS-native; EKS gives Kubernetes portability and ecosystem at higher operational cost.
+S: I choose ECS on Fargate for simplicity and EKS when the company standardises on Kubernetes, using Pod Identity for AWS permissions and the Load Balancer Controller for ingress.
+CK: How does a pod on EKS get permission to read an S3 bucket? || Through EKS Pod Identity or IRSA: a Kubernetes service account mapped to an IAM role; the SDK picks up the credentials.
+X: EKS = managed K8s control plane; node groups/Karpenter/Fargate; Pod Identity or IRSA; AWS Load Balancer Controller; Helm/GitOps. ECS simpler.
+R: eks
+
+## Deploying containers safely
+TAG: core
+L: S
+K: ECS services replace tasks gradually. Configure health checks, deployment limits and automatic rollback so a bad image never takes the service down.
+H: Rolling update: minimumHealthyPercent and maximumPercent control how many old tasks stay while new ones start.
+H: Deployment circuit breaker: stops a failing deployment and rolls back automatically.
+H: Blue/green: ECS native blue/green or CodeDeploy shifts ALB traffic to the new task set with bake time and test listeners.
+H: Health: the container health check and ALB target health (Spring Actuator readiness and liveness), with a start period for JVM warm-up.
+H: Graceful shutdown: ECS sends SIGTERM, then SIGKILL after stopTimeout; enable Spring's `server.shutdown=graceful` and set the ALB deregistration delay.
+S: I deploy ECS services with readiness health checks, a start period, the deployment circuit breaker with rollback, graceful shutdown, and blue/green for risky changes.
+CK: A new image crashes on start. What stops it from replacing all healthy tasks? || The deployment circuit breaker with rollback, plus minimumHealthyPercent keeping old tasks until new ones pass health checks.
+X: Rolling (minHealthy/max %), circuit breaker + rollback, blue/green (ECS or CodeDeploy), readiness checks + start period, SIGTERM → graceful shutdown.
+R: ecs
+
+IQ: often : S : How would you deploy a Spring Boot service on AWS containers?
+IA: Build an image (Buildpacks or a Dockerfile), push a version tag to ECR with scanning; define a task definition with CPU and memory, MaxRAMPercentage, secrets from Secrets Manager, awslogs, a task role for app permissions and an execution role for pull and secrets; run an ECS service on Fargate in private subnets behind an ALB with readiness checks; auto scale on CPU or requests; deploy with the circuit breaker or blue/green.
+IN: When would you pick EKS instead?
+
+QZ: pick : often : ECS cannot pull the image from ECR. Which role is wrong?
+QO: Task execution role || Task role || Service-linked role for Auto Scaling || The ALB's role
+QF: ECS uses the execution role to pull images and read secrets.
+QP: 2
+QZ: pick : often : The application in a container gets AccessDenied from DynamoDB. Which role?
+QO: Task role || Task execution role || EC2 instance role on Fargate || Root user
+QF: The task role holds the application's permissions.
+QP: 2
+QZ: pick : follow : Why deploy images by an immutable version tag?
+QO: Reproducible deployments and exact rollbacks || ECR rejects latest || It is cheaper || It speeds up pulls
+QF: latest moves; version tags do not.
+QP: 1
+QZ: pick : often : Which feature automatically rolls back a failing ECS rolling deployment?
+QO: The deployment circuit breaker || Fargate Spot || ECR lifecycle policies || Service Connect
+QF: It detects tasks failing to reach steady state and rolls back.
+QP: 5
+
+@ 8
+## SQS queues
+TAG: often
+L: S
+K: **SQS** is a fully managed message queue. Producers send messages; consumers poll, process and delete them. Messages that are received but not deleted reappear after the **visibility timeout**, which gives at-least-once delivery.
+T: | Standard | FIFO
+T: Ordering | Best effort | Strict within a message group
+T: Delivery | At least once (duplicates possible) | Exactly-once processing with deduplication (5-minute window)
+T: Throughput | Nearly unlimited | Lower per group; high-throughput mode available
+T: Name | any | must end in .fifo
+H: Size and retention: messages up to 1 MiB (since August 2025); retention 4 days by default, up to 14 days. Larger payloads: store in S3 and send the key.
+H: Visibility timeout: set longer than processing time (for Lambda, about six times the function timeout).
+H: Long polling (WaitTimeSeconds up to 20) reduces empty receives and cost.
+H: Dead-letter queue: after maxReceiveCount failed receives, the redrive policy moves the message to a DLQ; redrive back after fixing the bug.
+H: Delay queues and per-message delays postpone delivery (up to 15 minutes).
+S: I decouple services with SQS, set the visibility timeout above processing time, use long polling, a DLQ with a redrive policy, idempotent consumers, and FIFO with message groups when order matters.
+CK: Messages are processed twice even though the consumer succeeds. Likely cause? || Processing takes longer than the visibility timeout, so the message becomes visible again before it is deleted.
+X: Standard (at-least-once, best-effort order) vs FIFO (.fifo, groups, dedup). Visibility timeout > processing. Long polling. DLQ via redrive (maxReceiveCount). 1 MiB, 4-14 days.
+R: sqs
+
+## SNS fan-out
+TAG: often
+L: S
+K: **SNS** is publish/subscribe: a message published to a **topic** is pushed to every subscriber (SQS queues, Lambda, HTTP endpoints, email, SMS). **SNS → several SQS queues** is the classic fan-out: each consumer gets its own durable copy.
+EX:
+```
+order-events (SNS topic)
+  ├─► email-queue (SQS)     ──► email service
+  ├─► billing-queue (SQS)   ──► billing service      filter: {"type": ["ORDER_PAID"]}
+  └─► analytics (Firehose)  ──► S3 data lake
+```
+H: Filter policies: each subscription receives only messages whose attributes (or body) match, so consumers do not discard irrelevant events.
+H: SNS FIFO topics with SQS FIFO queues preserve order per message group.
+H: Raw message delivery sends the original body to SQS without the SNS envelope.
+H: Permissions: the queue's resource policy must allow the topic to send messages.
+S: I fan out events with an SNS topic to one SQS queue per consumer, use filter policies so each gets only what it needs, and allow the topic in each queue policy.
+CK: Why put an SQS queue between SNS and each consumer instead of subscribing the service's HTTP endpoint directly? || The queue buffers messages if the consumer is down or slow, allows retries and a DLQ, and lets the consumer scale independently.
+X: SNS topic → push to subscribers. Fan-out = SNS → many SQS. Filter policies. FIFO topics. Queue policy must allow the topic.
+R: sns
+
+## EventBridge
+TAG: often
+L: S
+K: **EventBridge** is an event bus: services publish events (JSON), **rules** match them by pattern and send them to targets (Lambda, SQS, Step Functions, API destinations). It also receives events from AWS services and SaaS partners, and **EventBridge Scheduler** runs one-off and recurring schedules.
+EX:
+```
+{
+  "source": ["shop.orders"],
+  "detail-type": ["OrderPaid"],
+  "detail": {
+    "total": [{"numeric": [">=", 10000]}],
+    "country": ["PH"]
+  }
+}
+```
+H: Compared with SNS: content-based rules on any field, many target types, schema registry, archive and replay; SNS is simpler and faster for plain fan-out.
+H: Archive and replay: keep events and re-send them after fixing a consumer.
+H: Pipes: connect a source (SQS, Kinesis, DynamoDB Streams) to a target with filtering and enrichment, no glue code.
+H: Scheduler: cron or rate schedules, time zones, one-time schedules, retries and DLQs (replaces "CloudWatch Events" cron rules).
+S: I publish domain events to an EventBridge bus and route them with content-based rules, use archive and replay for recovery, Pipes for simple integrations and Scheduler for timed jobs.
+CK: Only paid orders from the Philippines over 10,000 should trigger a review workflow. Where do you filter? || In an EventBridge rule's event pattern on detail fields, targeting the Step Functions workflow.
+X: Bus + rules (event patterns on any field) → targets. AWS/SaaS events. Archive/replay. Pipes. Scheduler (cron/rate/one-off).
+R: eventbridge
+
+## Kinesis, Data Firehose and MSK
+TAG: core
+L: S
+K: For continuous streams of records (clicks, logs, telemetry), use a streaming service. **Kinesis Data Streams** stores ordered records in shards for replay by many consumers; **Amazon Data Firehose** delivers streams into storage with no code; **MSK** is managed Apache Kafka.
+T: Service | Use | Note
+T: Kinesis Data Streams | Real-time processing with replay and ordering per partition key | Shards (or on-demand mode); retention 24 h to 365 days
+T: Amazon Data Firehose | Load streaming data into S3, Redshift, OpenSearch, Splunk, HTTP endpoints | Buffers, optional Lambda transform, format conversion to Parquet
+T: MSK (and MSK Serverless) | Kafka API, existing Kafka tools and Spring Kafka | Topics and partitions as in the gaps deck's Kafka point
+T: SQS | Work queues, not replayable streams | Messages are deleted after processing
+H: Ordering: records with the same partition key go to the same shard and keep order.
+H: Lambda reads Kinesis and DynamoDB Streams through event source mappings with batch size, parallelisation factor, bisect on error and maximum retry age.
+S: I use Kinesis Data Streams for ordered, replayable real-time processing, Data Firehose to land streams in S3 or analytics stores without code, MSK when the team uses Kafka, and SQS for work queues.
+CK: Clickstream events must land in S3 as Parquet files every few minutes, with no servers or code. Which service? || Amazon Data Firehose with format conversion and an S3 destination.
+X: Kinesis Data Streams (shards, partition key order, replay), Data Firehose (deliver to S3/Redshift/OpenSearch), MSK (Kafka), SQS (queue, no replay).
+R: kinesis
+
+## Choosing sync or async integration
+TAG: core
+L: S
+K: Synchronous calls (REST through API Gateway or ALB) are simple but couple availability and latency. Asynchronous messaging (SQS, SNS, EventBridge) decouples services, absorbs bursts and enables retries, at the cost of eventual consistency.
+T: Situation | Choose
+T: The caller needs the answer now (price check, login) | Synchronous API with timeouts and retries
+T: Work can finish later (emails, invoices, thumbnails) | Queue (SQS) and a 202 Accepted response
+T: Several services react to one fact (order paid) | Events (SNS fan-out or EventBridge)
+T: Multi-step business process with compensation | Step Functions (saga)
+T: Ordered stream processed by many readers | Kinesis or MSK
+H: Resilience on sync calls: timeouts, retries with exponential backoff and jitter (the SDK's default), circuit breakers (Resilience4j), graceful degradation.
+H: Outbox pattern: write the event to the database in the same transaction, then publish it (DynamoDB Streams or a poller), so data and events never disagree.
+S: I call synchronously only when the caller needs the result, and use queues, events or Step Functions for everything that can happen later, with retries, backoff, idempotency and the outbox pattern.
+CK: Sending a confirmation email inside the order API makes checkout fail when the email provider is down. Fix? || Publish an OrderPlaced event or queue a message and send the email asynchronously with retries and a DLQ.
+X: Sync when answer needed now (timeouts, backoff + jitter, breaker). Async: SQS (work), SNS/EventBridge (events), Step Functions (process), Kinesis (streams). Outbox.
+R: sqs
+
+## Messaging from Java
+TAG: core
+L: S
+K: Send and receive messages with the AWS SDK for Java v2, or let **Spring Cloud AWS** handle polling, conversion and deletion with `@SqsListener`.
+EX:
+```
+// SDK v2: send with message attributes
+SqsClient sqs = SqsClient.create();
+sqs.sendMessage(r -> r
+    .queueUrl(queueUrl)
+    .messageBody(json)
+    .messageAttributes(Map.of("type", MessageAttributeValue.builder()
+        .dataType("String")
+        .stringValue("ORDER_PAID")
+        .build())));
+
+// Spring Cloud AWS: the listener deletes the message only if the method returns normally
+@SqsListener("billing-queue")
+public void onOrderPaid(OrderPaid event)
+{
+    billing.charge(event.orderId(), event.total());
+}
+```
+H: Spring Cloud AWS also gives SqsTemplate, SnsTemplate and auto-configured clients from application properties (chapter 15).
+H: Batching: sendMessageBatch / deleteMessageBatch (up to 10 per call) cut cost and latency.
+H: Large payloads: put the body in S3 and send a pointer (the extended client library automates this).
+S: I send messages with the SDK or SqsTemplate, consume with @SqsListener so successful handling deletes the message, batch calls, and keep consumers idempotent.
+CK: What happens with @SqsListener if the method throws an exception? || The message is not deleted; it becomes visible again after the visibility timeout and is retried, eventually reaching the DLQ.
+X: SDK v2 sendMessage (+ attributes), receive/delete, batch ops (10). Spring Cloud AWS @SqsListener (delete on success), SqsTemplate/SnsTemplate. Big payloads → S3 pointer.
+R: sqs, sca
+
+IQ: often : S : SQS, SNS, EventBridge or Kinesis: how do you choose?
+IA: SQS for work queues with one consumer group and retries; SNS for simple fan-out push to many subscribers (often SNS → SQS); EventBridge for content-based routing of domain and AWS events with archive and replay and many targets; Kinesis (or MSK) for ordered, replayable high-volume streams read by multiple consumers.
+IN: How do you guarantee an event is published when the database write succeeds?
+
+QZ: pick : often : Messages are processed twice. The consumer takes 60 seconds; the visibility timeout is 30. Fix?
+QO: Raise the visibility timeout above the processing time || Use long polling || Lower maxReceiveCount || Switch to SNS
+QF: The message reappears before deletion.
+QP: 1
+QZ: pick : often : One event must reach three independent consumers reliably. Classic pattern?
+QO: SNS topic fanning out to three SQS queues || One SQS queue read by all three || Three Lambda functions calling each other || A Kinesis shard per consumer only
+QF: Each consumer gets its own durable queue.
+QP: 2
+QZ: pick : follow : Route events by any field value and keep them for replay. Which service?
+QO: EventBridge || SQS standard || SNS without filters || Step Functions Express
+QF: Event patterns plus archive and replay.
+QP: 3
+QZ: pick : often : Deliver streaming data into S3 as Parquet without writing code. Which service?
+QO: Amazon Data Firehose || Kinesis Data Streams alone || SQS FIFO || EventBridge Scheduler
+QF: Firehose buffers, converts and delivers.
+QP: 4
+
+@ 9
+## CloudFormation
+TAG: often
+L: S
+K: **CloudFormation** creates and updates AWS resources from a template (YAML or JSON) as a **stack**. It is the engine under SAM and CDK, so its behaviour (change sets, rollback, outputs, drift) matters even when you never write raw templates.
+EX:
+```
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [dev, prod]
+Resources:
+  InvoiceBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Properties:
+      BucketName: !Sub "shop-invoices-${Env}-${AWS::AccountId}"
+      VersioningConfiguration:
+        Status: Enabled
+Outputs:
+  BucketArn:
+    Value: !GetAtt InvoiceBucket.Arn
+    Export:
+      Name: !Sub "${Env}-InvoiceBucketArn"
+```
+H: Intrinsic functions: !Ref, !GetAtt, !Sub, !Join, !If, !ImportValue (cross-stack references via exports).
+H: Change sets: preview what an update will add, modify or replace before executing it.
+H: Rollback: a failed create or update rolls back automatically; check the stack events for the first failure.
+H: DeletionPolicy Retain or Snapshot protects data when a stack or resource is deleted.
+H: Drift detection finds manual changes; nested stacks and StackSets reuse and spread templates across accounts and regions.
+S: I manage infrastructure as CloudFormation stacks (directly or through SAM or CDK), preview updates with change sets, protect data with deletion policies and debug failures from the first failed stack event.
+CK: An update would replace your RDS instance (and lose data). How do you find out before it happens? || Create a change set and look for Replacement: True on the resource.
+X: Template → stack. Parameters, Resources, Outputs/Exports. !Ref/!GetAtt/!Sub/!ImportValue. Change sets, auto rollback, DeletionPolicy, drift, StackSets.
+R: cfn
+
+## AWS SAM for serverless apps
+TAG: often
+L: S
+K: The **Serverless Application Model (SAM)** is a CloudFormation extension (`Transform: AWS::Serverless-2016-10-31`) with short resource types for functions, APIs and tables, plus a CLI to build, test locally and deploy.
+EX:
+```
+Transform: AWS::Serverless-2016-10-31
+Globals:
+  Function:
+    Runtime: java21
+    MemorySize: 2048
+    Timeout: 15
+Resources:
+  OrdersApi:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: shop.OrderHandler::handleRequest
+      CodeUri: orders
+      AutoPublishAlias: live
+      SnapStart:
+        ApplyOn: PublishedVersions
+      DeploymentPreference:
+        Type: Canary10Percent5Minutes
+        Alarms: [!Ref OrdersErrorAlarm]
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref OrdersTable
+      Events:
+        GetOrder:
+          Type: HttpApi
+          Properties:
+            Path: /orders/{id}
+            Method: get
+  OrdersTable:
+    Type: AWS::Serverless::SimpleTable
+```
+XE: CLI
+```
+$ sam build
+$ sam local invoke OrdersApi --event events/get-order.json    # run with a test event in Docker
+$ sam local start-api                                           # local HTTP API
+$ sam deploy --guided                                           # first deploy, saves samconfig.toml
+$ sam logs -n OrdersApi --tail
+```
+H: Policy templates (DynamoDBReadPolicy, SQSSendMessagePolicy…) give least-privilege permissions in one line.
+H: AutoPublishAlias + DeploymentPreference = CodeDeploy traffic shifting (canary, linear, all-at-once) with alarm-based rollback.
+H: `sam sync --watch` pushes code changes quickly to a dev stack.
+S: I build serverless apps with SAM: short resource types, policy templates, local invoke with test events, and safe deployments with aliases, canaries and alarm rollback.
+CK: What do AutoPublishAlias and DeploymentPreference Canary10Percent5Minutes do together? || Publish a new version, point the alias at it gradually (10% for 5 minutes, then 100%) through CodeDeploy, and roll back if the alarm fires.
+X: Transform → AWS::Serverless::Function/HttpApi/SimpleTable. Policy templates. sam build/local invoke/start-api/deploy/logs/sync. AutoPublishAlias + DeploymentPreference.
+R: sam
+
+## CDK in Java
+TAG: often
+L: S
+K: The **AWS CDK** defines infrastructure in a programming language, including Java: classes called **constructs** produce CloudFormation templates. You get types, IDE completion, loops and reusable components, and helpers like `grantReadWriteData` write IAM policies for you.
+EX:
+```
+public class OrdersStack extends Stack
+{
+    public OrdersStack(final Construct scope, final String id, final StackProps props)
+    {
+        super(scope, id, props);
+        Table table = Table.Builder.create(this, "Orders")
+            .partitionKey(Attribute.builder().name("pk").type(AttributeType.STRING).build())
+            .sortKey(Attribute.builder().name("sk").type(AttributeType.STRING).build())
+            .billingMode(BillingMode.PAY_PER_REQUEST)
+            .removalPolicy(RemovalPolicy.RETAIN)
+            .build();
+        Function fn = Function.Builder.create(this, "OrdersFn")
+            .runtime(Runtime.JAVA_21)
+            .handler("shop.OrderHandler::handleRequest")
+            .code(Code.fromAsset("../orders/target/orders.jar"))
+            .memorySize(2048)
+            .snapStart(SnapStartConf.ON_PUBLISHED_VERSIONS)
+            .environment(Map.of("TABLE", table.getTableName()))
+            .build();
+        table.grantReadWriteData(fn);            // least-privilege IAM policy generated
+    }
+}
+```
+XE: CLI
+```
+$ cdk init app --language java
+$ cdk bootstrap aws://123456789012/ap-southeast-1   # once per account and region
+$ cdk synth          # print the CloudFormation template
+$ cdk diff           # compare with what is deployed
+$ cdk deploy
+```
+H: Construct levels: L1 (Cfn* classes, one-to-one with CloudFormation), L2 (sensible defaults and helper methods), L3 patterns (for example ApplicationLoadBalancedFargateService).
+H: Tests: assertions on the synthesized template with JUnit (`Template.fromStack(stack).hasResourceProperties(...)`).
+H: Same rules as CloudFormation underneath: change sets, rollback, retention policies.
+S: I write infrastructure in Java with CDK, using L2 constructs and grant methods for least privilege, review cdk diff before deploying, and unit-test the synthesized template.
+CK: What does `table.grantReadWriteData(fn)` save you from? || Writing the IAM policy by hand: CDK adds exactly the DynamoDB read/write actions on that table (and its indexes) to the function's role.
+X: CDK Java: App → Stack → constructs (L1 Cfn*, L2, L3 patterns). grant* methods. bootstrap, synth, diff, deploy. Template assertions in JUnit.
+R: cdk
+
+## CI/CD with CodePipeline, CodeBuild and CodeDeploy
+TAG: core
+L: S
+K: AWS's CI/CD services: **CodePipeline** orchestrates stages (source, build, test, deploy, approval); **CodeBuild** runs builds from a `buildspec.yml`; **CodeDeploy** rolls out to EC2, ECS or Lambda with traffic shifting and automatic rollback. GitHub Actions with OIDC is a common alternative.
+EX:
+```
+version: 0.2
+phases:
+  install:
+    runtime-versions:
+      java: corretto21
+  build:
+    commands:
+      - ./mvnw -B verify
+      - aws ecr get-login-password | docker login --username AWS --password-stdin $ECR_REGISTRY
+      - docker build -t $ECR_REGISTRY/orders:$CODEBUILD_RESOLVED_SOURCE_VERSION .
+      - docker push $ECR_REGISTRY/orders:$CODEBUILD_RESOLVED_SOURCE_VERSION
+reports:
+  junit:
+    files: ["target/surefire-reports/*.xml"]
+cache:
+  paths: ["/root/.m2/**/*"]
+artifacts:
+  files: [imagedefinitions.json]
+```
+T: CodeDeploy target | Strategies
+T: EC2 / on-premises | In-place or blue/green; appspec.yml with lifecycle hooks (BeforeInstall, AfterInstall, ApplicationStart, ValidateService)
+T: Lambda | Alias shifting: canary (e.g. 10% for 5 minutes), linear (e.g. 10% every minute), all-at-once; pre/post traffic hooks
+T: ECS | Blue/green with test listener and bake time
+H: Pipelines start from a code repository connection (GitHub, GitLab, Bitbucket, CodeCommit) on push to a branch, and promote through dev → test → prod with manual approvals.
+H: Rollback: CodeDeploy rolls back on failed health or CloudWatch alarms; CloudFormation rolls back failed stack updates.
+S: I build with CodeBuild (cached Maven, test reports), push version-tagged images, and deploy through CodePipeline stages with CodeDeploy canary or blue/green and alarm-based rollback, or the same flow in GitHub Actions with OIDC.
+CK: Which CodeDeploy configuration sends 10% of Lambda traffic to the new version for 5 minutes before the rest? || Canary10Percent5Minutes.
+X: CodePipeline (stages, approvals) → CodeBuild (buildspec phases, reports, cache) → CodeDeploy (EC2 appspec hooks; Lambda canary/linear/all-at-once; ECS blue/green; alarm rollback).
+R: codepipeline
+
+## Versions, aliases and environment configuration
+TAG: core
+L: S
+K: Promote the same artifact through environments and change only configuration. Lambda **versions** are immutable snapshots; **aliases** (dev, prod, live) point to versions and can split traffic. Configuration lives in Parameter Store, Secrets Manager or **AppConfig**, not in the artifact.
+T: Tool | Holds | Notes
+T: Environment variables | Small per-function settings | Changing them creates a new configuration; encrypted at rest
+T: SSM Parameter Store | Config values and simple secrets, hierarchies like /shop/prod/db-url | Standard tier free; versioned
+T: Secrets Manager | Passwords, API keys | Rotation, cross-account, cost per secret
+T: AppConfig | Feature flags and dynamic config | Validated, gradual rollout with alarms and rollback
+T: API Gateway stages + stage variables | Per-stage endpoints and settings | dev and prod URLs
+H: Lambda alias routing: weighted alias (90% v7, 10% v8) for manual canaries; CodeDeploy automates it.
+H: Container images: the same tag goes to every environment; per-environment config comes from parameters at start.
+H: Spring: spring.config.import with Spring Cloud AWS reads Parameter Store and Secrets Manager (chapter 15).
+S: I build once and promote the same artifact, point aliases or tags per environment, and keep configuration in Parameter Store, secrets in Secrets Manager and feature flags in AppConfig.
+CK: Why point API Gateway at a Lambda alias instead of $LATEST? || The alias pins a tested, immutable version and allows safe traffic shifting and instant rollback; $LATEST changes on every update.
+X: Version (immutable) + alias (pointer, weighted). Build once, promote. Parameter Store, Secrets Manager, AppConfig (flags, gradual rollout). Stage variables.
+R: appconfig
+
+## Testing serverless and IaC locally
+TAG: core
+L: S
+K: Test in layers: unit tests with fakes, local runs with SAM and emulators, integration tests against a real dev stack, and template tests for infrastructure.
+H: Test events: `sam local generate-event apigateway http-api-proxy` or `sqs receive-message` creates realistic JSON payloads; keep them in an events/ folder.
+H: Local services: DynamoDB Local or LocalStack through Testcontainers in JUnit tests.
+H: Mocking: API Gateway mock integrations return canned responses while the backend is not ready; WireMock for HTTP dependencies.
+H: Real AWS: deploy a per-branch or per-developer stack (sam sync, cdk deploy with a stage name) and run integration tests, then delete it.
+H: IaC: CDK assertions, cfn-lint and cfn-guard for policy rules, change sets reviewed in pull requests.
+H: AI-assisted testing (DVA-C03 task 3.2): Amazon Q Developer or Kiro can generate unit tests and test events; review them like any code.
+S: I test serverless code with unit tests and fakes, SAM local invokes with generated events, LocalStack or DynamoDB Local in Testcontainers, short-lived dev stacks for integration tests, and lint and assert templates.
+CK: How do you get a realistic SQS event JSON to test a Lambda handler? || `sam local generate-event sqs receive-message` (then edit the body) and invoke the function with it.
+X: Unit + fakes → sam local invoke (generate-event) → Testcontainers (LocalStack, DynamoDB Local) → ephemeral dev stacks. API GW mock integrations. cfn-lint, CDK assertions.
+R: sam
+
+## Infrastructure choices: CloudFormation, SAM, CDK, Terraform
+TAG: core
+L: M
+K: All of them describe infrastructure as code. Pick by team skills and scope; the important part is that every change goes through review and a pipeline, never the console.
+T: Tool | Strength | Consider when
+T: CloudFormation | Native, no extra tooling | Small templates, AWS-only shops
+T: SAM | Short syntax and local testing for serverless | Lambda-centric apps
+T: CDK | Real code (Java), reuse, grant helpers | Larger apps, developers own infrastructure
+T: Terraform / OpenTofu | Multi-cloud and SaaS providers, large ecosystem | Organisations standardised on it
+H: Console changes cause drift: the next deploy may revert or fail. Make the console read-only for production where possible.
+S: I choose SAM for serverless apps, CDK in Java when developers own larger infrastructure, and follow Terraform where the organisation uses it, always deploying through review and pipelines.
+CK: Someone fixes a production setting in the console. Why is that a problem with IaC? || The template no longer matches reality (drift); the next deployment may revert the fix or fail, and the change is not reviewed or recorded.
+X: CloudFormation (native) · SAM (serverless) · CDK (code, Java) · Terraform (multi-cloud). Review + pipeline; no console changes (drift).
+R: cdk
+
+IQ: often : S : How do you deploy a Lambda-based API safely to production?
+IA: Infrastructure in SAM or CDK, built once in CodeBuild with tests, the same artifact promoted through dev and prod stages with approvals, AutoPublishAlias plus a CodeDeploy canary (for example Canary10Percent5Minutes) tied to error and latency alarms for automatic rollback, configuration from Parameter Store and Secrets Manager, and API Gateway pointing at the alias.
+IN: How do you test the new version before traffic shifts? (pre-traffic hook)
+
+IQ: follow : M : CloudFormation, SAM or CDK?
+IA: All produce CloudFormation stacks. SAM is concise for serverless apps and has local testing; CDK lets developers write infrastructure in Java with reusable constructs and grant helpers; raw CloudFormation suits small or platform-owned templates. I pick by team and app type and keep changes reviewed and pipelined.
+IN: How do you test CDK code?
+
+QZ: pick : often : How do you preview whether a CloudFormation update will replace a resource?
+QO: Create a change set || Run drift detection || Delete and recreate the stack || Check CloudTrail
+QF: Change sets show Add, Modify and Replacement.
+QP: 1
+QZ: pick : often : Which SAM settings give canary deployments with automatic rollback?
+QO: AutoPublishAlias with DeploymentPreference and alarms || Globals MemorySize || Events HttpApi || SimpleTable
+QF: SAM wires CodeDeploy traffic shifting to the alias.
+QP: 2
+QZ: pick : follow : In CDK, how do you give a function read/write access to a table without writing IAM JSON?
+QO: table.grantReadWriteData(fn) || fn.addEnvironment("TABLE", …) || cdk bootstrap || A security group
+QF: Grant methods generate least-privilege policies.
+QP: 3
+QZ: pick : often : Which CodeDeploy option shifts 10% of Lambda traffic every minute?
+QO: Linear10PercentEvery1Minute || Canary10Percent5Minutes || AllAtOnce || Blue/green in place
+QF: Linear moves equal steps at fixed intervals.
+QP: 4
+QZ: pick : follow : Why should API Gateway call a Lambda alias rather than $LATEST?
+QO: The alias pins a tested version and supports traffic shifting and rollback || Aliases are faster || $LATEST cannot be invoked || Aliases avoid cold starts
+QF: Aliases point to immutable versions.
+QP: 5

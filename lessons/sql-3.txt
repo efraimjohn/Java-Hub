@@ -1,0 +1,135 @@
+// SQL deck additions (2026-11-12): interview questions with model answers (IQ) and code drills (DR). AT: n re-opens a point.
+
+@ 0
+AT: 1
+IQ: often : M : Explain the join types.
+IA: INNER keeps only matching rows. LEFT keeps every left row and fills missing right columns with NULL. RIGHT is the mirror. FULL keeps both sides. CROSS pairs every row with every row.
+IE: A filter on the right table in WHERE turns a LEFT join into an inner join; put it in ON.
+IE: Joining to a "many" table multiplies rows: aggregate first or use EXISTS.
+IN: How do you find rows in A that have no match in B?
+DR: write : List customers who have never placed an order (tables customers(id, name), orders(id, customer_id)).
+DS:
+```
+SELECT c.id, c.name
+FROM customers c
+WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id);
+
+-- or
+SELECT c.id, c.name
+FROM customers c
+LEFT JOIN orders o ON o.customer_id = c.id
+WHERE o.id IS NULL;
+```
+DF: Avoid `NOT IN (subquery)`: if the subquery returns one NULL, the result is empty.
+
+AT: 2
+IQ: often : M : Why does `WHERE col = NULL` return nothing?
+IA: NULL means unknown, so any comparison with it is UNKNOWN, not TRUE, and WHERE keeps only TRUE rows. Use `IS NULL`.
+IE: `NOT IN` with a NULL in the list returns no rows for the same reason.
+IE: Aggregates skip NULLs: `COUNT(col)` vs `COUNT(*)`; `AVG` ignores them.
+IE: Oracle treats the empty string as NULL.
+IN: How do NULLs sort?
+
+@ 1
+AT: 2
+IQ: often : M : WHERE vs HAVING?
+IA: WHERE filters rows before grouping; HAVING filters groups after aggregation. Aggregate functions are only allowed in HAVING.
+IE: Logical order: FROM, WHERE, GROUP BY, HAVING, SELECT, ORDER BY.
+IE: Put non-aggregate filters in WHERE so fewer rows are grouped and indexes can help.
+IN: Why can't you use a SELECT alias in WHERE?
+
+@ 2
+AT: 2
+IQ: often : M : ROW_NUMBER, RANK and DENSE_RANK: what is the difference?
+IA: For ties, ROW_NUMBER gives distinct numbers (1, 2, 3), RANK leaves gaps (1, 1, 3), DENSE_RANK does not (1, 1, 2).
+IE: All need `OVER (PARTITION BY … ORDER BY …)`.
+IE: "Top N per group" is a window function in a subquery filtered by the rank.
+IN: Which one for "second highest salary", and why?
+DR: write : Return the three highest-paid employees in each department (employees(id, name, dept_id, salary)), ties included.
+DS:
+```
+SELECT dept_id, name, salary
+FROM (
+    SELECT e.*, DENSE_RANK() OVER (PARTITION BY dept_id ORDER BY salary DESC) AS rnk
+    FROM employees e
+) t
+WHERE rnk <= 3
+ORDER BY dept_id, salary DESC;
+```
+DF: A window function cannot be used in WHERE of the same query level, so wrap it. `DENSE_RANK` keeps ties; `ROW_NUMBER` would cut them arbitrarily.
+
+@ 4
+AT: 1
+IQ: often : S : How does an index speed up a query, and when is it not used?
+IA: A B-tree index keeps keys sorted, so the database finds matching rows in a few page reads instead of scanning the table. It is skipped when it would not help or cannot be applied.
+IE: Not used: a function or implicit conversion on the column, a leading wildcard (`LIKE '%x'`), low selectivity, stale statistics, or a composite index whose leading column is not filtered.
+IE: Cost: every insert, update and delete maintains every index.
+IE: A covering index answers the query without touching the table.
+IN: How do you decide the column order of a composite index?
+
+AT: 5
+IQ: often : S : A query that was fast is now slow. What do you do?
+IA: Get the actual execution plan and compare it with what you expect: which access path, how many rows estimated versus real, where the time goes.
+IE: Check what changed: data volume, statistics, a new plan, parameter values, locks, a deploy.
+IE: Look for full scans on big tables, wrong join order, sorts spilling to disk, row-estimate errors.
+IE: Fix in order: statistics, query rewrite, index, then schema or caching.
+IE: Oracle: `DBMS_XPLAN.DISPLAY_CURSOR`, AWR; PostgreSQL: `EXPLAIN (ANALYZE, BUFFERS)`.
+IN: The plan is fine but it is still slow. What else? (blocking locks, network round trips, N+1 from the application)
+
+@ 5
+AT: 1
+IQ: often : S : Explain the isolation levels and the anomalies they prevent.
+IA: READ UNCOMMITTED allows dirty reads; READ COMMITTED prevents them; REPEATABLE READ also prevents non-repeatable reads; SERIALIZABLE also prevents phantoms and behaves as if transactions ran one at a time.
+IE: Defaults: Oracle, PostgreSQL and SQL Server use READ COMMITTED; MySQL InnoDB uses REPEATABLE READ.
+IE: Higher isolation costs concurrency: more locking or more serialization failures to retry.
+IE: Lost updates still happen at READ COMMITTED: use a version column, `SELECT … FOR UPDATE` or an atomic update.
+IN: What is MVCC?
+
+AT: 4
+IQ: follow : S : How do you diagnose and prevent database deadlocks?
+IA: A deadlock is two transactions each holding a lock the other needs; the database kills one. Read the deadlock report, then make transactions take locks in the same order and keep them short.
+IE: Common causes: updating rows in different orders, missing index on a foreign key, long transactions.
+IE: The application must be able to retry the victim transaction.
+IN: Deadlock vs lock wait timeout?
+
+@ 8
+AT: 1
+IQ: follow : S : Why is OFFSET pagination slow on deep pages, and what is the alternative?
+IA: The database still reads and discards every skipped row, so page 10,000 is far slower than page 1. Keyset (seek) pagination filters on the last seen key instead.
+IE: `WHERE (created_at, id) < (:lastCreated, :lastId) ORDER BY created_at DESC, id DESC FETCH FIRST 20 ROWS ONLY`.
+IE: It needs a unique, indexed sort key and gives next/previous rather than jump-to-page.
+IE: It is also stable when rows are inserted while the user pages.
+IN: How do you paginate in Oracle 11g, before FETCH FIRST? (ROWNUM in a nested subquery)
+
+@ 9
+AT: 1
+DR: write : Find the second highest distinct salary in employees(salary). Return NULL if there is none.
+DS:
+```
+SELECT MAX(salary) AS second_highest
+FROM employees
+WHERE salary < (SELECT MAX(salary) FROM employees);
+
+-- general Nth with a window function
+SELECT DISTINCT salary
+FROM (SELECT salary, DENSE_RANK() OVER (ORDER BY salary DESC) AS r FROM employees) t
+WHERE r = 2;
+```
+DF: `MAX` over an empty set returns NULL, which covers the "no second salary" case.
+
+AT: 2
+DR: write : Delete duplicate rows from users(id, email), keeping the row with the lowest id for each email.
+DS:
+```
+DELETE FROM users
+WHERE id NOT IN (SELECT MIN(id) FROM users GROUP BY email);
+
+-- with a window function (PostgreSQL, SQL Server; Oracle can use ROWID)
+DELETE FROM users
+WHERE id IN (
+    SELECT id FROM (
+        SELECT id, ROW_NUMBER() OVER (PARTITION BY email ORDER BY id) AS rn FROM users
+    ) t WHERE rn > 1
+);
+```
+DF: Afterwards add a unique constraint on `email` so duplicates cannot return. MySQL needs the subquery wrapped in a derived table.

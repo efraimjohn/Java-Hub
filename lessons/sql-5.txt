@@ -1,0 +1,119 @@
+// SQL deck additions, round 3 (2026-11-12): drills and questions for the chapters that had none.
+
+@ 6
+AT: 1
+DR: write : Write an Oracle PL/SQL procedure `raise_salary(p_emp_id, p_pct)` that increases one employee's salary and raises an error if the employee does not exist.
+DS:
+```
+CREATE OR REPLACE PROCEDURE raise_salary (
+    p_emp_id IN employees.id%TYPE,
+    p_pct    IN NUMBER
+) AS
+BEGIN
+    UPDATE employees
+    SET salary = salary * (1 + p_pct / 100)
+    WHERE id = p_emp_id;
+
+    IF SQL%ROWCOUNT = 0 THEN
+        RAISE_APPLICATION_ERROR(-20001, 'Employee ' || p_emp_id || ' not found');
+    END IF;
+END raise_salary;
+/
+```
+DF: `%TYPE` anchors the parameter to the column's type. `SQL%ROWCOUNT` tells how many rows the last DML touched. No COMMIT inside: the caller owns the transaction.
+
+AT: 2
+DR: write : Call that procedure from Java with plain JDBC.
+DS:
+```
+try (Connection c = dataSource.getConnection();
+     CallableStatement cs = c.prepareCall("{call raise_salary(?, ?)}")) {
+    cs.setLong(1, empId);
+    cs.setBigDecimal(2, new BigDecimal("5"));
+    cs.execute();
+} catch (SQLException e) {
+    if (e.getErrorCode() == 20001) throw new EmployeeNotFoundException(empId);
+    throw e;
+}
+```
+DF: `{call …}` is the portable escape syntax. An OUT parameter would need `registerOutParameter` before `execute`. Oracle reports `RAISE_APPLICATION_ERROR(-20001, …)` as error code 20001.
+
+AT: 5
+IQ: often : S : Your team has thousands of lines of PL/SQL. Do you keep the logic in the database or move it to Java?
+IA: Decide per piece, not wholesale. Keep set-based data processing where the data is; move business rules that change often, need testing or call other systems into the application.
+IE: For keeping: one round trip instead of thousands, existing tested code, data integrity for every client.
+IE: For moving: version control and code review, unit tests, hiring, scaling the app tier instead of the database, portability.
+IE: Migrate behind an interface, one procedure at a time, comparing results in parallel.
+IN: How do you test PL/SQL?
+
+@ 7
+AT: 2
+DR: write : Write the DDL for customers and orders: each order belongs to one customer, emails are unique, status is limited to NEW, PAID, CANCELLED, and amounts cannot be negative.
+DS:
+```
+CREATE TABLE customers (
+    id    BIGINT       PRIMARY KEY,
+    email VARCHAR(254) NOT NULL UNIQUE,
+    name  VARCHAR(100) NOT NULL
+);
+
+CREATE TABLE orders (
+    id          BIGINT        PRIMARY KEY,
+    customer_id BIGINT        NOT NULL REFERENCES customers (id),
+    status      VARCHAR(10)   NOT NULL CHECK (status IN ('NEW', 'PAID', 'CANCELLED')),
+    amount      NUMERIC(12,2) NOT NULL CHECK (amount >= 0),
+    created_at  TIMESTAMP     NOT NULL
+);
+
+CREATE INDEX ix_orders_customer ON orders (customer_id);
+```
+DF: Constraints are the last line of defence whatever the application does. Index the foreign key: most databases do not do it for you, and joins and deletes on the parent need it.
+
+AT: 3
+IQ: often : M : Which column types do you choose for money, timestamps and identifiers?
+IA:
+- Money: exact decimal (`NUMERIC(p, s)` / `NUMBER`), never floating point.
+- Timestamps: a type with time zone, or UTC by convention.
+- Identifiers: a numeric sequence or identity by default; UUIDs when ids are generated outside the database.
+IE: Store the currency next to the amount.
+IE: Random UUIDs fragment a clustered index; time-ordered UUIDs (version 7) avoid that.
+IE: Use the smallest type that fits and `NOT NULL` wherever the business rule allows.
+IN: Natural key or surrogate key?
+
+@ 8
+AT: 1
+DR: write : Return rows 21 to 30 of employees ordered by salary descending in Oracle 12c+, MySQL/PostgreSQL, SQL Server, and Oracle 11g.
+DS:
+```
+-- Oracle 12c+, PostgreSQL, SQL Server 2012+ (standard)
+SELECT * FROM employees ORDER BY salary DESC, id
+OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY;
+
+-- MySQL, PostgreSQL
+SELECT * FROM employees ORDER BY salary DESC, id LIMIT 10 OFFSET 20;
+
+-- Oracle 11g
+SELECT * FROM (
+    SELECT t.*, ROWNUM rn FROM (
+        SELECT * FROM employees ORDER BY salary DESC, id
+    ) t WHERE ROWNUM <= 30
+) WHERE rn > 20;
+```
+DF: Always add a unique tie-breaker (`id`) to the ORDER BY, or rows can repeat or vanish between pages. In Oracle 11g, ROWNUM is assigned before ORDER BY, hence the nested query.
+
+AT: 2
+IQ: often : M : What surprises developers moving between Oracle and other databases?
+IA: Oracle treats the empty string as NULL, has no boolean column type before 23c, uses `DUAL`, `NVL`, `SYSDATE` and sequences, and its `DATE` includes a time.
+IE: `WHERE name = ''` never matches in Oracle; use `IS NULL`.
+IE: Identifiers are upper-cased unless quoted; PostgreSQL lower-cases them; MySQL depends on the file system.
+IE: Readers never block writers in Oracle and PostgreSQL (MVCC); SQL Server's default locking behaves differently.
+IN: How do you keep SQL portable in a product that supports several databases?
+
+@ 9
+AT: 4
+IQ: often : S : Walk me through how you would solve an unfamiliar SQL problem in an interview.
+IA: Restate the result as one row per what, sketch the tables and keys, write the simplest correct query, then check the edge cases: NULLs, duplicates, ties and empty sets.
+IE: Decide the grain first: "one row per customer" tells you what to GROUP BY.
+IE: Build in steps with CTEs so each step can be checked.
+IE: Say the complexity and which index would help.
+IN: How would you test the query?

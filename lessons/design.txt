@@ -1,0 +1,561 @@
+// System Design deck.
+
+@ 0
+## Monolith, modular monolith, microservices
+TAG: often
+L: S
+K: Start with a monolith or a modular monolith; split out services when teams or scaling needs really diverge.
+T: Style | Good when | Cost
+T: Monolith | small team, unclear domain | grows tangled without discipline
+T: Modular monolith | clear modules, one deploy | needs enforced boundaries
+T: Microservices | independent teams and scaling | network failures, distributed data, ops load
+S: I start modular and extract a service when a module needs its own scaling, release cadence or team.
+F: What's the real cost of microservices?
+F: How do you split a monolith?
+CK: Name three costs of microservices. || Network failures, distributed transactions/consistency, more ops and harder debugging (also API versioning).
+X: Modular monolith first; split for teams/scaling.
+R: msio
+
+## Layered vs hexagonal
+TAG: often
+L: S
+K:
+- Layered: controller → service → repository.
+- Hexagonal: the domain sits in the middle and talks to the outside only through ports; DB, HTTP and queues are adapters.
+H: Port: an interface the domain owns (`PaymentGateway`).
+H: Adapter: an implementation at the edge (`GCashClient`, `JpaOrderRepository`).
+H: Test: run the domain with fake adapters, no DB.
+S: Hexagonal keeps business rules independent of frameworks, so I can test them fast and swap infrastructure.
+CK: In hexagonal architecture, who owns the interface — domain or infrastructure? || The domain (ports); infrastructure implements adapters.
+X: Domain in the middle; ports owned by domain; adapters at the edge.
+R: msio
+
+## Event-driven, CQRS, event sourcing
+TAG: core
+L: X
+K: Event-driven services react to published events. CQRS splits write and read models. Event sourcing stores every change as an event and rebuilds state from them.
+W: CQRS and event sourcing add real complexity — use them for a specific need (audit trails, very different read loads), not by default.
+CK: What does event sourcing store instead of current state? || The sequence of events that produced it.
+X: Events decouple · CQRS splits read/write · ES stores history.
+R: msio
+
+## Strangler fig and anti-corruption layer
+TAG: often
+L: S
+K: Replace a legacy system feature by feature by routing calls to new code (strangler fig). Translate the legacy model at the boundary so it doesn't leak in (anti-corruption layer).
+S: For a core banking or COBOL backend I put an ACL in front and strangle one capability at a time.
+CK: How do you replace a legacy system without a big-bang rewrite? || Strangler fig: route features to new code one by one, behind an anti-corruption layer.
+X: Strangle feature by feature; ACL at the edge.
+R: msio
+
+## API gateway and sync vs async
+TAG: core
+L: S
+K: A gateway is the single entry point (routing, auth, rate limiting, TLS). Sync calls are simple but couple failures; async messages decouple but are eventually consistent.
+CK: Name two jobs of an API gateway. || Routing, authentication, rate limiting, TLS termination, aggregation.
+X: Gateway at the edge; sync couples, async decouples.
+R: msio
+
+QZ: explain : often : Monolith or microservices for a new product?
+QK: Start with a (modular) monolith for speed and simplicity || Split when teams or scaling needs diverge || Microservices add network, data and ops complexity
+QP: 1
+QZ: pick : code : In hexagonal architecture, what is `PaymentGateway` (interface in the domain)?
+QO: A port || An adapter || A controller || A repository implementation
+QF: The bank client implementing it is the adapter.
+QP: 2
+QZ: pick : often : Replace a legacy system safely, piece by piece?
+QO: Strangler fig || Big-bang rewrite || Shared database || Two-phase commit
+QF: Route one feature at a time to the new code.
+QP: 4
+QZ: explain : follow : When is CQRS worth it?
+QK: Very different read and write loads or models || Read models can be built from events || Not by default — it adds complexity and eventual consistency
+QP: 3
+
+@ 1
+## Bounded contexts and ubiquitous language
+TAG: often
+L: S
+K: A bounded context is a boundary inside which a model and its words have one meaning — "Account" in Billing differs from "Account" in Login. Inside it, code uses the business's own words.
+S: I draw service boundaries around bounded contexts, not around database tables.
+CK: Why do microservice boundaries follow bounded contexts? || Each context has its own consistent model and language, so it can change independently.
+X: One model per context; boundaries follow contexts.
+R: msio
+
+## Aggregates
+TAG: often
+L: S
+K: An aggregate is a cluster of objects changed together through one root that guards the rules. One transaction changes one aggregate; others are referenced by id.
+EX:
+```
+class Order {                       // aggregate root
+  private final List<OrderLine> lines = new ArrayList<>();
+  void addLine(Sku sku, int qty) {
+    if (status != DRAFT) throw new IllegalStateException("locked");
+    lines.add(new OrderLine(sku, qty));
+  }
+  // references Customer by id, not by object
+}
+```
+CK: How should one aggregate refer to another? || By id, not by object reference.
+X: Root guards invariants · one aggregate per transaction · refer by id.
+R: msio
+
+## Entities, value objects, domain events
+TAG: core
+L: M
+K: Entities have identity that lasts; value objects are defined by their values and immutable (Money, Address); domain events record something that happened (`OrderPlaced`).
+CK: Is Money an entity or a value object? || A value object — two equal amounts in the same currency are interchangeable.
+X: Entity = identity · Value object = immutable values · Event = past tense fact.
+R: msio
+
+QZ: pick : often : Money(100, PHP) — entity or value object?
+QO: Value object || Entity || Aggregate root || Domain service
+QF: It has no identity of its own.
+QP: 3
+QZ: pick : code : Order references Customer how, across aggregates?
+QO: By customerId || By holding the Customer object || Through a shared table lock || It doesn't
+QF: Separate aggregates change in separate transactions.
+QP: 2
+QZ: explain : follow : What is a bounded context?
+QK: A boundary where one model and its terms have one meaning || The same word can mean different things in other contexts || Good basis for service boundaries
+QP: 1
+
+@ 2
+## CAP and consistency
+TAG: often
+L: S
+K: During a network partition you choose consistency or availability. Strong consistency suits money and stock; eventual consistency suits feeds, analytics and notifications.
+W: Eventual consistency means users can read stale data — like a balance that doesn't show a transfer yet.
+CK: Strong or eventual consistency for a wallet balance? || Strong.
+X: Partition → C or A; strong for money, eventual for feeds.
+R: ddia
+
+## Replication and read replicas
+TAG: core
+L: S
+K: Leader–follower replication sends writes to one node and reads can go to followers — which lag.
+S: After a user saves, I read their own data from the primary for a short window (read-your-writes).
+CK: A user saves a profile and the next page shows old data. Why? || The read hit a lagging replica.
+X: Replicas lag; read-your-writes from the primary.
+R: ddia
+
+## Sharding
+TAG: core
+L: S
+K: Split data across databases by a key so each node holds part of it. Pick the key by your main access pattern.
+W: Cross-shard queries and joins become expensive, and a hot key overloads one shard.
+CK: What decides a good shard key? || Your main access pattern, with even spread and few cross-shard queries.
+X: Shard by the access-pattern key; avoid hot keys.
+R: ddia
+
+## Sagas
+TAG: often
+L: S
+K: A long business transaction is split into local steps; if a later step fails, earlier steps are undone with compensating actions.
+T: Style | How | Good for
+T: Choreography | services react to each other's events | 2–3 steps
+T: Orchestration | a coordinator tells each service what to do | complex flows
+EX:
+```
+ReserveStock -> ChargePayment -> ConfirmOrder
+  fail at ChargePayment  =>  ReleaseStock (compensation)
+```
+S: Sagas give eventual consistency without distributed locks; every step needs a compensation and must be idempotent.
+CK: What replaces rollback in a saga? || Compensating actions for completed steps.
+X: Local steps + compensations; choreography vs orchestration.
+R: msio
+
+## Transactional outbox
+TAG: often
+L: S
+K: Write the business change and an outbox row in the same DB transaction; a relay publishes outbox rows to the broker. No event is lost and none is sent for a rolled-back change.
+H: Write: `INSERT order` + `INSERT outbox(event)` in one transaction.
+H: Relay: poll the outbox or use CDC (Debezium) to publish.
+H: Consume: consumers must be idempotent (at-least-once).
+S: The outbox fixes the dual-write problem between the database and Kafka.
+CK: What problem does the outbox pattern solve? || Saving to the DB and publishing an event atomically (the dual write).
+X: Same-transaction outbox row + relay; idempotent consumers.
+R: msio
+
+## Two-phase commit
+TAG: core
+L: X
+K: A coordinator asks all participants to prepare, then to commit. If it dies between phases, everyone waits holding locks.
+CK: Why do microservices avoid 2PC? || It blocks on coordinator failure, needs all participants up, and couples systems.
+X: 2PC blocks and couples — prefer sagas + outbox.
+R: ddia
+
+QZ: explain : often : How do you keep data consistent across services without distributed transactions?
+QK: Saga: local transactions with compensations || Outbox to publish events reliably || Idempotent consumers
+QP: 4
+QZ: pick : often : What problem does the outbox pattern solve?
+QO: Writing to the DB and publishing an event atomically || Slow queries || Cache invalidation || Authentication
+QF: It avoids the dual write.
+QP: 5
+QZ: pick : code : A user updates their address, refreshes, and sees the old one. Likely cause?
+QO: Reading from a lagging replica || A browser bug || A deadlock || The outbox
+QF: Read your own writes from the primary.
+QP: 2
+QZ: pick : follow : Strong consistency is a must for…
+QO: Wallet balances || A news feed || Analytics dashboards || Like counts
+QF: Money can't be stale.
+QP: 1
+QZ: explain : follow : Choreography vs orchestration in a saga?
+QK: Choreography: services react to events, no central brain || Orchestration: a coordinator drives the steps || Choreography for few steps; orchestration for complex flows
+QP: 4
+
+@ 3
+## Idempotency
+TAG: often
+L: S
+K: Doing an operation twice has the same effect as once, so retries and duplicate messages are safe. For writes, the client sends an idempotency key.
+H: Key: client sends `Idempotency-Key: <uuid>` with the request.
+H: Store: server saves key + result in the same transaction as the write.
+H: Repeat: a request with a known key returns the stored result.
+S: Any payment or transfer API must be idempotent, because networks retry.
+CK: How do you make a POST /payments idempotent? || Idempotency key stored with the result; repeats return the stored result.
+X: Idempotency key + stored result.
+R: msio, ddia
+
+## Timeouts and retries
+TAG: often
+L: S
+K: Every remote call needs a timeout. Retry only idempotent calls, with exponential backoff, jitter and a cap — at one layer only.
+W: Retrying at every layer multiplies load on a struggling service (retry storm).
+CK: Why add jitter to backoff? || So clients don't retry in sync and hammer the service together.
+X: Always timeout · retry idempotent calls · backoff + jitter · one layer.
+R: ddia
+
+## Circuit breaker and bulkhead
+TAG: often
+L: S
+K: A circuit breaker stops calling a failing dependency for a while; a bulkhead gives each dependency its own pool so one slow one can't take all threads.
+T: Breaker state | Behaviour
+T: Closed | calls pass, failures counted
+T: Open | fail fast, maybe fallback
+T: Half-open | a few trial calls test recovery
+CK: What happens in the half-open state? || A few trial calls go through; success closes the breaker, failure reopens it.
+X: Closed → open → half-open; bulkheads isolate pools.
+R: msio
+
+## Health, scaling, observability
+TAG: core
+L: S
+K: Stateless services scale horizontally. Readiness tells the load balancer when to send traffic. Logs, metrics and traces are the three pillars; SLOs set targets.
+T: Term | Meaning
+T: SLI | what you measure (latency, error rate)
+T: SLO | your target (99.9% under 300 ms)
+T: SLA | the contract with penalties
+CK: What makes a service horizontally scalable? || It's stateless: sessions and state live in a DB or cache.
+X: Stateless scale-out · readiness vs liveness · logs/metrics/traces · SLI/SLO/SLA.
+R: ddia, msio
+
+QZ: explain : often : How do you make a payment API safe to retry?
+QK: Client sends an idempotency key || Server stores the key with the result atomically || Repeats return the stored result
+QP: 1
+QZ: pick : code : Which breaker state fails fast without calling the dependency?
+QO: Open || Closed || Half-open || Reset
+QF: Open = stop calling for a while.
+QP: 3
+QZ: pick : follow : Why not retry at every layer?
+QO: Retries multiply and overload the failing service || Retries are slow to code || It breaks idempotency keys || It disables timeouts
+QF: That's a retry storm.
+QP: 2
+QZ: explain : follow : SLI vs SLO vs SLA?
+QK: SLI = what you measure || SLO = your target for it || SLA = the external contract with penalties
+QP: 4
+
+@ 4
+## Caching strategies
+TAG: often
+L: S
+K: Cache-aside is the default: read from cache, on a miss load and store; on write, update the DB then evict.
+T: Strategy | Write path | Risk
+T: Cache-aside | update DB, evict cache | brief staleness
+T: Write-through | write cache + DB together | slower writes
+T: Write-behind | write cache, DB later | data loss on crash
+W: Invalidation is the hard part, especially with many app instances.
+CK: On an update in cache-aside, do you update or evict the cache? || Evict (after writing the DB).
+X: Cache-aside: miss → load → store; write → DB then evict.
+R: ddia
+
+## Local vs distributed cache, stampedes
+TAG: core
+L: S
+K: Local caches (Caffeine) are fastest but each instance has its own copy; distributed caches (Redis) are shared. A stampede is many requests reloading the same expired key at once.
+S: I prevent stampedes with single-flight loading per key, early refresh, or a little random TTL.
+CK: What is a cache stampede? || A hot key expires and many requests hit the DB at once.
+X: Caffeine local · Redis shared · single-flight / jittered TTL.
+R: ddia
+
+## Rate limiting
+TAG: often
+L: S
+K: A token bucket refills at a fixed rate up to a max; each request takes a token; empty bucket → HTTP 429. It allows short bursts.
+H: Key: per user, API key or IP.
+H: Store: shared counters in Redis with atomic operations for many instances.
+H: Respond: 429 Too Many Requests with `Retry-After`.
+CK: Which status code for a rate-limited request? || 429 Too Many Requests.
+X: Token bucket · key per client · Redis atomic · 429 + Retry-After.
+R: msio
+
+QZ: pick : often : In cache-aside, what do you do after updating the DB?
+QO: Evict the cache entry || Do nothing || Update every cache node first || Lock the cache
+QF: The next read reloads fresh data.
+QP: 1
+QZ: explain : follow : How do you prevent a cache stampede?
+QK: Single-flight / per-key lock while loading || Refresh hot keys early || Add jitter to TTLs
+QP: 2
+QZ: pick : code : Which algorithm allows short bursts up to a limit?
+QO: Token bucket || Fixed window || No limit || Round robin
+QF: The bucket size sets the burst.
+QP: 3
+
+@ 5
+## Kafka partitions and ordering
+TAG: often
+L: S
+K: Order is kept only within a partition. Records with the same key go to the same partition, so key by the entity whose events must stay ordered.
+H: Topic: split into partitions, each an append-only log.
+H: Key: `hash(key) % partitions` picks the partition.
+H: Scale: more partitions = more parallel consumers.
+CK: How do you keep all events for one account in order? || Use the account id as the record key.
+X: Order per partition; key = entity id.
+R: kafka
+
+## Consumer groups and offsets
+TAG: often
+L: S
+K: Consumers in one group split the partitions; each partition goes to one consumer. Offsets mark progress; commit after processing for at-least-once.
+W: More consumers than partitions leaves the extra consumers idle.
+S: I design consumers to be idempotent, because at-least-once means replays happen.
+CK: 12 consumers, 8 partitions. How many consume? || 8; four sit idle.
+X: One partition → one consumer per group; commit after processing.
+R: kafka
+
+## Delivery guarantees
+TAG: often
+L: X
+K: At-most-once can lose messages, at-least-once can duplicate, exactly-once needs an idempotent producer plus transactions — and only within Kafka.
+T: Guarantee | How | Risk
+T: At-most-once | commit before processing | loss
+T: At-least-once | commit after processing | duplicates
+T: Exactly-once | idempotent producer + transactions | only inside Kafka
+W: Side effects outside Kafka (DB writes, emails) still need idempotent consumers.
+CK: Which guarantee should most consumers be built for? || At-least-once, with idempotent processing.
+X: Build for at-least-once + idempotency.
+R: kafka
+
+## Retries, DLQs and poison messages
+TAG: core
+L: S
+K: A message that always fails blocks its partition. Retry a few times with backoff, then send it to a dead-letter topic and alert.
+CK: What is a poison message? || A message that always fails processing and blocks the rest of the partition.
+X: Bounded retries → DLQ → alert.
+R: kafka
+
+## Kafka vs RabbitMQ
+TAG: core
+L: S
+K: Kafka is a durable log with replay and very high throughput; RabbitMQ is a broker with flexible routing and per-message acks, deleting messages once consumed.
+CK: Which lets a new consumer replay last week's events? || Kafka (retention-based log).
+X: Kafka = log + replay; RabbitMQ = routing + per-message acks.
+R: kafka, ddia
+
+QZ: pick : often : How do you keep order for one customer's events?
+QO: Use the customer id as the key || Use one consumer group per customer || Disable batching || Use more partitions
+QF: Same key → same partition.
+QP: 1
+QZ: pick : code : 10 consumers in a group, 6 partitions. How many are idle?
+QO: 4 || 0 || 6 || 10
+QF: Each partition is read by one consumer in the group.
+QP: 2
+QZ: explain : often : What delivery guarantee does your consumer have and how do you handle duplicates?
+QK: Commit offsets after processing = at-least-once || Make processing idempotent (dedupe by id / upsert) || Exactly-once only covers Kafka-to-Kafka
+QP: 3
+QZ: pick : follow : A message keeps failing and blocks the partition. Best fix?
+QO: Bounded retries, then a dead-letter topic || Retry forever || Delete the topic || Skip offsets randomly
+QF: Park it and alert.
+QP: 4
+
+@ 6
+## HTTP methods and status codes
+TAG: often
+L: M
+K: GET, PUT and DELETE are idempotent; POST isn't; PATCH isn't guaranteed. Use status codes that tell the client what to do.
+T: Code | Meaning
+T: 200 / 201 / 204 | OK / Created / No Content
+T: 400 / 422 | bad input / valid syntax but rule broken
+T: 401 / 403 | not authenticated / not allowed
+T: 404 / 409 | not found / conflict
+T: 429 | rate limited
+T: 500 / 503 | server error / temporarily unavailable
+CK: 401 vs 403? || 401 = not authenticated; 403 = authenticated but not allowed.
+X: GET/PUT/DELETE idempotent · 401 vs 403 · 409 conflict · 429 limit.
+R: msio
+
+## Resource design, errors, versioning
+TAG: often
+L: S
+K: Plural nouns with ids (`/customers/42/orders`), consistent JSON errors (problem details), and a new version only for breaking changes.
+H: Add: new optional fields and endpoints are backward compatible.
+H: Break: renames, removals, type changes need `/v2` (or a header/media type).
+H: Errors: one format with a machine-readable code.
+CK: Does adding an optional field need a new API version? || No — it's backward compatible.
+X: Nouns + ids · problem details · version only on breaking changes.
+R: msio
+
+## Pagination and async APIs
+TAG: core
+L: S
+K: Cursor (next-page token) pagination is stable and fast; offset is simple but slow on deep pages. Long work returns 202 Accepted with a status URL or a webhook.
+CK: How does an API report a long-running job? || 202 Accepted with a status URL to poll (or a webhook).
+X: Cursor > offset for big lists; 202 + status URL for async.
+R: msio
+
+## REST vs gRPC, webhooks
+TAG: core
+L: S
+K: gRPC is binary, typed and fast for internal calls; REST/JSON is simpler and universal. Secure webhooks with an HMAC signature and make the receiver idempotent.
+CK: How do you verify a webhook really came from the provider? || Check an HMAC signature of the body with a shared secret.
+X: gRPC internal · REST external · webhooks: HMAC + idempotent.
+R: msio
+
+QZ: pick : often : Which HTTP method is NOT idempotent?
+QO: POST || PUT || DELETE || GET
+QF: Two POSTs can create two resources.
+QP: 1
+QZ: pick : code : A logged-in user calls an admin endpoint without the role.
+QO: 403 || 401 || 404 || 500
+QF: Authenticated but not allowed.
+QP: 1
+QZ: explain : often : How do you version a REST API?
+QK: URL (/v2), header or media type — URL is most common || Additive changes don't need a new version || New version only for breaking changes, with a deprecation period
+QP: 2
+QZ: pick : follow : An endpoint starts a report that takes 2 minutes. What do you return?
+QO: 202 Accepted with a status URL || 200 after 2 minutes || 504 || 201 with the file
+QF: The client polls or gets a webhook.
+QP: 3
+
+@ 7
+## How to run a design interview
+TAG: often
+L: S
+K: Clarify requirements, estimate scale, sketch the high level, then go deep on the bottleneck and trade-offs.
+H: Clarify: core features, users, read/write ratio, latency and consistency needs.
+H: Estimate: daily users × actions ÷ 86,400 = average req/s; ×2–3 for peak.
+H: Sketch: clients, gateway, services, data stores, queues, caches.
+H: Deep dive: the hardest part — data model, consistency, failure handling.
+S: I spend the first minutes on requirements and numbers before drawing anything.
+CK: 2 million daily users, 10 actions each. Average requests per second? || 20,000,000 ÷ 86,400 ≈ 230 req/s (peak ~500–700).
+X: Clarify · estimate · sketch · deep dive.
+R: ddia
+
+## Design: wallet transfer
+TAG: often
+L: X
+K: Debit and credit in one DB transaction, an idempotency key per request, an append-only ledger as the source of truth, and balance checks inside the transaction.
+H: Request: POST /transfers with an idempotency key.
+H: Transaction: lock both accounts in id order, check balance, write two ledger entries, update balances.
+H: After commit: outbox event → notifications, fraud checks.
+W: Never update a balance without a ledger entry; never transfer across services without a saga.
+CK: Why lock the two accounts in id order? || To avoid deadlocks between opposite transfers.
+X: One tx · ledger · idempotency key · lock order · outbox.
+R: ddia, msio
+
+## Design: URL shortener
+TAG: core
+L: S
+K: Generate a short unique code (base62 of an id), store code → URL, redirect with 301/302, cache hot codes.
+CK: How do you generate collision-free short codes? || Base62-encode a unique id (sequence or Snowflake-style).
+X: base62(id) · key-value store · cache · 301/302.
+R: ddia
+
+## Design: notifications and OTP
+TAG: core
+L: S
+K: An API enqueues messages; workers per channel (SMS, email, push) send with retries and a DLQ, respecting user preferences. OTPs are random, hashed, short-lived, attempt-limited and single-use.
+CK: Name four OTP safety rules. || Random code, stored hashed, short expiry, limited attempts (+ single use, rate limit per number).
+X: Queue + channel workers + DLQ; OTP: hashed, expiring, limited.
+R: msio
+
+## Design: rate limiter, checkout, scheduler
+TAG: core
+L: S
+K:
+- Rate limiter: token bucket in Redis, keyed per client, 429 + Retry-After.
+- Checkout: a saga — reserve stock, charge, confirm, with compensations.
+- Scheduler: one runner per job via a lock or leader, retries and history.
+CK: In checkout, what undoes a stock reservation when payment fails? || A compensating ReleaseStock step in the saga.
+X: Limiter = Redis token bucket · Checkout = saga · Scheduler = lock/leader.
+R: msio, ddia
+
+## Traffic spikes and zero-downtime migrations
+TAG: core
+L: X
+K:
+- For a spike (payday promo): autoscale stateless services, cache hot reads, queue writes and rate-limit to protect the DB.
+- For schema changes: expand–contract.
+H: Expand: add the new column/table.
+H: Migrate: dual-write and backfill.
+H: Switch: move reads to the new structure.
+H: Contract: drop the old one.
+CK: What are the steps of an expand–contract migration? || Add new, dual-write + backfill, switch reads, remove old.
+X: Spikes: scale, cache, queue, limit. Schema: expand–contract.
+R: ddia
+
+QZ: explain : often : Design a wallet-to-wallet transfer.
+QK: Idempotency key per request || Debit + credit + ledger entries in one transaction, locking accounts in a fixed order || Outbox event after commit for notifications
+QP: 2
+QZ: explain : often : What do you do in the first five minutes of a system design interview?
+QK: Clarify features and constraints || Estimate scale (req/s, data size) || Agree on what to go deep on
+QP: 1
+QZ: pick : code : Best way to generate short URL codes?
+QO: Base62 of a unique id || Random 3-letter strings || MD5 of the URL truncated with no check || The current timestamp
+QF: Unique ids can't collide.
+QP: 3
+QZ: pick : follow : A payday promo will 10× traffic. First moves?
+QO: Autoscale stateless services, cache hot reads, queue writes, rate-limit || Scale the DB vertically only || Disable caching || Turn off logging
+QF: Protect the database.
+QP: 6
+
+// ── look-alikes ──
+LA: Choreography || Orchestration
+LD: Services react to each other's events; no central brain. || A coordinator tells each service what to do.
+LH: Choreography = dancers follow the music; orchestration = a conductor.
+LQ: A 7-step onboarding flow with many failure paths || Orchestration || Choreography
+
+LA: Cache-aside || Write-through
+LD: App loads on miss and evicts on write. || Every write goes to cache and DB together.
+LH: Aside = the app manages the cache beside the DB.
+LQ: The default for most read-heavy services || Cache-aside || Write-through
+
+LA: At-least-once || Exactly-once
+LD: No loss, possible duplicates. || No loss, no duplicates — only within Kafka with transactions.
+LH: Build for at-least-once; make it idempotent.
+LQ: A consumer that writes to an external DB || At-least-once + idempotency || Exactly-once alone
+
+LA: 401 || 403
+LD: Not authenticated (no/invalid credentials). || Authenticated but not allowed.
+LH: 401 = who are you? 403 = I know you, still no.
+LQ: Valid token, missing role || 403 || 401
+
+LA: PUT || PATCH
+LD: Replace the whole resource; idempotent. || Change some fields; not guaranteed idempotent.
+LH: PUT = put the whole thing back.
+LQ: Change only the phone number || PATCH || PUT
+
+LA: Saga || Two-phase commit
+LD: Local steps + compensations; eventually consistent. || All participants prepare then commit; blocking.
+LH: Saga apologises later; 2PC waits for everyone.
+LQ: Order + payment + shipping microservices || Saga || Two-phase commit
+
+LA: Horizontal scaling || Vertical scaling
+LD: Add more machines; needs stateless services. || Bigger machine; simple but capped.
+LH: Horizontal = more boxes side by side.
+LQ: Handling a 10× spike in stateless API traffic || Horizontal scaling || Vertical scaling
+
+LA: Queue (RabbitMQ) || Log (Kafka)
+LD: Message deleted once consumed. || Messages kept for retention; consumers replay by offset.
+LH: A log remembers.
+LQ: A new analytics service must read last week's events || Log (Kafka) || Queue (RabbitMQ)

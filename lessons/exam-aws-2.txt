@@ -1,0 +1,283 @@
+// DVA-C03 practice bank, part 2 (2026-11-26): domains 3 and 4 (@ 6-11). Same format as exam-aws.txt.
+
+@ 6
+MQ: A team wants every environment to pull the same container image and get environment-specific settings at start-up. Where should the settings live?
+MO: *SSM Parameter Store, Secrets Manager or AppConfig, read at start-up || Baked into a separate image per environment || Hard-coded in the Dockerfile || In the ECR repository description
+MF: Build once, configure per environment.
+
+MQ: Which TWO practices are recommended for container images in ECR?
+MO: *Enable image scanning on push || *Use immutable tags such as a version or commit SHA || Deploy only the latest tag || Store secrets in image layers || Make the repository public
+MF: Scanning catches vulnerabilities; immutable tags give reproducible deployments and rollbacks.
+
+MQ: ECR storage costs keep growing from old untagged images. What is the fix?
+MO: *An ECR lifecycle policy that expires untagged and old images || S3 Glacier || A larger repository || Image scanning
+MF: Lifecycle policies clean up images automatically.
+
+MQ: An API has dev and prod deployments with different backend URLs on API Gateway. Which feature separates them?
+MO: *Stages with stage variables || Usage plans || Resource policies || Request validators
+MF: Each stage has its own URL and variables.
+
+MQ: Feature flags must be changed at run time and rolled out gradually with automatic rollback on alarms. Which service?
+MO: *AWS AppConfig || SSM Parameter Store standard || Secrets Manager || CloudFormation parameters
+MF: AppConfig validates and deploys configuration gradually with alarms.
+
+MQ: A Lambda function's dependencies make the .zip too large to edit in the console and slow to deploy. Which TWO options help?
+MO: *Move shared dependencies into a Lambda layer || *Package the function as a container image || Store dependencies in environment variables || Increase memory || Use reserved concurrency
+MF: Layers and container images (up to 10 GB) handle large dependencies.
+
+MQ: Where should the version of an artifact deployed to an environment be recorded so it can be traced?
+MO: *In immutable tags or version labels linked to the source commit || Only in an email || In the CloudWatch dashboard title || Nowhere; latest is enough
+MF: Traceability needs version-to-commit mapping.
+
+MQ: A Spring Boot service on ECS needs its database password at start-up without putting it in the task definition as plain text. What should be used?
+MO: *The task definition's secrets section referencing Secrets Manager or Parameter Store || An environment variable with the password || The Docker image || A public S3 file
+MF: ECS injects secrets at start using the execution role.
+
+MQ: A Lambda function reads a configuration value that differs between the dev and prod aliases. What is a simple approach?
+MO: *Use a separate function configuration per environment (stack) or read a parameter by environment prefix || Change $LATEST before each call || Hard-code both values || Use reserved concurrency
+MF: Configuration belongs to the environment's stack or parameter path.
+
+MQ: A Dockerfile copies the source before installing dependencies, so every code change reinstalls everything. What improves build speed?
+MO: *Copy dependency manifests and install first, then copy the source || Use the latest tag || Disable caching || Build on Lambda
+MF: Layer caching reuses the dependency layer.
+
+MQ: Which file tells CodeBuild how to build a project?
+MO: *buildspec.yml || appspec.yml || template.yaml || samconfig.toml
+MF: buildspec defines phases, reports, caches and artifacts; appspec is for CodeDeploy.
+
+MQ: What is the purpose of `cdk bootstrap`?
+MO: *Create the resources CDK needs (assets bucket, roles) in an account and region || Generate Java code from a template || Delete old stacks || Create a CodePipeline
+MF: Bootstrapping prepares an environment for CDK deployments.
+
+@ 7
+MQ: A developer wants to run a Lambda function locally with a sample API Gateway event. Which tool?
+MO: *AWS SAM CLI: sam local invoke with a generated event || AWS Config || CloudFormation drift detection || Amazon Inspector
+MF: `sam local generate-event` and `sam local invoke` run the function in Docker.
+
+MQ: The front-end team needs an API to test against before the backend exists. Which API Gateway feature helps?
+MO: *A mock integration returning sample responses || A usage plan || A Lambda authorizer || Canary release settings
+MF: Mock integrations return canned responses without a backend.
+
+MQ: How can a CDK stack be unit-tested?
+MO: *Synthesize it and assert on the template with the CDK assertions library || Deploy to production and check manually || Run cdk bootstrap || Use CloudTrail
+MF: Template assertions test resources and properties.
+
+MQ: Integration tests need DynamoDB locally in a JUnit test. Which TWO options work?
+MO: *DynamoDB Local in a Testcontainers container || *LocalStack in a Testcontainers container || Amazon Inspector || AWS X-Ray || A NAT gateway
+MF: Emulators let tests run without an AWS account.
+
+MQ: A team wants to test a new Lambda version with real traffic before shifting everyone. What should be used?
+MO: *A weighted alias or CodeDeploy canary traffic shifting || $LATEST for everyone || Reserved concurrency of 0 || A new region
+MF: Aliases route a small share to the new version.
+
+MQ: Each feature branch should get its own temporary environment for testing. Which option fits a serverless app?
+MO: *Deploy a separate stack per branch (stage name) and delete it after merge || Share one prod stack || Test only in the console || Use a single Lambda version
+MF: Ephemeral stacks isolate tests.
+
+MQ: How can a developer quickly get the JSON shape of an SQS event for a unit test?
+MO: *sam local generate-event sqs receive-message || Call the SQS console only || Read CloudTrail || Use cdk synth
+MF: SAM generates sample events for many sources.
+
+MQ: Which tool helps generate unit tests for existing Java code using AI?
+MO: *Amazon Q Developer || Amazon Polly || AWS Shield || Amazon Macie
+MF: Q Developer can generate tests; review them like any code.
+
+MQ: Before a CodeDeploy Lambda deployment shifts traffic, a validation function must run tests against the new version. Which hook?
+MO: *BeforeAllowTraffic (pre-traffic hook) || AfterInstall || ApplicationStop || ValidateService on EC2
+MF: Pre-traffic hooks validate the new version before shifting.
+
+MQ: Amplify hosts a front end. How can a feature branch get its own preview environment?
+MO: *Connect the branch so Amplify deploys it as a separate branch environment || Create a new AWS account || Use a Lambda alias || Use an SQS queue
+MF: Amplify branches map to environments.
+
+MQ: A test must call an AWS emulator instead of the real service. Which SDK client setting is required?
+MO: *endpointOverride || retryStrategy || region only || apiCallTimeout
+MF: Point the client at the emulator endpoint (with fake credentials).
+
+@ 8
+MQ: A Lambda deployment should send 10% of traffic to the new version for 5 minutes, then all traffic, and roll back on errors. Which configuration?
+MO: *CodeDeploy Canary10Percent5Minutes with a CloudWatch alarm || Linear10PercentEvery1Minute without alarms || AllAtOnce || A new function name
+MF: Canary shifts once after the bake period; alarms trigger rollback.
+
+MQ: Which deployment strategy keeps the old environment running and switches traffic to a full new one, allowing instant rollback?
+MO: *Blue/green || In-place || All-at-once || Rolling with no extra capacity
+MF: Blue/green switches traffic between two environments.
+
+MQ: A CloudFormation stack update failed halfway. What does CloudFormation do by default?
+MO: *Roll back to the last working state || Leave resources half-updated || Delete the stack || Retry forever
+MF: Automatic rollback on failure; read the first failed event.
+
+MQ: Which file defines CodeDeploy lifecycle hooks for an EC2 deployment?
+MO: *appspec.yml || buildspec.yml || Dockerfile || template.yaml
+MF: appspec lists files and hooks such as BeforeInstall and ValidateService.
+
+MQ: An ECS service must replace tasks gradually and roll back automatically if new tasks fail to start. What should be enabled?
+MO: *The deployment circuit breaker with rollback || Fargate Spot || ECR scanning || Service Connect
+MF: The circuit breaker stops failed deployments and restores the previous version.
+
+MQ: A pipeline must deploy to test automatically, then wait for a person before production. Which CodePipeline feature?
+MO: *A manual approval action before the production stage || A buildspec phase || An S3 event || A Lambda layer
+MF: Approval actions pause the pipeline.
+
+MQ: A pipeline should start when code is pushed to the main branch of a GitHub repository. How is the source configured?
+MO: *A CodePipeline source action using a connection to GitHub on the main branch || An S3 lifecycle rule || A CloudWatch metric || A Lambda layer
+MF: Connections trigger pipelines from repository events.
+
+MQ: Which TWO statements about SAM deployments are true?
+MO: *AutoPublishAlias publishes a version and updates an alias on each deploy || *DeploymentPreference uses CodeDeploy to shift traffic || SAM cannot deploy Lambda functions || SAM templates are not CloudFormation || SAM requires EC2
+MF: SAM is a CloudFormation transform wired to CodeDeploy for safe Lambda releases.
+
+MQ: Which option makes a Java Lambda deployment package smallest and fastest to deploy when many functions share libraries?
+MO: *Shared libraries in a layer; function code in a small .zip || One fat jar per function including everything || Container image of 10 GB || Copy libraries at run time from S3
+MF: Layers avoid duplicating shared dependencies.
+
+MQ: An EKS deployment should update pods gradually. Which mechanism does Kubernetes use by default for Deployments?
+MO: *Rolling update || Blue/green || Canary with CodeDeploy || All-at-once replacement
+MF: Deployments roll pods by default (maxSurge, maxUnavailable).
+
+MQ: Which tool previews the changes an update will make to a CloudFormation stack?
+MO: *A change set || Drift detection || Stack policy || StackSets
+MF: Change sets list additions, modifications and replacements.
+
+MQ: A team tags releases in git and wants pipelines to deploy only tagged versions to production. What does this rely on?
+MO: *Source control labels (tags) and branch rules feeding the pipeline || Lambda layers || API Gateway stages only || S3 versioning
+MF: Tags and branches manage versions and releases.
+
+@ 9
+MQ: A Lambda function returns errors only in production. Where should the developer look first?
+MO: *The function's CloudWatch Logs, using Logs Insights to filter errors around the time || The CloudFormation template || The IAM console's user list || S3 access logs
+MF: Logs and their request ids show the failing invocations.
+
+MQ: An API call fails with "is not authorized to perform: sqs:SendMessage". What does this indicate?
+MO: *The calling principal's policies (or the queue policy) do not allow SendMessage || The queue is full || The message is too large || The region is wrong only
+MF: AccessDenied names the principal, action and resource to fix.
+
+MQ: Requests through API Gateway to a Lambda return 502 Bad Gateway. Most likely cause?
+MO: *The function returned a response in the wrong proxy format or crashed || The integration timed out || WAF blocked the request || The API key is missing
+MF: 502 points to a malformed or failed backend response; 504 to a timeout.
+
+MQ: Which service shows the time spent in each downstream call of a slow request?
+MO: *AWS X-Ray (or OpenTelemetry traces) || AWS Config || Amazon Macie || AWS Budgets
+MF: Traces show per-segment latency.
+
+MQ: A CloudFormation stack is in UPDATE_ROLLBACK_COMPLETE. How should the developer find the cause?
+MO: *Look for the first resource with a FAILED status in the stack events || Delete the stack immediately || Check the last event only || Check CloudWatch metrics
+MF: The first failure caused the rollback.
+
+MQ: Who changed a security group rule that broke connectivity? Which service answers this?
+MO: *AWS CloudTrail || Amazon CloudWatch metrics || AWS X-Ray || Amazon Inspector
+MF: CloudTrail records API calls with the caller.
+
+MQ: A Lambda in a VPC times out calling DynamoDB. The code has no errors. What should be checked?
+MO: *Whether the subnet has a DynamoDB gateway endpoint or NAT route and outbound rules allow HTTPS || The DynamoDB item size || The function's handler name || X-Ray sampling
+MF: Network paths from private subnets need endpoints or NAT.
+
+MQ: Which TWO tools help find why traffic does not reach an instance?
+MO: *VPC Reachability Analyzer || *VPC Flow Logs || AWS Budgets || Amazon Polly || S3 Inventory
+MF: Reachability Analyzer checks paths; Flow Logs show accepted and rejected traffic.
+
+MQ: A container is repeatedly killed with exit code 137. What is the likely cause?
+MO: *It exceeded its memory limit (OOM kill) || A missing IAM permission || A bad image tag || A DNS error
+MF: 137 = SIGKILL, typically out of memory; check JVM heap vs task memory.
+
+MQ: A developer wants AI help explaining an error and suggesting fixes from within the AWS console. Which tool?
+MO: *Amazon Q (in the console) or CloudWatch investigations || AWS Shield || Amazon Macie || AWS Organizations
+MF: AI assistants can analyse errors; verify suggestions with evidence.
+
+MQ: Which Logs Insights query finds the 10 slowest Lambda invocations?
+MO: *filter @type = "REPORT" | sort @duration desc | limit 10 || stats count(*) by @logStream || fields @message | limit 10 || filter level = "INFO"
+MF: REPORT lines carry duration and memory used.
+
+@ 10
+MQ: A team wants to search logs by orderId and customerId fields. What should the application do?
+MO: *Write structured JSON logs with those fields || Write free text logs only || Disable logging in production || Log to /tmp
+MF: Structured fields are queryable in Logs Insights.
+
+MQ: A Lambda must publish a custom business metric without extra API calls. Which approach?
+MO: *Write log lines in CloudWatch Embedded Metric Format || Call PutMetricData for every request synchronously || Use X-Ray annotations || Tag the function
+MF: EMF extracts metrics from logs asynchronously.
+
+MQ: The team must be notified when the number of messages in a DLQ is greater than zero. What should be configured?
+MO: *A CloudWatch alarm on the DLQ's ApproximateNumberOfMessagesVisible with an SNS action || An S3 event || A Lambda layer || A Config rule only
+MF: Alarm on queue metrics and notify through SNS.
+
+MQ: Which TWO metrics show that SQS consumers are falling behind?
+MO: *ApproximateAgeOfOldestMessage rising || *ApproximateNumberOfMessagesVisible rising || NumberOfEmptyReceives rising || SentMessageSize falling || CPUUtilization of the producer
+MF: Growing backlog and age mean consumers cannot keep up.
+
+MQ: How can a team be alerted when an account approaches a service quota?
+MO: *CloudWatch alarms on Service Quotas usage metrics || CloudTrail only || AWS Config only || X-Ray sampling
+MF: Service Quotas publishes usage metrics for many quotas.
+
+MQ: Which is the recommended way to add distributed tracing to a Spring Boot app on ECS?
+MO: *The AWS Distro for OpenTelemetry (ADOT) Java agent exporting to X-Ray or CloudWatch || Printing timestamps in logs || CloudTrail data events || AWS Budgets
+MF: OpenTelemetry instruments common libraries automatically.
+
+MQ: An ALB should send traffic only to Spring Boot tasks that are ready to serve. Which endpoint should the health check use?
+MO: *The readiness endpoint (/actuator/health/readiness) || The liveness endpoint with database checks || / (home page) || No health check
+MF: Readiness controls traffic; liveness controls restarts.
+
+MQ: Log groups have no retention configured and costs keep rising. What should be done?
+MO: *Set a retention period on each log group || Delete CloudWatch || Turn off logging || Move logs to EBS
+MF: The default is never expire.
+
+MQ: The team wants a notification when a CodePipeline deployment finishes. Which approach?
+MO: *An EventBridge rule on pipeline state change events targeting SNS || A Lambda layer || A Config rule || An ECR lifecycle policy
+MF: Pipelines emit events that rules can route to notifications.
+
+MQ: What should every log line include to connect it to a request across services?
+MO: *A correlation or trace id || The full request body || Access keys || The server's IP only
+MF: Correlation ids link logs and traces.
+
+MQ: Which CloudWatch feature turns a log pattern such as "PaymentFailed" into a metric?
+MO: *A metric filter || A subscription filter || Logs Insights || A dashboard
+MF: Metric filters count matching log events.
+
+@ 11
+MQ: A Java Lambda is CPU-bound and slow. What is the first, cheapest optimisation to test?
+MO: *Increase the memory setting, which also increases CPU || Add reserved concurrency || Add a layer || Move to a public subnet
+MF: CPU scales with memory; measure cost and duration.
+
+MQ: A latency-critical API on Lambda must avoid cold starts at all times. Which feature?
+MO: *Provisioned concurrency || Reserved concurrency || A larger timeout || Lambda destinations
+MF: Provisioned concurrency keeps environments initialised.
+
+MQ: Hundreds of Lambda instances exhaust database connections. Which TWO actions help?
+MO: *Put RDS Proxy in front of the database || *Limit the function with reserved concurrency || Increase Lambda memory only || Use eventually consistent reads || Add a CloudFront distribution
+MF: Pool connections and cap concurrency.
+
+MQ: The same product images are downloaded millions of times from S3 by users worldwide. What reduces latency and cost?
+MO: *Serve them through CloudFront || Enable S3 Versioning || Use S3 Glacier || Use larger EC2 instances
+MF: CDN caching at the edge.
+
+MQ: A spike of orders overwhelms a downstream service. What smooths the load?
+MO: *Buffer requests in an SQS queue and scale consumers on queue depth || Call the service faster || Disable retries || Use a larger API Gateway timeout
+MF: Queues absorb bursts.
+
+MQ: An event must go to three services that each process it differently. Which pattern is most efficient?
+MO: *SNS fan-out to three SQS queues || Three separate producers || One queue read by all three || Polling DynamoDB
+MF: Fan-out gives each consumer its own copy.
+
+MQ: A Spring Boot service on EC2 handles many slow blocking HTTP calls. Which Java 21 feature improves throughput with little code change?
+MO: *Virtual threads || Parallel streams || Larger heap only || Serial GC
+MF: Virtual threads make blocking I/O cheap to scale.
+
+MQ: Which TWO actions reduce the cost of a steady, always-on ECS workload?
+MO: *Use Graviton (ARM64) tasks if the image supports it || *Cover the baseline with a Compute Savings Plan || Switch to on-demand only || Disable auto scaling || Increase task memory
+MF: Better price-performance and commitment discounts.
+
+MQ: An application performs thousands of individual DynamoDB GetItem calls per page. What reduces round trips?
+MO: *BatchGetItem (or a Query with a better key design) || Strongly consistent reads || A larger table || A GSI per item
+MF: Batch and query calls fetch many items per request.
+
+MQ: Which tool recommends right-sizing EC2 instances, Lambda memory and ECS tasks based on usage?
+MO: *AWS Compute Optimizer || AWS Config || Amazon Macie || AWS CloudTrail
+MF: Compute Optimizer analyses utilisation metrics.
+
+MQ: How should the SDK's HTTP connection pool be sized for a service that calls S3 from 200 concurrent threads?
+MO: *Raise maxConnections to match the concurrency (and downstream limits) || Keep the default of 1 || Create a client per thread || Disable keep-alive
+MF: Too few pooled connections cause waits; too many can overload downstream.
+
+MQ: A function makes three independent API calls one after another. How can total latency drop?
+MO: *Make the calls in parallel (async clients or virtual threads) || Increase the timeout || Add a layer || Use a FIFO queue
+MF: Independent I/O can run concurrently.

@@ -1,0 +1,186 @@
+// Jakarta EE deck additions, round 3 (2026-11-12): questions and drills for the chapters that had none. Not compiled.
+
+@ 0
+AT: 2
+DR: bug : After moving to Spring Boot 3 / Jakarta EE 10 this class no longer compiles. Fix the imports.
+DC:
+```
+import javax.persistence.Entity;
+import javax.persistence.Id;
+import javax.validation.constraints.NotNull;
+import javax.servlet.http.HttpServletRequest;
+import javax.sql.DataSource;
+```
+DS:
+```
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.validation.constraints.NotNull;
+import jakarta.servlet.http.HttpServletRequest;
+import javax.sql.DataSource;          // unchanged: part of Java SE, not Jakarta EE
+```
+DF: Only the Jakarta EE APIs moved to `jakarta.*`. Packages that belong to the JDK (`javax.sql`, `javax.crypto`, `javax.net`) keep their names.
+
+@ 1
+AT: 2
+IQ: follow : M : What is a JNDI data source, and why do app-server teams use it?
+IA: The connection pool is configured in the server and published under a name such as `jdbc/ShopDS`; the application looks it up instead of holding the URL and password.
+IE: Operations can change the database or the credentials without rebuilding the application.
+IE: Spring Boot can use it with `spring.datasource.jndi-name`.
+IE: In containers the same separation is done with environment variables and secrets.
+IN: What breaks when you move such an application to an embedded server?
+DR: write : Inject a server-managed data source named `jdbc/ShopDS` in a Jakarta EE class, and show the equivalent Spring Boot property.
+DS:
+```
+@Resource(lookup = "jdbc/ShopDS")
+private DataSource dataSource;
+
+# Spring Boot (WAR deployed on the app server)
+spring.datasource.jndi-name=java:comp/env/jdbc/ShopDS
+```
+DF: The server owns the pool and the credentials; the application only knows the name.
+
+@ 2
+AT: 2
+IQ: often : M : What is a servlet filter, and what do you use one for?
+IA: A component that sees every request and response before and after the servlet: it can inspect, change, or stop them. Used for logging, correlation ids, authentication, CORS, compression.
+IE: Filters form a chain; calling `chain.doFilter` passes control on, not calling it short-circuits.
+IE: Spring Security is a chain of filters; Spring interceptors run later, inside the DispatcherServlet.
+IN: Filter vs interceptor?
+DR: write : Write a servlet filter that puts a correlation id into the logging context for each request and always removes it afterwards.
+DS:
+```
+@WebFilter("/*")
+public class CorrelationFilter implements Filter {
+    @Override
+    public void doFilter(ServletRequest req, ServletResponse res, FilterChain chain)
+            throws IOException, ServletException {
+        String id = Optional.ofNullable(((HttpServletRequest) req).getHeader("X-Correlation-Id"))
+                .orElse(UUID.randomUUID().toString());
+        MDC.put("correlationId", id);
+        ((HttpServletResponse) res).setHeader("X-Correlation-Id", id);
+        try {
+            chain.doFilter(req, res);
+        } finally {
+            MDC.remove("correlationId");        // pooled thread: never leave it behind
+        }
+    }
+}
+```
+DF: The `finally` matters: request threads are reused, so a leftover value would appear in another request's logs.
+
+@ 3
+AT: 3
+DR: write : Write a CDI producer that makes a configured `ObjectMapper` injectable everywhere, and inject it.
+DS:
+```
+@ApplicationScoped
+public class JsonConfig {
+    @Produces
+    @ApplicationScoped
+    public ObjectMapper objectMapper() {
+        return new ObjectMapper().registerModule(new JavaTimeModule());
+    }
+}
+
+@RequestScoped
+public class OrderResource {
+    @Inject ObjectMapper mapper;
+}
+```
+DF: A producer method is CDI's counterpart of a Spring `@Bean` method: it makes objects you do not own injectable.
+
+@ 4
+AT: 1
+IQ: often : M : How does a Jakarta REST (JAX-RS) resource compare with a Spring MVC controller?
+IA: The same ideas with different annotations: `@Path` and `@GET` instead of `@RequestMapping` and `@GetMapping`; `@PathParam`, `@QueryParam` instead of `@PathVariable`, `@RequestParam`; `Response` instead of `ResponseEntity`.
+IE: JAX-RS is a specification with several implementations (Jersey, RESTEasy); Spring MVC is one framework.
+IE: Exception mapping: `ExceptionMapper` vs `@ControllerAdvice`. Filters: `ContainerRequestFilter` vs servlet filters and interceptors.
+IN: Which would you find in a Quarkus or WildFly project?
+DR: write : Write a Jakarta REST resource for `GET /orders/{id}` returning 200 with JSON or 404.
+DS:
+```
+@Path("/orders")
+@Produces(MediaType.APPLICATION_JSON)
+public class OrderResource {
+    @Inject OrderService service;
+
+    @GET
+    @Path("/{id}")
+    public Response get(@PathParam("id") long id) {
+        return service.find(id)
+                .map(o -> Response.ok(o).build())
+                .orElseGet(() -> Response.status(Response.Status.NOT_FOUND).build());
+    }
+}
+```
+DF: `@Path` on the class and the method combine. The JSON body is written by a message body writer (JSON-B or Jackson).
+
+AT: 2
+IQ: follow : M : How do you return consistent error responses from a Jakarta REST API?
+IA: Register `ExceptionMapper` providers that turn each exception type into a `Response` with the right status and a standard body.
+IE: One mapper per exception family: validation (400), not found (404), conflict (409), and a catch-all (500) that hides internals.
+IE: `ConstraintViolationException` from Bean Validation maps to 400 with field messages.
+IN: Why not build error responses inside every resource method?
+
+@ 10
+AT: 1
+DR: write : An EJB method `transfer` must run in a transaction, and its `audit` call must commit even if the transfer rolls back. Show the annotations.
+DS:
+```
+@Stateless
+public class TransferService {
+    @EJB AuditService audit;
+
+    @TransactionAttribute(TransactionAttributeType.REQUIRED)        // the default
+    public void transfer(long from, long to, BigDecimal amount) {
+        audit.record(from, to, amount);
+        accounts.move(from, to, amount);
+    }
+}
+
+@Stateless
+public class AuditService {
+    @TransactionAttribute(TransactionAttributeType.REQUIRES_NEW)
+    public void record(long from, long to, BigDecimal amount) { ... }
+}
+```
+DF: As with Spring, the attribute applies only to calls through the container proxy, so `record` lives in another bean.
+
+AT: 2
+IQ: follow : S : In EJB or JTA, which exceptions roll a transaction back?
+IA: System exceptions (unchecked `RuntimeException`s) roll back automatically and discard the bean instance. Application exceptions (checked ones) do not, unless annotated `@ApplicationException(rollback = true)` or the code calls `setRollbackOnly()`.
+IE: The same default as Spring's `@Transactional`.
+IE: `jakarta.transaction.Transactional` has `rollbackOn` and `dontRollbackOn`.
+IN: Why can a caught exception still leave the transaction marked for rollback?
+
+@ 11
+AT: 1
+DR: write : Write a message-driven bean that consumes JMS messages from the queue `orders` and processes each one in a transaction.
+DS:
+```
+@MessageDriven(activationConfig = {
+    @ActivationConfigProperty(propertyName = "destinationLookup", propertyValue = "jms/orders"),
+    @ActivationConfigProperty(propertyName = "destinationType", propertyValue = "jakarta.jms.Queue")
+})
+public class OrderListener implements MessageListener {
+    @Inject OrderService service;
+
+    @Override
+    public void onMessage(Message message) {
+        try {
+            service.handle(message.getBody(String.class));
+        } catch (JMSException e) {
+            throw new IllegalStateException(e);     // system exception: roll back, message is redelivered
+        }
+    }
+}
+```
+DF: The container starts a transaction per message. A runtime exception rolls it back and the broker redelivers, so the handler must be idempotent and the queue needs a redelivery limit and a dead-letter queue.
+
+AT: 3
+IQ: follow : M : What does MicroProfile add on top of Jakarta EE?
+IA: Cloud-oriented APIs for microservices: Config, Health, Metrics/Telemetry, Fault Tolerance (retry, timeout, circuit breaker), JWT authentication, OpenAPI and a typed REST client.
+IE: They are the standard counterparts of Spring Boot's externalized config, Actuator, Resilience4j and Spring Security's resource server.
+IE: Runtimes: Quarkus, Open Liberty, WildFly, Payara, Helidon.
+IN: Quarkus or Spring Boot: what would make you choose one?
